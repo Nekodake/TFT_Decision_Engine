@@ -498,7 +498,7 @@ class QtApp(QMainWindow):
     def reset_overlay_position(self):
         if self.overlay:
             self.overlay.reset_position()
-        self.set_status("已重置悬浮窗位置回主屏左上角并保存。")
+        self.set_status("已重置悬浮窗位置回棋盘右上角（右侧预留详情弹窗区）并保存。")
 
     def copy_team_code(self, code, name=""):
         QApplication.clipboard().setText(code)
@@ -873,7 +873,11 @@ class QtApp(QMainWindow):
                      aug_raw=stabilized.get("aug_raw") or None,
                      shop=[catalog.name(u) if u else None for u in (stabilized.get("shop_units") or [])],
                      shop_raw=stabilized.get("shop_raw"),
-                     traits=len(stabilized.get("traits", [])), equipped=len(stabilized.get("equipped_items", [])), top=top)
+                     traits=len(stabilized.get("traits", [])),
+                     equipped=len(stabilized.get("equipped_items", [])),
+                     equipped_names=[catalog.name(i) for i in (stabilized.get("equipped_items") or [])],
+                     inv_names=[catalog.name(i) for i in (stabilized.get("inventory_items") or [])],
+                     top=top)
         self.update_overlay()
 
     def _build_board_overlay_payload(self):

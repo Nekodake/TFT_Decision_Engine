@@ -21,7 +21,7 @@ from .calibration import TOCKERS_SHOP_DX, load_calibration
 from .data import BUNDLE_ROOT, normalized
 from .recap import RecapRecognizer
 from .vision import parse_number
-from .visual_attributes import ItemIcons, is_consumable, scan_inventory, scan_unit_slots
+from .visual_attributes import ItemIcons, has_enemy_healthbars, is_consumable, scan_inventory, scan_unit_slots
 
 __all__ = ["FastBoardScanner", "recommend_directions"]
 
@@ -432,7 +432,7 @@ class FastBoardScanner:
         aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
                    for k, v in raw_choices.items() if v.get("raw")}
         return {**values, "hud_raw": hud_raw, "aug_raw": aug_raw, "shop_units": shop, "shop_raw": shop_raw,
-                "layout": layout, "auto_shop_dx": auto_shop_dx,
+                "layout": layout, "auto_shop_dx": auto_shop_dx, "prep_confirmed": bool(is_fight_btn),
                 "traits": list(traits.values()), "augment_choices": augment_choices, "augment_readings": augment_readings}
 
     def read_augment_boxes(self, image, regions):
@@ -558,14 +558,24 @@ class FastBoardScanner:
         items = [item for item in inventory["items"] if not is_consumable(item)]
         equipped = [item for slot in slots if slot["location"] == "board"
                     for item in slot["items"] if not is_consumable(item)]
+        bench_equipped = [item for slot in slots if slot["location"] == "bench"
+                          for item in slot["items"] if not is_consumable(item)]
         units, specials = [], []
         for row in recap["rows"]:
             if row["status"] == "matched":
                 group = units if row["kind"] == "champion" else specials
                 group.append({key: row[key] for key in ("id", "name", "stars", "stars_known")})
+        in_combat = (not result.get("prep_confirmed")) and (
+            has_enemy_healthbars(image)
+            or (result.get("layout") == "tockers" and not result.get("prep_confirmed")
+                and not result.get("augment_choices")
+                and bool(result.get("stage")) and any(result.get("shop_units") or ()))
+        )
         result.update(inventory_items=items,
                       inventory_components=dict(Counter(item for item in items if "Component_" in item)),
-                      equipped_items=equipped, recap_units=units, recap_specials=specials,
+                      equipped_items=equipped, bench_equipped_items=bench_equipped,
+                      in_combat=bool(in_combat),
+                      recap_units=units, recap_specials=specials,
                       timings=timings, api_calls=0)
         result["summary"] = self._summary(result)
         result["elapsed_ms"] = round((perf_counter() - start) * 1000, 1)

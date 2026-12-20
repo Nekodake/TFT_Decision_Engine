@@ -40,6 +40,13 @@ def _screen_rect_for(widget):
     return screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
 
 
+def _default_overlay_pos(sr: QRect) -> tuple[int, int]:
+    """Place overlay at upper-right of the TFT board, leaving full room on the right for DetailPopup."""
+    x = max(sr.left() + 12, sr.right() - OVERLAY_RICH_WIDTH - DETAIL_POPUP_WIDTH - 24)
+    y = sr.top() + max(56, min(88, round(sr.height() * 0.055)))
+    return x, y
+
+
 def _mini_btn(text, callback, active=False, tooltip=None):
     btn = QPushButton(text)
     btn.setProperty("variant", "mini")
@@ -265,7 +272,8 @@ class QtDetailPopup(QWidget):
                 lbl.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 10px; font-weight: 600;")
                 bl.addWidget(lbl)
             if carousel:
-                lbl = QLabel("选秀抢：" + " · ".join(c["name"] for c in carousel[:3]))
+                c_lbl = detail.get("carousel_label") or "选秀抢"
+                lbl = QLabel(f"{c_lbl}：" + " · ".join(c["name"] for c in carousel[:3]))
                 lbl.setWordWrap(True)
                 lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
                 bl.addWidget(lbl)
@@ -684,8 +692,11 @@ class QtAdviceOverlay(QWidget):
         )
 
         sr = _screen_rect_for(self)
-        init_x = max(sr.left(), min(self.prefs["x"], sr.right() - OVERLAY_RICH_WIDTH - 12))
-        init_y = max(sr.top(), min(self.prefs["y"], sr.bottom() - 120))
+        def_x, def_y = _default_overlay_pos(sr)
+        raw_x = self.prefs.get("x")
+        raw_y = self.prefs.get("y")
+        init_x = def_x if raw_x is None else max(sr.left(), min(raw_x, sr.right() - OVERLAY_RICH_WIDTH - 12))
+        init_y = def_y if raw_x is None or raw_y is None else max(sr.top(), min(raw_y, sr.bottom() - 120))
         self.setFixedWidth(OVERLAY_TEXT_WIDTH)
         self.move(init_x, init_y)
         self.setWindowOpacity(self.opacity)
@@ -702,7 +713,8 @@ class QtAdviceOverlay(QWidget):
     def reset_position(self):
         self.collapsed = False
         self.collapse_btn.setText("—")
-        self.move(DEFAULT_OVERLAY_PREFS["x"], DEFAULT_OVERLAY_PREFS["y"])
+        def_x, def_y = _default_overlay_pos(_screen_rect_for(self))
+        self.move(def_x, def_y)
         self._apply_collapse_layout()
         self._save_prefs()
         if self.detail_pinned and self.detail_popup.visible and self._active_detail:
@@ -1003,6 +1015,7 @@ class QtAdviceOverlay(QWidget):
 
         roster = payload.get("roster") or []
         has_board = bool(payload.get("has_board_evidence"))
+        in_combat = bool(payload.get("in_combat"))
         if roster:
             grid = QGridLayout()
             grid.setHorizontalSpacing(5)
@@ -1011,7 +1024,8 @@ class QtAdviceOverlay(QWidget):
                 r, c = divmod(idx, 5)
                 in_shop = bool(unit.get("in_shop"))
                 owned = bool(unit.get("owned"))
-                dim = has_board and not owned and not in_shop
+                # Only dim unowned roster portraits during preparation phase, never during combat.
+                dim = has_board and (not in_combat) and not owned and not in_shop
                 grid.addWidget(
                     ChampionPortrait(
                         unit, self.icon_cache, size=40,

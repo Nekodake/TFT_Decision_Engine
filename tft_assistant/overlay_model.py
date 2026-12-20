@@ -13,8 +13,8 @@ from .team_planner import encode_team_code
 
 OVERLAY_PREFS_PATH = DATA / "config/overlay.json"
 DEFAULT_OVERLAY_PREFS = {
-    "x": 24,
-    "y": 140,
+    "x": None,
+    "y": 72,
     "opacity": 0.98,
     "collapsed": False,
     "shop_highlight": True,
@@ -45,9 +45,11 @@ def load_overlay_prefs(path=OVERLAY_PREFS_PATH):
 
 
 def save_overlay_prefs(prefs, path=OVERLAY_PREFS_PATH):
+    raw_x = prefs.get("x", DEFAULT_OVERLAY_PREFS["x"])
+    raw_y = prefs.get("y", DEFAULT_OVERLAY_PREFS["y"])
     clean = {
-        "x": max(0, int(prefs.get("x", DEFAULT_OVERLAY_PREFS["x"]))),
-        "y": max(0, int(prefs.get("y", DEFAULT_OVERLAY_PREFS["y"]))),
+        "x": max(0, int(raw_x)) if isinstance(raw_x, (int, float)) else None,
+        "y": max(0, int(raw_y)) if isinstance(raw_y, (int, float)) else DEFAULT_OVERLAY_PREFS["y"],
         "opacity": round(min(1.0, max(0.65, float(prefs.get("opacity", DEFAULT_OVERLAY_PREFS["opacity"])))), 2),
         "collapsed": bool(prefs.get("collapsed", False)),
         "shop_highlight": bool(prefs.get("shop_highlight", True)),
@@ -203,13 +205,20 @@ def pacing_advice(stage, level, gold, pace_badge="", guide_title="", *, units=No
 
 
 def craftable_and_carousel(scan, details, catalog):
-    """Compute immediately craftable core items and next-carousel component priorities."""
+    """Compute immediately craftable core items and stage-aware carousel priorities (components <=4-x, completed >=5-1)."""
     if not details or not catalog:
-        return {"craftable_now": [], "carousel_components": [], "missing_items": []}
+        return {
+            "craftable_now": [], "carousel_components": [], "carousel_mode": "components",
+            "carousel_label": "选秀抢", "missing_items": [], "owned_finished": [],
+        }
     recipes = (catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes", {})
     parts = Counter((scan or {}).get("inventory_components") or {})
     held_finished = Counter(
-        item for item in (list((scan or {}).get("equipped_items") or []) + list((scan or {}).get("inventory_items") or []))
+        item for item in (
+            list((scan or {}).get("equipped_items") or [])
+            + list((scan or {}).get("bench_equipped_items") or [])
+            + list((scan or {}).get("inventory_items") or [])
+        )
         if "Component_" not in item and item not in parts
     )
 
@@ -217,13 +226,21 @@ def craftable_and_carousel(scan, details, catalog):
     builds = {b["unit"]["id"]: b["items"] for b in (details.get("source_builds") or [])} if academy else {}
     role_gear = list(core_gear(details.get("gear") or []))
     desired = []
+    role_alt_pool = {}
     for role, group in role_gear:
         unit_obj = group.get("unit") or {}
         item_list = builds.get(unit_obj.get("id"), group.get("summary") or [])
+        alt_ids = {
+            it["id"] for it in (group.get("choices") or [])[:10]
+            if it.get("id") and "Component_" not in it["id"]
+            and "纹章" not in (it.get("name") or "") and "转职" not in (it.get("name") or "")
+        }
+        role_alt_pool.setdefault(role, set()).update(alt_ids)
         for it in item_list[:3]:
             if it.get("id") and "Component_" not in it["id"]:
                 desired.append((it["id"], it.get("name") or catalog.name(it["id"]), unit_obj.get("name", ""), role))
 
+    # Pass 1: Deduct exact core BiS items already equipped or sitting on item bench.
     remaining_held = Counter(held_finished)
     missing = []
     for item_id, item_name, unit_name, role in desired:
@@ -231,6 +248,30 @@ def craftable_and_carousel(scan, details, catalog):
             remaining_held[item_id] -= 1
             continue
         missing.append((item_id, item_name, unit_name, role))
+
+    # Pass 2: Deduct high-winrate alternative items already owned for a role that still has open core slots,
+    # preferring to replace a missing BiS item that shares a component (e.g. owned Shojin replaces Blue Buff).
+    for item_id in list(remaining_held.elements()):
+        if not missing:
+            break
+        candidates = [
+            idx for idx, row in enumerate(missing)
+            if item_id in role_alt_pool.get(row[3], ())
+        ]
+        if not candidates:
+            continue
+        owned_rec = set(recipes.get(item_id) or ())
+        best_idx = max(
+            candidates,
+            key=lambda idx: (len(owned_rec & set(recipes.get(missing[idx][0]) or ())), idx),
+        )
+        missing.pop(best_idx)
+        remaining_held[item_id] -= 1
+
+    owned_finished_names = []
+    for iid, cnt in held_finished.items():
+        nm = catalog.name(iid)
+        owned_finished_names.append(f"{nm}×{cnt}" if cnt > 1 else nm)
 
     craftable_now = []
     seen_craft = set()
@@ -252,25 +293,73 @@ def craftable_and_carousel(scan, details, catalog):
                 "recipe": "+".join(catalog.name(c) for c in recipe),
             })
 
-    deficit = needed_parts - parts
-    ref_carousel = list((details.get("reference") or {}).get("carousel_priority") or [])
-    prio_rank = {cid: idx for idx, cid in enumerate(ref_carousel)}
-    ranked_parts = sorted(
-        [(cid, cnt) for cid, cnt in deficit.items() if cnt > 0 and "Component_" in cid],
-        key=lambda pair: (-pair[1], prio_rank.get(pair[0], 99), catalog.name(pair[0])),
-    )
-    if not ranked_parts and ref_carousel:
-        ranked_parts = [(cid, 1) for cid in ref_carousel if "Component_" in cid][:3]
+    stage_num, _ = _parse_stage((scan or {}).get("stage"))
+    late_carousel = bool(stage_num is not None and stage_num >= 5)
 
-    carousel_components = [
-        {"id": cid, "name": catalog.name(cid), "need": cnt}
-        for cid, cnt in ranked_parts[:3]
-    ]
+    if late_carousel:
+        # Stage 5-1+ carousels only offer completed items / emblems, never raw components.
+        carousel_mode = "completed"
+        carousel_label = "选秀抢成装"
+        completed_picks = []
+        seen_pick = set()
+
+        def _push_pick(iid, nm):
+            if not nm or (iid and iid in seen_pick) or (not iid and nm in seen_pick):
+                return
+            seen_pick.add(iid or nm)
+            completed_picks.append({"id": iid or "", "name": nm, "need": 1})
+
+        # 1. Missing core completed items (主C / 主坦)
+        for item_id, item_name, _, _ in missing:
+            _push_pick(item_id, item_name)
+        # 2. Key conditional emblems for this comp (not already owned)
+        for g in (details.get("gear") or []):
+            for it in (g.get("conditional") or []):
+                iid = it.get("id")
+                nm = it.get("name") or (catalog.name(iid) if iid else "")
+                if iid and ("纹章" in nm or "转职" in nm) and held_finished[iid] <= 0:
+                    _push_pick(iid, nm)
+        # 3. Missing overflow / secondary carry & tank completed items when core is nearly/fully done
+        extra_remaining = Counter(remaining_held)
+        for _, group in secondary_gear(details.get("gear") or []):
+            unit_obj = group.get("unit") or {}
+            item_list = builds.get(unit_obj.get("id"), group.get("summary") or [])
+            for it in item_list[:3]:
+                iid = it.get("id")
+                if not iid or "Component_" in iid:
+                    continue
+                if extra_remaining[iid] > 0:
+                    extra_remaining[iid] -= 1
+                    continue
+                _push_pick(iid, it.get("name") or catalog.name(iid))
+        if not completed_picks:
+            _push_pick("", "补副C/副坦成装或对应纹章")
+        carousel_components = completed_picks[:3]
+    else:
+        carousel_mode = "components"
+        carousel_label = "选秀抢"
+        deficit = needed_parts - parts
+        ref_carousel = list((details.get("reference") or {}).get("carousel_priority") or [])
+        prio_rank = {cid: idx for idx, cid in enumerate(ref_carousel)}
+        ranked_parts = sorted(
+            [(cid, cnt) for cid, cnt in deficit.items() if cnt > 0 and "Component_" in cid],
+            key=lambda pair: (-pair[1], prio_rank.get(pair[0], 99), catalog.name(pair[0])),
+        )
+        if not ranked_parts and ref_carousel:
+            ranked_parts = [(cid, 1) for cid in ref_carousel if "Component_" in cid][:3]
+        carousel_components = [
+            {"id": cid, "name": catalog.name(cid), "need": cnt}
+            for cid, cnt in ranked_parts[:3]
+        ]
+
     missing_items = [{"id": iid, "name": name, "for_unit": uname, "role": role} for iid, name, uname, role in missing]
     return {
         "craftable_now": craftable_now,
         "carousel_components": carousel_components,
+        "carousel_mode": carousel_mode,
+        "carousel_label": carousel_label,
         "missing_items": missing_items,
+        "owned_finished": owned_finished_names,
     }
 
 
@@ -422,6 +511,84 @@ def resolve_early_board(details, catalog):
         "flex_units": flex_units,
         "item_holders": holders,
     }
+
+
+def early_transition_policy(scan, details, *, units=None, carry_id=None, tank_id=None,
+                            early_board=None, pace_badge="", guide_title=""):
+    """Dynamically taper early transition/item-holder hints as the target comp comes online.
+
+    Returns (early_shop_ids, default_to_early_tab):
+      - Stage 4-1+ or level >= 8 -> always off.
+      - 5/6-level low-cost reroll comps -> off by Stage 3-3+ (or earlier once online at Lv6).
+      - 7-level 3-cost reroll comps -> off by Stage 3-5+ at Lv7.
+      - Any comp with >=4 final units (>=50% roster), both carry & tank owned, or >=3 matched
+        active traits in Stage 3 -> considered online -> off.
+      - Half-formed Stage 3 boards (2 matched traits or 2 final units) -> keep only key item_holders
+        (and off immediately if the real main carry is already on board).
+    """
+    if not early_board:
+        return [], False
+    all_early = [u["id"] for u in (early_board.get("early_units") or []) if u.get("id")]
+    if not all_early:
+        return [], False
+
+    scan = scan or {}
+    stage_num, round_num = _parse_stage(scan.get("stage"))
+    level = scan.get("level")
+    if stage_num is not None and stage_num >= 4:
+        return [], False
+    if isinstance(level, int) and level >= 8:
+        return [], False
+
+    roster_ids = {u["id"] for u in (units or []) if isinstance(u, dict) and u.get("id")}
+    board_ids = {u["id"] for u in (scan.get("recap_units") or []) if isinstance(u, dict) and u.get("id")}
+    owned_final = len(board_ids & roster_ids)
+    carry_owned = bool(carry_id and carry_id in board_ids)
+    tank_owned = bool(tank_id and tank_id in board_ids)
+    completion_ratio = owned_final / max(1, min(8, len(roster_ids))) if roster_ids else 0.0
+
+    # Match active traits on the left rail against this comp's target traits
+    comp_traits = {str(t).strip().casefold() for t in ((details or {}).get("traits") or []) if t}
+    matched_traits = 0
+    max_matched_cnt = 0
+    for tr in (scan.get("traits") or []):
+        if not isinstance(tr, dict) or not tr.get("active", True):
+            continue
+        tname = str(tr.get("name") or "").strip().casefold()
+        if tname and tname in comp_traits:
+            matched_traits += 1
+            max_matched_cnt = max(max_matched_cnt, int(tr.get("count") or 0))
+
+    # 1. Archetype tempo milestones (e.g. 6-level reroll comes online around 3-2 / 3-3)
+    tempo_text = f"{pace_badge} {guide_title}"
+    is_low_reroll = any(k in tempo_text for k in ("1费", "2费", "5级", "6级", "低费"))
+    is_mid_reroll = any(k in tempo_text for k in ("3费", "7级"))
+    if is_low_reroll and stage_num is not None:
+        if (stage_num, round_num or 0) >= (3, 3):
+            return [], False
+        if stage_num == 3 and isinstance(level, int) and level >= 6 and (
+            owned_final >= 3 or carry_owned or matched_traits >= 3
+        ):
+            return [], False
+    if is_mid_reroll and stage_num is not None:
+        if (stage_num, round_num or 0) >= (3, 5) and isinstance(level, int) and level >= 7:
+            return [], False
+
+    # 2. Board completion checks (universal across all archetypes)
+    if (owned_final >= 4
+            or completion_ratio >= 0.50
+            or (carry_owned and tank_owned)
+            or (matched_traits >= 3 and (stage_num == 3 or max_matched_cnt >= 4))):
+        return [], False
+
+    # 3. Half-formed taper in Stage 3: drop generic early filler, keep only key item holders
+    if stage_num == 3 and (owned_final >= 2 or matched_traits >= 2 or carry_owned):
+        if carry_owned:
+            return [], False
+        holder_ids = [u["id"] for u in (early_board.get("item_holders") or []) if u.get("id")]
+        return holder_ids, False
+
+    return all_early, bool(stage_num is not None and stage_num <= 3)
 
 
 def _shop_highlight_slots(scan, roster_ids, three_star_ids, catalog, *, early_ids=None):
@@ -618,20 +785,25 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
     gear_hints = craftable_and_carousel(scan, details, catalog)
     mini_board = resolve_positioning(details, catalog)
     early_board = resolve_early_board(details, catalog)
+    pace_badge = (details or entry or {}).get("pace_badge", "")
+    guide_title = (details or {}).get("guide_title", "")
+    eff_carry_id = carry_id or (details or entry or {}).get("primary")
     late_cap = build_late_cap_and_emblem_hint(
         details, units, early_board,
-        carry_id or (details or entry or {}).get("primary"),
+        eff_carry_id,
         tank_id, catalog,
     )
-    stage_num, _ = _parse_stage((scan or {}).get("stage"))
-    default_board_tab = "early" if (early_board and stage_num is not None and stage_num <= 3) else "final"
+    early_shop_ids, default_early = early_transition_policy(
+        scan, details or entry,
+        units=units, carry_id=eff_carry_id, tank_id=tank_id,
+        early_board=early_board, pace_badge=pace_badge, guide_title=guide_title,
+    )
+    default_board_tab = "early" if default_early else "final"
     team_code = encode_team_code(units, catalog.season, catalog=catalog) if units else None
 
     special = (details or entry or {}).get("special_condition")
     missing_names = [catalog.name(u) for u in ((cand or {}).get("missing_units") or [])]
     reasons = list((cand or {}).get("reasons") or [])
-    pace_badge = (details or entry or {}).get("pace_badge", "")
-    guide_title = (details or {}).get("guide_title", "")
     tempo_plan = build_comp_tempo_plan(
         pace_badge,
         guide_title,
@@ -671,9 +843,12 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
         "pacing_hint": pacing,
         "craftable_now": gear_hints["craftable_now"],
         "carousel_components": gear_hints["carousel_components"],
+        "carousel_mode": gear_hints.get("carousel_mode", "components"),
+        "carousel_label": gear_hints.get("carousel_label", "选秀抢"),
         "flexible_slams": list(slams or []),
         "mini_board": mini_board,
         "early_board": early_board,
+        "early_shop_ids": early_shop_ids,
         "default_board_tab": default_board_tab,
         "team_code": team_code,
     }
@@ -802,11 +977,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                     "in_shop": uid in shop_ids,
                     "is_three_star": uid in three_set,
                 })
-            stage_num, _ = _parse_stage(scan.get("stage"))
-            early_shop_ids = (
-                [u["id"] for u in ((detail.get("early_board") or {}).get("early_units") or []) if u.get("id")]
-                if (stage_num is None or stage_num <= 3) else []
-            )
+            early_shop_ids = list(detail.get("early_shop_ids") or [])
             shop_slots = _shop_highlight_slots(
                 scan, [u["id"] for u in units], three_star_ids, catalog, early_ids=early_shop_ids
             )
@@ -818,7 +989,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                     seen_hit.add(lbl_name)
                     shop_hit_labels.append(lbl_name)
             craft_line = ("可立刻合：" + " / ".join(f"{c['name']}({c['recipe']})" for c in gear_hints["craftable_now"][:2])) if gear_hints["craftable_now"] else None
-            carousel_line = ("选秀抢：" + " · ".join(c["name"] for c in gear_hints["carousel_components"][:3])) if gear_hints["carousel_components"] else None
+            carousel_lbl = gear_hints.get("carousel_label", "选秀抢")
+            carousel_line = (f"{carousel_lbl}：" + " · ".join(c["name"] for c in gear_hints["carousel_components"][:3])) if gear_hints["carousel_components"] else None
             missing_gear_line = ("待补核心装：" + " / ".join(m["name"] for m in gear_hints["missing_items"][:4])) if gear_hints["missing_items"] else "核心装备已齐"
             shop_line = ("商店命中：" + "、".join(shop_hit_labels[:4])) if shop_hit_labels else None
 
@@ -828,8 +1000,9 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                                else "")
             stage_prefix = f" · {stage_str}" if stage_str else ""
             collapsed_text = f"◆ ★ {details['name']}{stage_prefix}{collapsed_extra}"
+            in_combat = bool(scan.get("in_combat"))
             sera_hl = seraphine_card_highlight(scan.get("stage"), units, is_rank_one=True)
-            sig = ("locked", tid, hud_badge, tuple((u["id"], u["owned"], u["in_shop"]) for u in roster_status),
+            sig = ("locked", tid, hud_badge, in_combat, tuple((u["id"], u["owned"], u["in_shop"]) for u in roster_status),
                    tuple((s["slot"], s["id"], s.get("style")) for s in shop_slots),
                    craft_line, carousel_line, missing_gear_line, pacing, owned_aug_line,
                    (sera_hl or {}).get("tone"), (sera_hl or {}).get("label"), len(excluded))
@@ -843,6 +1016,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 "hud_badge": hud_badge,
                 "roster": roster_status,
                 "has_board_evidence": bool(board_ids),
+                "in_combat": in_combat,
                 "shop_line": shop_line,
                 "craft_line": craft_line,
                 "slam_line": None,
@@ -889,7 +1063,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             if gear_hints["craftable_now"]:
                 top_craft_line = "可立刻合：" + " / ".join(f"{c['name']}({c['recipe']})" for c in gear_hints["craftable_now"][:2])
             if gear_hints["carousel_components"]:
-                top_carousel_line = "选秀抢：" + " · ".join(c["name"] for c in gear_hints["carousel_components"][:3])
+                c_lbl = gear_hints.get("carousel_label", "选秀抢")
+                top_carousel_line = f"{c_lbl}：" + " · ".join(c["name"] for c in gear_hints["carousel_components"][:3])
 
         priority_ids = [group["unit"]["id"] for _, group in role_gear if group.get("unit")]
         priority_ids.extend(three_star_ids)

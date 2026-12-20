@@ -642,6 +642,153 @@ class QtSchemeBTests(unittest.TestCase):
                      patch.object(win, "refresh_windows") as mock_refresh:
                     win.auto_tick()
                     mock_refresh.assert_called_once()
+
+                # 5) Match-level equipped item persistence across >30s combat/carousel occlusion + carousel deduction
+                from tft_assistant.overlay_model import craftable_and_carousel
+                stab_eq = BoardScanStabilizer()
+                ie_id = cat.resolve("无尽之刃", "items")
+                shojin_id = cat.resolve("朔极之矛", "items")
+                self.assertTrue(ie_id and shojin_id)
+                stab_eq.stabilize({"stage": "3-5", "equipped_items": [ie_id, shojin_id]}, now_ts=100.0)
+                # 45 seconds later during combat/carousel, raw scan sees 0 equipped items -> still retained!
+                after_occ = stab_eq.stabilize({"stage": "3-6", "equipped_items": []}, now_ts=145.0)
+                self.assertEqual(set(after_occ["equipped_items"]), {ie_id, shojin_id})
+                # New match reset clears persisted equipped items cleanly
+                stab_eq.reset()
+                after_reset = stab_eq.stabilize({"stage": "1-2", "equipped_items": []}, now_ts=200.0)
+                self.assertEqual(after_reset["equipped_items"], [])
+
+                # Deducting owned IE + Shojin removes them from missing_items & updates carousel priorities + owned_items_line
+                draven_cid = next((cid for cid, e in lib_mt._entries.items() if "德莱文" in e["name"]), None)
+                if draven_cid:
+                    draven_det = lib_mt.details(draven_cid)
+                    h_empty = craftable_and_carousel({}, draven_det, cat)
+                    h_owned = craftable_and_carousel({"equipped_items": [ie_id, shojin_id]}, draven_det, cat)
+                    missing_ids_owned = [m["id"] for m in h_owned["missing_items"]]
+                    self.assertNotIn(ie_id, missing_ids_owned)
+                    self.assertNotIn(shojin_id, missing_ids_owned)
+                    self.assertIn("无尽之刃", h_owned["owned_finished"])
+                    self.assertIn("朔极之矛", h_owned["owned_finished"])
+                    self.assertLess(len(h_owned["missing_items"]), len(h_empty["missing_items"]))
+                    p_draven = build_overlay_payload(
+                        {"stage": "3-5", "equipped_items": [ie_id, shojin_id]},
+                        cat, target_comp=draven_cid, library=lib_mt,
+                    )
+                    self.assertNotIn("owned_items_line", p_draven)
+                    self.assertNotIn("无尽之刃", p_draven["missing_gear_line"])
+                    self.assertNotIn("朔极之矛", p_draven["missing_gear_line"])
+                    self.assertTrue(p_draven["carousel_line"].startswith("选秀抢："))
+
+                    # Stage 5-1+ switches carousel advice from raw components to completed items / emblems
+                    p_stage5 = build_overlay_payload(
+                        {"stage": "5-1", "equipped_items": [ie_id, shojin_id]},
+                        cat, target_comp=draven_cid, library=lib_mt,
+                    )
+                    self.assertTrue(p_stage5["carousel_line"].startswith("选秀抢成装："))
+                    self.assertNotIn("无尽之刃", p_stage5["carousel_line"])
+                    self.assertNotIn("朔极之矛", p_stage5["carousel_line"])
+                    self.assertEqual(p_stage5["detail"]["carousel_mode"], "completed")
+                    for c_item in p_stage5["detail"]["carousel_components"]:
+                        self.assertNotIn("Component_", c_item.get("id", ""))
+
+                # 6) Default overlay position sits at upper-right of board with room on the right for DetailPopup
+                from PySide6.QtCore import QRect
+                from tft_assistant.qt_ui.overlay import (
+                    DETAIL_POPUP_WIDTH, OVERLAY_RICH_WIDTH, _default_overlay_pos,
+                )
+                for sw, sh in ((1920, 1040), (2560, 1392)):
+                    dx, dy = _default_overlay_pos(QRect(0, 0, sw, sh))
+                    self.assertGreater(dx, sw * 0.5)
+                    self.assertLessEqual(dx + OVERLAY_RICH_WIDTH + 10 + DETAIL_POPUP_WIDTH, sw - 8)
+                    self.assertGreaterEqual(dy, 56)
+
+                # 7) Progress-aware early transition taper (6-lv reroll off at 3-3+, formed board off, half-formed trims to holders)
+                from tft_assistant.overlay_model import early_transition_policy
+                sample_eb = {
+                    "early_units": [{"id": "U_E1"}, {"id": "U_E2"}],
+                    "item_holders": [{"id": "U_E1"}],
+                }
+                sample_units = [{"id": f"U_F{i}"} for i in range(8)]
+                sample_det = {"traits": ["护卫", "电子舞曲", "心之钢", "法师"]}
+                # 6-lv reroll: 2-2 shows early; 3-3 hides early automatically
+                ids_22, tab_22 = early_transition_policy(
+                    {"stage": "2-2", "level": 4}, sample_det,
+                    units=sample_units, carry_id="U_F0", tank_id="U_F1",
+                    early_board=sample_eb, pace_badge="6级赌狗",
+                )
+                self.assertEqual(ids_22, ["U_E1", "U_E2"])
+                self.assertTrue(tab_22)
+                ids_33, tab_33 = early_transition_policy(
+                    {"stage": "3-3", "level": 6}, sample_det,
+                    units=sample_units, carry_id="U_F0", tank_id="U_F1",
+                    early_board=sample_eb, pace_badge="6级赌狗",
+                )
+                self.assertEqual(ids_33, [])
+                self.assertFalse(tab_33)
+                # Fast-8 at 3-2: half-formed (2 matched traits) trims to item holder only; formed (4 units or 3 traits) turns off
+                ids_half, tab_half = early_transition_policy(
+                    {"stage": "3-2", "level": 6, "traits": [{"name": "护卫", "active": True, "count": 2}, {"name": "法师", "active": True, "count": 2}]},
+                    sample_det, units=sample_units, carry_id="U_F0", tank_id="U_F1",
+                    early_board=sample_eb, pace_badge="速8",
+                )
+                self.assertEqual(ids_half, ["U_E1"])
+                self.assertFalse(tab_half)
+                ids_formed, tab_formed = early_transition_policy(
+                    {"stage": "3-2", "level": 6, "recap_units": [{"id": "U_F0"}, {"id": "U_F1"}, {"id": "U_F2"}, {"id": "U_F3"}]},
+                    sample_det, units=sample_units, carry_id="U_F0", tank_id="U_F1",
+                    early_board=sample_eb, pace_badge="速8",
+                )
+                self.assertEqual(ids_formed, [])
+                self.assertFalse(tab_formed)
+
+                # 8) Combat phase never dims roster portraits; dimming only applies in prep phase
+                from PIL import ImageDraw
+                from tft_assistant.visual_attributes import has_enemy_healthbars
+                from tft_assistant.qt_ui.widgets import ChampionPortrait
+                prep_img = Image.new("RGB", (1280, 720), (30, 40, 55))
+                self.assertFalse(has_enemy_healthbars(prep_img))
+                combat_img = prep_img.copy()
+                dr = ImageDraw.Draw(combat_img)
+                # Dark frame + crimson enemy HP bar on board
+                dr.rectangle([420, 220, 480, 230], fill=(15, 15, 18))
+                dr.rectangle([422, 222, 478, 227], fill=(225, 35, 35))
+                self.assertTrue(has_enemy_healthbars(combat_img))
+
+                cstab = BoardScanStabilizer()
+                cstab.stabilize({"stage": "3-5", "in_combat": False, "recap_units": [{"id": "U1"}, {"id": "U2"}]}, now_ts=10.0)
+                mid_c = cstab.stabilize({"stage": "3-5", "in_combat": True, "recap_units": [{"id": "U1"}]}, now_ts=15.0)
+                self.assertTrue(mid_c["in_combat"])
+                self.assertEqual({u["id"] for u in mid_c["recap_units"]}, {"U1", "U2"})
+                # Tail of same stage combat (enemies just died) stays latched in_combat=True
+                tail_c = cstab.stabilize({"stage": "3-5", "in_combat": False, "recap_units": [{"id": "U1"}]}, now_ts=20.0)
+                self.assertTrue(tail_c["in_combat"])
+                # Next round (3-6) resets to prep cleanly
+                next_prep = cstab.stabilize({"stage": "3-6", "in_combat": False, "recap_units": [{"id": "U1"}]}, now_ts=26.0)
+                self.assertFalse(next_prep["in_combat"])
+
+                # Locked overlay dims unowned units in prep, never dims during combat
+                first_cid = next(iter(lib_mt.comps))
+                first_u0 = lib_mt.details(first_cid)["units"][0]["id"]
+                p_prep = build_overlay_payload(
+                    {"stage": "3-5", "in_combat": False, "recap_units": [{"id": first_u0}]},
+                    cat, target_comp=first_cid, library=lib_mt,
+                )
+                p_combat = build_overlay_payload(
+                    {"stage": "3-5", "in_combat": True, "recap_units": [{"id": first_u0}]},
+                    cat, target_comp=first_cid, library=lib_mt,
+                )
+                self.assertFalse(p_prep["in_combat"])
+                self.assertTrue(p_combat["in_combat"])
+                win._drain_timer.stop()
+                win.overlay.update_structured(p_combat, True, catalog=cat)
+                self.qapp.processEvents()
+                combat_portraits = win.overlay.structured_container.findChildren(ChampionPortrait)
+                self.assertTrue(combat_portraits)
+                self.assertTrue(all(not cp.dim for cp in combat_portraits))
+                win.overlay.update_structured(p_prep, True, catalog=cat)
+                self.qapp.processEvents()
+                prep_portraits = win.overlay.structured_container.findChildren(ChampionPortrait)
+                self.assertTrue(any(cp.dim for cp in prep_portraits))
             finally:
                 win.close()
                 self.qapp.processEvents()

@@ -136,10 +136,10 @@ class ItemIcons:
                 best = np.maximum(best, np.einsum("ij,j->i", matrix, value, optimize=False))
         if float(best.max()) < .96:
             variants = np.stack([patch[y:y+24, x:x+24].astype(np.float32).ravel()
-                                 for patch in patches for y in (0, 2, 4, 6, 8) for x in (0, 2, 4, 6, 8)])
+                                 for patch in patches[:2] for y in range(1, 8) for x in range(1, 8)])
             variants -= variants.mean(axis=1, keepdims=True)
             variants /= np.maximum(np.linalg.norm(variants, axis=1, keepdims=True), 1e-5)
-            best = np.maximum(best, np.einsum("ij,kj->ik", self.matrices[4], variants, optimize=False).max(axis=1))
+            best = np.maximum(best, (self.matrices[4] @ variants.T).max(axis=1))
         scores = [(float(score), identifier) for score, (identifier, _) in zip(best, self.templates)]
         scores.sort(reverse=True)
         score, identifier = scores[0]
@@ -212,8 +212,9 @@ def scan_unit_slots(image, icons):
             merged.append(bar)
     output = []
     for x, y, w, h in merged[:23]:
-        size = round(height*.0232)
-        start_x, start_y = x-round(height*.0094), y+round(height*.010)
+        size = round(height*.0250)
+        step = round(height*.0232)
+        start_x, start_y = x-round(height*.0116), y+round(height*.0098)
         equipment = []
         left, top = max(0, start_x-5), max(0, start_y-5)
         region = np.asarray(image.crop((left, top, min(width, start_x+size*3+6), min(height, start_y+size+6))).convert("RGB"))
@@ -229,42 +230,42 @@ def scan_unit_slots(image, icons):
         dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((1, max(12, round(size*.7))), np.uint8))
         _, _, lines, _ = cv2.connectedComponentsWithStats(dark)
         for xx, yy, ww, hh, _ in lines[1:]:
-            count = round(ww/size)
-            if 1 <= count <= 3 and yy >= size*.8 and hh <= size*.2 and abs(xx+left-start_x) <= size*.3 and abs(ww/count-size) < size*.2:
-                step = ww/count
+            count = round(ww/step)
+            if 1 <= count <= 3 and yy >= size*.78 and hh <= size*.22 and abs(xx+left-start_x) <= size*.35 and abs(ww/count-step) < size*.22:
+                seg = ww/count
                 for index in range(count):
-                    frames.append((round(left+xx+index*step), round(top+yy-step+1), round(left+xx+(index+1)*step), top+yy+1))
+                    frames.append((round(left+xx+index*seg), round(top+yy-seg+1), round(left+xx+(index+1)*seg), top+yy+1))
         detected_count = 0
         # Pad both ends of every row so each start has an end on that same row.
-        changes = np.diff(np.pad(dark[round(size*.85):], ((0, 0), (1, 1))), axis=1)
+        changes = np.diff(np.pad(dark[round(size*.80):], ((0, 0), (1, 1))), axis=1)
         for begin, end in zip(np.where(changes == 1)[1], np.where(changes == 255)[1]):
-            count = round((end-begin)/size)
-            if 1 <= count <= 3 and abs(begin+left-start_x) <= size*.3 and abs((end-begin)/count-size) < size*.2:
+            count = round((end-begin)/step)
+            if 1 <= count <= 3 and abs(begin+left-start_x) <= size*.35 and abs((end-begin)/count-step) < size*.22:
                 detected_count = max(detected_count, count)
-        # A thin frame separates adjacent icons. A stack counter can break the
-        # bottom edge, so follow a confirmed icon for one more slot at a time.
+        # Always probe slot 0 directly even when arena brightness hides the dark bottom edge,
+        # then follow confirmed slots sequentially across the 3 adjacent equipment positions.
         matches = []
-        inset = max(1, round(size*.03))
         previous_matched = False
         for index in range(3):
-            if index >= detected_count and not previous_matched:
+            if index > 0 and index >= detected_count and not previous_matched:
                 break
-            xx = start_x + index*(size+inset)
-            inner = (xx+inset, start_y+inset, xx+size-inset, start_y+size-inset)
-            match = icons.identify(image, normalized_box(inner, image))
-            previous_matched = (match.get("status") == "matched" and match.get("score", 0) >= .88
+            xx = start_x + index*step
+            box = (xx, start_y, xx+size, start_y+size)
+            match = icons.identify(image, normalized_box(box, image))
+            min_score = .82 if (detected_count == 0 and index == 0) else .80
+            previous_matched = (match.get("status") == "matched" and match.get("score", 0) >= min_score
                                 and not is_consumable(match["id"]))
             if previous_matched:
                 matches.append(match)
                 detected_count = max(detected_count, index+1)
         for index in range(detected_count):
-            frames.append((start_x+index*size, start_y, start_x+(index+1)*size, start_y+size))
+            frames.append((start_x+index*step, start_y, start_x+index*step+size, start_y+size))
         confirmed_x = [match["bbox"][0]*width/1000 for match in matches]
         for rect in dict.fromkeys(frames):
             if any(abs(rect[0] - coord) < size*.5 for coord in confirmed_x):
                 continue
             match = icons.identify(image, normalized_box(rect, image))
-            if (match.get("status") == "matched" and match.get("score", 0) >= .82
+            if (match.get("status") == "matched" and match.get("score", 0) >= .80
                     and not is_consumable(match["id"])):
                 matches.append(match)
         for match in sorted(matches, key=lambda item: -item["score"]):
@@ -277,3 +278,32 @@ def scan_unit_slots(image, icons):
                        "healthbar": normalized_box((x, y, x+w, y+h), image), "items": [item["id"] for item in equipment],
                        "item_count": detected_count or None, "item_evidence": equipment})
     return output
+
+
+def has_enemy_healthbars(image) -> bool:
+    """Detect framed crimson enemy health bars on the arena to distinguish combat from prep phase."""
+    width, height = image.size
+    if width < 400 or height < 250:
+        return False
+    x0, y0 = round(width * .13), round(height * .14)
+    board = np.asarray(image.crop((x0, y0, round(width * .885), round(height * .78))).convert("RGB"))
+    mask = cv2.inRange(board, (155, 0, 0), (255, 95, 95))
+    pts = cv2.findNonZero(mask)
+    if pts is None:
+        return False
+    cols, rows = pts.reshape(-1, 2).T
+    r, g, b = board[rows, cols].T.astype(np.int16)
+    mask[rows, cols] = ((r > g * 1.8) & (r > b * 1.8)).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, max(12, round(height * .015))), np.uint8))
+    _, _, comps, _ = cv2.connectedComponentsWithStats(mask)
+    bh_max = max(4, round(height * .014))
+    for x, y, bw, bh, _ in comps[1:]:
+        if height * .015 <= bw <= height * .12 and 2 <= bh <= bh_max and bw / max(1, bh) > 3.2:
+            top_row = board[max(0, y - 3):max(1, y), x:x + bw]
+            bot_row = board[min(board.shape[0] - 1, y + bh):min(board.shape[0], y + bh + 3), x:x + bw]
+            if (
+                (top_row.size and float((top_row.max(axis=2) < 70).mean()) >= 0.45)
+                or (bot_row.size and float((bot_row.max(axis=2) < 70).mean()) >= 0.45)
+            ):
+                return True
+    return False

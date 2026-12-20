@@ -82,23 +82,33 @@ def _gear_fit(entry, comp, finished, parts, recipes, core_items=None):
 
 
 class BoardScanStabilizer:
-    """Short-window anti-occlusion buffer so combat VFX never drop items/units/traits mid-round."""
+    """Anti-occlusion buffer so combat VFX / carousel never drop items/units/traits mid-match."""
 
-    def __init__(self, window_frames: int = 3, max_age_seconds: float = 18.0):
+    def __init__(self, window_frames: int = 3, max_age_seconds: float = 18.0, equipped_ttl: float = 180.0):
         self.window_frames = max(1, int(window_frames))
         self.max_age_seconds = float(max_age_seconds)
+        self.equipped_ttl = float(equipped_ttl)
         self._frames: deque[tuple[float, dict]] = deque(maxlen=self.window_frames)
+        # Match-level persistence for completed equipped items (item_id -> [count, last_seen_ts])
+        self._match_equipped: dict[str, tuple[int, float]] = {}
+        # Latch combat phase per round so tail-end deaths never flicker back into prep dimming mid-round
+        self._combat_stage: str | None = None
 
     def reset(self):
         self._frames.clear()
+        self._match_equipped.clear()
+        self._combat_stage = None
 
     def stabilize(self, scan: dict, now_ts: float | None = None) -> dict:
         if not isinstance(scan, dict):
             return scan
         ts = time.monotonic() if now_ts is None else float(now_ts)
-        # Drop stale frames beyond the anti-occlusion window
+        # Drop stale frames beyond the short anti-occlusion window
         while self._frames and (ts - self._frames[0][0]) > self.max_age_seconds:
             self._frames.popleft()
+        # Expire equipped items unseen for longer than equipped_ttl (e.g. Reforger / Pandora's)
+        for item_id in [k for k, (_, seen_ts) in self._match_equipped.items() if (ts - seen_ts) > self.equipped_ttl]:
+            del self._match_equipped[item_id]
 
         out = dict(scan)
         recent = [frame for _, frame in self._frames]
@@ -111,22 +121,60 @@ class BoardScanStabilizer:
                         out[key] = prev[key]
                         break
 
-        # 2. Equipped items anti-occlusion: combat animations often hide unit item icons for 1-2 scans
+        # 2. Match-persistent equipped completed items: combat/carousel/VFX hide icons often,
+        #    while crafted completed items almost never disappear until a new match starts.
         cur_eq = Counter(out.get("equipped_items") or [])
+        cur_bench_eq = Counter(out.get("bench_equipped_items") or [])
+        cur_finished_eq = Counter({k: v for k, v in (cur_eq + cur_bench_eq).items() if "Component_" not in k})
+        for item_id, cnt in cur_finished_eq.items():
+            prev_cnt, _ = self._match_equipped.get(item_id, (0, 0.0))
+            self._match_equipped[item_id] = (max(prev_cnt, cnt), ts)
+        merged_eq = Counter(cur_eq)
+        for item_id, (saved_cnt, _) in self._match_equipped.items():
+            already = merged_eq[item_id] + cur_bench_eq[item_id]
+            if saved_cnt > already:
+                merged_eq[item_id] += (saved_cnt - already)
+        # Also carry forward any short-window equipped components (e.g., single slam component on a unit)
         if recent:
-            merged_eq = Counter(cur_eq)
             for prev in recent[-2:]:
                 prev_eq = Counter(prev.get("equipped_items") or [])
                 if prev_eq.total() > cur_eq.total():
                     for item, cnt in prev_eq.items():
                         if cnt > merged_eq[item]:
                             merged_eq[item] = cnt
-            if merged_eq.total() > cur_eq.total():
-                out["equipped_items"] = list(merged_eq.elements())
+        if merged_eq.total() > cur_eq.total():
+            out["equipped_items"] = list(merged_eq.elements())
 
-        # 3. Board recap units anti-occlusion: preserve last confirmed units when panel flickers empty
+        # 2.5 Combat vs Prep phase tracking: once combat starts on a stage (e.g. 3-5), keep in_combat=True
+        #     until the stage advances to the next round (e.g. 3-6) or prep is explicitly confirmed.
+        cur_stage = out.get("stage")
+        if out.get("prep_confirmed"):
+            self._combat_stage = None
+            out["in_combat"] = False
+        elif out.get("in_combat"):
+            self._combat_stage = cur_stage or "__combat__"
+            out["in_combat"] = True
+        elif self._combat_stage is not None:
+            if cur_stage and self._combat_stage != "__combat__" and cur_stage != self._combat_stage:
+                self._combat_stage = None
+                out["in_combat"] = False
+            else:
+                out["in_combat"] = True
+        else:
+            out["in_combat"] = False
+
+        # 3. Board recap units anti-occlusion: during combat never drop previously seen units as they die;
+        #    during prep preserve last confirmed units when panel flickers completely empty.
         cur_recap = list(out.get("recap_units") or [])
-        if not cur_recap:
+        if out.get("in_combat"):
+            merged_recap = {u["id"]: u for u in cur_recap if isinstance(u, dict) and u.get("id")}
+            for prev in reversed(recent):
+                for u in (prev.get("recap_units") or []):
+                    if isinstance(u, dict) and u.get("id") and u["id"] not in merged_recap:
+                        merged_recap[u["id"]] = u
+            if merged_recap:
+                out["recap_units"] = list(merged_recap.values())
+        elif not cur_recap:
             for prev in reversed(recent):
                 if prev.get("recap_units"):
                     out["recap_units"] = list(prev["recap_units"])
