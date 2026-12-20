@@ -1,0 +1,105 @@
+"""Build, stage portable offline data, smoke-test, and zip dist/TDE_Win64_Portable.zip."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import zipfile
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from tft_assistant.data import DATA, DataStore
+from tft_assistant.unit_identity import reference_directory
+from tft_assistant.visual_attributes import item_directory
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--skip-pyinstaller", action="store_true")
+    args = parser.parse_args()
+
+    dist_dir = ROOT / "dist"
+    app_dir = dist_dir / "TDE"
+    zip_path = dist_dir / "TDE_Win64_Portable.zip"
+
+    # 1. Run PyInstaller
+    if not args.skip_pyinstaller:
+        print("[1/4] Running PyInstaller (TDE.spec)...")
+        cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", str(ROOT / "TDE.spec")]
+        res = subprocess.run(cmd, cwd=str(ROOT))
+        if res.returncode != 0:
+            print("PyInstaller failed with exit code:", res.returncode)
+            return res.returncode
+    else:
+        print("[1/4] Skipping PyInstaller (reusing dist/TDE)...")
+
+    # 2. Stage minimal portable data (active pack + active portrait/item icons + docs)
+    print("[2/4] Staging active season pack, offline icons, and docs...")
+    dst_data = app_dir / "data"
+    if dst_data.exists():
+        shutil.rmtree(dst_data)
+    dst_data.mkdir(parents=True, exist_ok=True)
+
+    current_file = DATA / "current.json"
+    if not current_file.is_file():
+        raise FileNotFoundError(f"Missing {current_file}")
+    current = json.loads(current_file.read_text(encoding="utf-8"))
+    shutil.copy2(current_file, dst_data / "current.json")
+
+    rel_pack = Path(current.get("path") or current.get("catalog"))
+    src_pack_dir = (DATA / rel_pack).parent
+    dst_pack_dir = (dst_data / rel_pack).parent
+    shutil.copytree(src_pack_dir, dst_pack_dir)
+
+    catalog = DataStore().load()
+    src_champs = reference_directory(catalog)
+    if src_champs.is_dir():
+        dst_champs = dst_data / "assets" / "champions" / src_champs.name
+        shutil.copytree(src_champs, dst_champs)
+    src_items = item_directory(catalog)
+    if src_items.is_dir():
+        dst_items = dst_data / "assets" / "items" / src_items.name
+        shutil.copytree(src_items, dst_items)
+
+    for doc_name in ("README.md", "USER_GUIDE.md", "LICENSE"):
+        src_doc = ROOT / doc_name
+        if src_doc.is_file():
+            shutil.copy2(src_doc, app_dir / doc_name)
+
+    # 3. Smoke-test the built portable TDE.exe from an unrelated working directory
+    exe_path = app_dir / "TDE.exe"
+    print(f"[3/4] Smoke-testing {exe_path} ...")
+    smoke = subprocess.run([str(exe_path), "--smoke-test"], cwd=str(dist_dir), capture_output=True, text=True)
+    if smoke.returncode != 0:
+        print("Smoke test FAILED!")
+        print("STDOUT:", smoke.stdout)
+        print("STDERR:", smoke.stderr)
+        return smoke.returncode
+    # Remove any fresh log generated during smoke test so distributed zip is spotless
+    logs_dir = dst_data / "logs"
+    if logs_dir.exists():
+        shutil.rmtree(logs_dir)
+    print("Smoke test PASSED!")
+
+    # 4. Pack dist/TDE -> dist/TDE_Win64_Portable.zip
+    print(f"[4/4] Creating {zip_path} ...")
+    if zip_path.exists():
+        zip_path.unlink()
+    file_count = 0
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for path in sorted(app_dir.rglob("*")):
+            if path.is_file():
+                arcname = Path("TDE") / path.relative_to(app_dir)
+                zf.write(path, arcname.as_posix())
+                file_count += 1
+    size_mb = zip_path.stat().st_size / (1024 * 1024)
+    print(f"DONE! Packed {file_count} files -> {zip_path} ({size_mb:.2f} MB)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

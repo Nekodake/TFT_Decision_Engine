@@ -1,0 +1,2246 @@
+{
+  "season": 19,
+  "source": "MetaTFT S19 zh_cn lookup + TFTFlow 40 preset Collab groups",
+  "traits": {
+    "DA_Akali_TrueDamage19_UniqueTrait": {
+      "id": "DA_Akali_TrueDamage19_UniqueTrait",
+      "name": "说唱女王",
+      "en_name": "Freestyle",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Alistar19_UniqueTrait": {
+      "id": "DA_Alistar19_UniqueTrait",
+      "name": "乡村音乐",
+      "en_name": "Country",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Amumu19_UniqueTrait": {
+      "id": "DA_Amumu19_UniqueTrait",
+      "name": "EMO",
+      "en_name": "Emo",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_BaronNashor19_UniqueTrait": {
+      "id": "DA_BaronNashor19_UniqueTrait",
+      "name": "一只怪乐团",
+      "en_name": "One Monster Band",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_DrMundo19_UniqueTrait": {
+      "id": "DA_DrMundo19_UniqueTrait",
+      "name": "唱片大亨",
+      "en_name": "Record Mogul",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Garen19_UniqueTrait": {
+      "id": "DA_Garen19_UniqueTrait",
+      "name": "合成器浪潮",
+      "en_name": "Synthwave",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Gwen19_UniqueTrait": {
+      "id": "DA_Gwen19_UniqueTrait",
+      "name": "灵罗吉他",
+      "en_name": "Melodic Heart",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Janna19_UniqueTrait": {
+      "id": "DA_Janna19_UniqueTrait",
+      "name": "乐风仙子",
+      "en_name": "Windblessed",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Malzahar19_UniqueTrait": {
+      "id": "DA_Malzahar19_UniqueTrait",
+      "name": "作曲家",
+      "en_name": "Composer",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_MissFortune19_UniqueTrait": {
+      "id": "DA_MissFortune19_UniqueTrait",
+      "name": "8比特音乐",
+      "en_name": "8-Bit",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Nidalee19_UniqueTrait": {
+      "id": "DA_Nidalee19_UniqueTrait",
+      "name": "马里亚奇",
+      "en_name": "Mariachi",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Nunu19_UniqueTrait": {
+      "id": "DA_Nunu19_UniqueTrait",
+      "name": "迪斯科",
+      "en_name": "Disco",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Rakan19_UniqueTrait": {
+      "id": "DA_Rakan19_UniqueTrait",
+      "name": "幻翎BOYS",
+      "en_name": "Boy Band",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Rell19_UniqueTrait": {
+      "id": "DA_Rell19_UniqueTrait",
+      "name": "节奏大师",
+      "en_name": "Beat Master",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Seraphine19_IndieTrait": {
+      "id": "DA_Seraphine19_IndieTrait",
+      "name": "独立音乐人",
+      "en_name": "Indie",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Seraphine19_RisingStarTrait": {
+      "id": "DA_Seraphine19_RisingStarTrait",
+      "name": "明日新星",
+      "en_name": "Rising Star",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Seraphine19_SuperstarTrait": {
+      "id": "DA_Seraphine19_SuperstarTrait",
+      "name": "超级巨星",
+      "en_name": "Superstar",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Sona19_UniqueTrait": {
+      "id": "DA_Sona19_UniqueTrait",
+      "name": "音乐总监",
+      "en_name": "Producer",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Teemo19_UniqueTrait": {
+      "id": "DA_Teemo19_UniqueTrait",
+      "name": "气氛大王",
+      "en_name": "Hype Man",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_TwistedFate19_UniqueTrait": {
+      "id": "DA_TwistedFate19_UniqueTrait",
+      "name": "探戈",
+      "en_name": "Tango",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Zeri19_UniqueTrait": {
+      "id": "DA_Zeri19_UniqueTrait",
+      "name": "哥特",
+      "en_name": "Goth",
+      "breakpoints": [
+        1
+      ],
+      "min_units": 1,
+      "is_unique": true,
+      "counts_for_smeech": false,
+      "unit_count": 1
+    },
+    "DA_Arcanist19": {
+      "id": "DA_Arcanist19",
+      "name": "法师",
+      "en_name": "Arcanist",
+      "breakpoints": [
+        2,
+        4,
+        6
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 7
+    },
+    "DA_Bodyguard19": {
+      "id": "DA_Bodyguard19",
+      "name": "护卫",
+      "en_name": "Bodyguard",
+      "breakpoints": [
+        2,
+        4,
+        6
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 7
+    },
+    "DA_Choreographer19": {
+      "id": "DA_Choreographer19",
+      "name": "编舞师",
+      "en_name": "Choreographer",
+      "breakpoints": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 8
+    },
+    "DA_Collab19": {
+      "id": "DA_Collab19",
+      "name": "合奏",
+      "en_name": "Collab",
+      "breakpoints": [
+        3,
+        5
+      ],
+      "min_units": 3,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 1
+    },
+    "DA_DemonVision19": {
+      "id": "DA_DemonVision19",
+      "name": "摇滚恶魔",
+      "en_name": "Rock",
+      "breakpoints": [
+        3,
+        4,
+        5,
+        7
+      ],
+      "min_units": 3,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 7
+    },
+    "DA_EDM19": {
+      "id": "DA_EDM19",
+      "name": "电子舞曲",
+      "en_name": "EDM",
+      "breakpoints": [
+        2
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 2
+    },
+    "DA_Encore19": {
+      "id": "DA_Encore19",
+      "name": "安可",
+      "en_name": "Encore",
+      "breakpoints": [
+        2,
+        4
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 7
+    },
+    "DA_Frontman19": {
+      "id": "DA_Frontman19",
+      "name": "主唱",
+      "en_name": "Frontman",
+      "breakpoints": [
+        2,
+        4,
+        6
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 10
+    },
+    "DA_GlitterBomb19": {
+      "id": "DA_GlitterBomb19",
+      "name": "高能流行",
+      "en_name": "Hyperpop",
+      "breakpoints": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 5
+    },
+    "DA_Heartsteel19": {
+      "id": "DA_Heartsteel19",
+      "name": "心之钢",
+      "en_name": "Heartsteel",
+      "breakpoints": [
+        1,
+        3,
+        5,
+        7
+      ],
+      "min_units": 1,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 8
+    },
+    "DA_Heavenscale19": {
+      "id": "DA_Heavenscale19",
+      "name": "国风",
+      "en_name": "Gu Feng",
+      "breakpoints": [
+        2,
+        3,
+        4
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 4
+    },
+    "DA_Hitmaker19": {
+      "id": "DA_Hitmaker19",
+      "name": "音乐制作人",
+      "en_name": "Hitmaker",
+      "breakpoints": [
+        2,
+        4
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 6
+    },
+    "DA_Illbeats19": {
+      "id": "DA_Illbeats19",
+      "name": "大触打击乐",
+      "en_name": "Illbeats",
+      "breakpoints": [
+        2,
+        3,
+        4
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 4
+    },
+    "DA_IonicSpark19": {
+      "id": "DA_IonicSpark19",
+      "name": "离子火花",
+      "en_name": "Ionic Spark",
+      "breakpoints": [
+        3,
+        5,
+        7,
+        10
+      ],
+      "min_units": 3,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 11
+    },
+    "DA_Jazz19": {
+      "id": "DA_Jazz19",
+      "name": "爵士乐",
+      "en_name": "Jazz",
+      "breakpoints": [
+        2,
+        3,
+        4
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 4
+    },
+    "DA_Juggernaut19": {
+      "id": "DA_Juggernaut19",
+      "name": "主宰",
+      "en_name": "Juggernaut",
+      "breakpoints": [
+        2,
+        4,
+        6
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 9
+    },
+    "DA_KDA19": {
+      "id": "DA_KDA19",
+      "name": "K/DA",
+      "en_name": "K/DA",
+      "breakpoints": [
+        3,
+        5,
+        7,
+        10,
+        13,
+        15,
+        21
+      ],
+      "min_units": 3,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 9
+    },
+    "DA_Manager19": {
+      "id": "DA_Manager19",
+      "name": "经纪人",
+      "en_name": "Manager",
+      "breakpoints": [
+        2,
+        3,
+        4
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 3
+    },
+    "DA_Mosher19": {
+      "id": "DA_Mosher19",
+      "name": "舞者",
+      "en_name": "Slayer",
+      "breakpoints": [
+        2,
+        4,
+        6
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 8
+    },
+    "DA_MysticInstrument19": {
+      "id": "DA_MysticInstrument19",
+      "name": "神秘乐器",
+      "en_name": "Mystical Instrument",
+      "breakpoints": [],
+      "min_units": 0,
+      "is_unique": false,
+      "counts_for_smeech": false,
+      "unit_count": 0
+    },
+    "DA_OceanSong19": {
+      "id": "DA_OceanSong19",
+      "name": "海之歌",
+      "en_name": "Beach Pop",
+      "breakpoints": [
+        3,
+        5,
+        7
+      ],
+      "min_units": 3,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 8
+    },
+    "DA_Pentakill19": {
+      "id": "DA_Pentakill19",
+      "name": "五杀乐队",
+      "en_name": "Pentakill",
+      "breakpoints": [
+        3,
+        5,
+        7
+      ],
+      "min_units": 3,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 8
+    },
+    "DA_Prodigy19": {
+      "id": "DA_Prodigy19",
+      "name": "天才",
+      "en_name": "Prodigy",
+      "breakpoints": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 6
+    },
+    "DA_Renegade19": {
+      "id": "DA_Renegade19",
+      "name": "非主流",
+      "en_name": "Renegade",
+      "breakpoints": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 6
+    },
+    "DA_RnB19": {
+      "id": "DA_RnB19",
+      "name": "R&B",
+      "en_name": "R&B",
+      "breakpoints": [
+        1,
+        2
+      ],
+      "min_units": 1,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 2
+    },
+    "DA_Swiftstriker19": {
+      "id": "DA_Swiftstriker19",
+      "name": "迅击鼓手",
+      "en_name": "Swiftstriker",
+      "breakpoints": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 8
+    },
+    "DA_Trickshot19": {
+      "id": "DA_Trickshot19",
+      "name": "花式射手",
+      "en_name": "Trickshot",
+      "breakpoints": [
+        2,
+        3,
+        4
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 6
+    },
+    "DA_TrueDamage19": {
+      "id": "DA_TrueDamage19",
+      "name": "真实伤害",
+      "en_name": "True Damage",
+      "breakpoints": [
+        3,
+        5
+      ],
+      "min_units": 3,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 7
+    },
+    "DA_Virtuosos19": {
+      "id": "DA_Virtuosos19",
+      "name": "古典乐",
+      "en_name": "Classical",
+      "breakpoints": [
+        2,
+        4,
+        6
+      ],
+      "min_units": 2,
+      "is_unique": false,
+      "counts_for_smeech": true,
+      "unit_count": 7
+    }
+  },
+  "champions": {
+    "DA_Elise19": {
+      "id": "DA_Elise19",
+      "name": "伊莉丝",
+      "en_name": "Elise",
+      "cost": 1,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Frontman19"
+      ],
+      "unlock": null
+    },
+    "DA_Gnar19": {
+      "id": "DA_Gnar19",
+      "name": "纳尔",
+      "en_name": "Gnar",
+      "cost": 1,
+      "traits": [
+        "DA_Pentakill19",
+        "DA_Trickshot19"
+      ],
+      "unlock": null
+    },
+    "DA_Katarina19": {
+      "id": "DA_Katarina19",
+      "name": "卡特琳娜",
+      "en_name": "Katarina",
+      "cost": 1,
+      "traits": [
+        "DA_Virtuosos19",
+        "DA_Mosher19"
+      ],
+      "unlock": null
+    },
+    "DA_Kayn19": {
+      "id": "DA_Kayn19",
+      "name": "凯隐",
+      "en_name": "Kayn",
+      "cost": 1,
+      "traits": [
+        "DA_Heartsteel19",
+        "DA_Mosher19"
+      ],
+      "unlock": null
+    },
+    "DA_Kennen19": {
+      "id": "DA_Kennen19",
+      "name": "凯南",
+      "en_name": "Kennen",
+      "cost": 1,
+      "traits": [
+        "DA_TrueDamage19",
+        "DA_Bodyguard19"
+      ],
+      "unlock": null
+    },
+    "DA_Kobuko19": {
+      "id": "DA_Kobuko19",
+      "name": "可酷伯",
+      "en_name": "Kobuko",
+      "cost": 1,
+      "traits": [
+        "DA_GlitterBomb19",
+        "DA_Frontman19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "2星【吉格斯】携带着1件装备"
+      }
+    },
+    "DA_Lillia19": {
+      "id": "DA_Lillia19",
+      "name": "莉莉娅",
+      "en_name": "Lillia",
+      "cost": 1,
+      "traits": [
+        "DA_KDA19",
+        "DA_Bodyguard19"
+      ],
+      "unlock": null
+    },
+    "DA_Neeko19": {
+      "id": "DA_Neeko19",
+      "name": "妮蔻",
+      "en_name": "Neeko",
+      "cost": 1,
+      "traits": [
+        "DA_KDA19",
+        "DA_Encore19",
+        "DA_Prodigy19"
+      ],
+      "unlock": null
+    },
+    "DA_Olaf19": {
+      "id": "DA_Olaf19",
+      "name": "奥拉夫",
+      "en_name": "Olaf",
+      "cost": 1,
+      "traits": [
+        "DA_Pentakill19",
+        "DA_DemonVision19",
+        "DA_Juggernaut19"
+      ],
+      "unlock": null
+    },
+    "DA_Sett19": {
+      "id": "DA_Sett19",
+      "name": "瑟提",
+      "en_name": "Sett",
+      "cost": 1,
+      "traits": [
+        "DA_Heartsteel19",
+        "DA_Frontman19"
+      ],
+      "unlock": null
+    },
+    "DA_Taric19": {
+      "id": "DA_Taric19",
+      "name": "塔里克",
+      "en_name": "Taric",
+      "cost": 1,
+      "traits": [
+        "DA_OceanSong19",
+        "DA_Juggernaut19"
+      ],
+      "unlock": null
+    },
+    "DA_Varus19": {
+      "id": "DA_Varus19",
+      "name": "韦鲁斯",
+      "en_name": "Varus",
+      "cost": 1,
+      "traits": [
+        "DA_DemonVision19",
+        "DA_Encore19"
+      ],
+      "unlock": null
+    },
+    "DA_Yunara19": {
+      "id": "DA_Yunara19",
+      "name": "芸阿娜",
+      "en_name": "Yunara",
+      "cost": 1,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Swiftstriker19"
+      ],
+      "unlock": null
+    },
+    "DA_Ziggs19": {
+      "id": "DA_Ziggs19",
+      "name": "吉格斯",
+      "en_name": "Ziggs",
+      "cost": 1,
+      "traits": [
+        "DA_GlitterBomb19",
+        "DA_Arcanist19",
+        "DA_Swiftstriker19"
+      ],
+      "unlock": null
+    },
+    "DA_Zoe19": {
+      "id": "DA_Zoe19",
+      "name": "佐伊",
+      "en_name": "Zoe",
+      "cost": 1,
+      "traits": [
+        "DA_OceanSong19",
+        "DA_Arcanist19"
+      ],
+      "unlock": null
+    },
+    "DA_Annie19": {
+      "id": "DA_Annie19",
+      "name": "安妮",
+      "en_name": "Annie",
+      "cost": 2,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Arcanist19",
+        "DA_Juggernaut19"
+      ],
+      "unlock": null
+    },
+    "DA_Ashe19": {
+      "id": "DA_Ashe19",
+      "name": "艾希",
+      "en_name": "Ashe",
+      "cost": 2,
+      "traits": [
+        "DA_OceanSong19",
+        "DA_Swiftstriker19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "1个【海之歌】弈子携带着2件装备。"
+      }
+    },
+    "DA_Camille19": {
+      "id": "DA_Camille19",
+      "name": "卡蜜尔",
+      "en_name": "Camille",
+      "cost": 2,
+      "traits": [
+        "DA_DemonVision19",
+        "DA_Mosher19"
+      ],
+      "unlock": null
+    },
+    "DA_Ezreal19": {
+      "id": "DA_Ezreal19",
+      "name": "伊泽瑞尔",
+      "en_name": "Ezreal",
+      "cost": 2,
+      "traits": [
+        "DA_Heartsteel19",
+        "DA_Encore19"
+      ],
+      "unlock": null
+    },
+    "DA_Gragas19": {
+      "id": "DA_Gragas19",
+      "name": "古拉加斯",
+      "en_name": "Gragas",
+      "cost": 2,
+      "traits": [
+        "DA_KDA19",
+        "DA_Juggernaut19"
+      ],
+      "unlock": null
+    },
+    "DA_Illaoi19": {
+      "id": "DA_Illaoi19",
+      "name": "俄洛伊",
+      "en_name": "Illaoi",
+      "cost": 2,
+      "traits": [
+        "DA_Illbeats19",
+        "DA_Frontman19"
+      ],
+      "unlock": null
+    },
+    "DA_Jax19": {
+      "id": "DA_Jax19",
+      "name": "贾克斯",
+      "en_name": "Jax",
+      "cost": 2,
+      "traits": [
+        "DA_EDM19",
+        "DA_Bodyguard19",
+        "DA_Swiftstriker19"
+      ],
+      "unlock": null
+    },
+    "DA_Karthus19": {
+      "id": "DA_Karthus19",
+      "name": "卡尔萨斯",
+      "en_name": "Karthus",
+      "cost": 2,
+      "traits": [
+        "DA_Pentakill19",
+        "DA_Arcanist19"
+      ],
+      "unlock": null
+    },
+    "DA_Lucian19": {
+      "id": "DA_Lucian19",
+      "name": "卢锡安",
+      "en_name": "Lucian",
+      "cost": 2,
+      "traits": [
+        "DA_Jazz19",
+        "DA_Hitmaker19",
+        "DA_Encore19"
+      ],
+      "unlock": null
+    },
+    "DA_Lulu19": {
+      "id": "DA_Lulu19",
+      "name": "璐璐",
+      "en_name": "Lulu",
+      "cost": 2,
+      "traits": [
+        "DA_GlitterBomb19",
+        "DA_Choreographer19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "使你的【高能流行】弈子在该羁绊激活时施放10次技能。"
+      }
+    },
+    "DA_Lux19": {
+      "id": "DA_Lux19",
+      "name": "拉克丝",
+      "en_name": "Lux",
+      "cost": 2,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Prodigy19"
+      ],
+      "unlock": null
+    },
+    "DA_Nasus19": {
+      "id": "DA_Nasus19",
+      "name": "内瑟斯",
+      "en_name": "Nasus",
+      "cost": 2,
+      "traits": [
+        "DA_Virtuosos19",
+        "DA_Bodyguard19"
+      ],
+      "unlock": null
+    },
+    "DA_Qiyana19": {
+      "id": "DA_Qiyana19",
+      "name": "奇亚娜",
+      "en_name": "Qiyana",
+      "cost": 2,
+      "traits": [
+        "DA_TrueDamage19",
+        "DA_Renegade19"
+      ],
+      "unlock": null
+    },
+    "DA_RenataGlasc19": {
+      "id": "DA_RenataGlasc19",
+      "name": "烈娜塔·戈拉斯克",
+      "en_name": "Renata Glasc",
+      "cost": 2,
+      "traits": [
+        "DA_Virtuosos19",
+        "DA_Choreographer19"
+      ],
+      "unlock": null
+    },
+    "DA_Renekton19": {
+      "id": "DA_Renekton19",
+      "name": "雷克顿",
+      "en_name": "Renekton",
+      "cost": 2,
+      "traits": [
+        "DA_OceanSong19",
+        "DA_Frontman19"
+      ],
+      "unlock": null
+    },
+    "DA_Samira19": {
+      "id": "DA_Samira19",
+      "name": "莎弥拉",
+      "en_name": "Samira",
+      "cost": 2,
+      "traits": [
+        "DA_Virtuosos19",
+        "DA_Renegade19",
+        "DA_Trickshot19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "2件装备配备在1个【古典乐】、【非主流】或【花式射手】弈子身上。"
+      }
+    },
+    "DA_Seraphine19_Indie": {
+      "id": "DA_Seraphine19_Indie",
+      "name": "萨勒芬妮",
+      "en_name": "Seraphine",
+      "cost": 2,
+      "traits": [
+        "DA_Seraphine19_IndieTrait"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "在第2阶段选秀前刷新4次。"
+      }
+    },
+    "DA_Tristana19": {
+      "id": "DA_Tristana19",
+      "name": "崔丝塔娜",
+      "en_name": "Tristana",
+      "cost": 2,
+      "traits": [
+        "DA_GlitterBomb19",
+        "DA_Hitmaker19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "在激活【高能流行】的情况下达成5次击杀。"
+      }
+    },
+    "DA_Amumu19": {
+      "id": "DA_Amumu19",
+      "name": "阿木木",
+      "en_name": "Amumu",
+      "cost": 3,
+      "traits": [
+        "DA_Amumu19_UniqueTrait"
+      ],
+      "unlock": null
+    },
+    "DA_Bard19": {
+      "id": "DA_Bard19",
+      "name": "巴德",
+      "en_name": "Bard",
+      "cost": 3,
+      "traits": [
+        "DA_Jazz19",
+        "DA_Swiftstriker19"
+      ],
+      "unlock": null
+    },
+    "DA_Braum19": {
+      "id": "DA_Braum19",
+      "name": "布隆",
+      "en_name": "Braum",
+      "cost": 3,
+      "traits": [
+        "DA_Illbeats19",
+        "DA_Juggernaut19"
+      ],
+      "unlock": null
+    },
+    "DA_Briar19": {
+      "id": "DA_Briar19",
+      "name": "贝蕾亚",
+      "en_name": "Briar",
+      "cost": 3,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Mosher19"
+      ],
+      "unlock": null
+    },
+    "DA_Draven19": {
+      "id": "DA_Draven19",
+      "name": "德莱文",
+      "en_name": "Draven",
+      "cost": 3,
+      "traits": [
+        "DA_Illbeats19",
+        "DA_Trickshot19"
+      ],
+      "unlock": null
+    },
+    "DA_Ekko19": {
+      "id": "DA_Ekko19",
+      "name": "艾克",
+      "en_name": "Ekko",
+      "cost": 3,
+      "traits": [
+        "DA_TrueDamage19",
+        "DA_Juggernaut19",
+        "DA_Prodigy19"
+      ],
+      "unlock": null
+    },
+    "DA_Evelynn19": {
+      "id": "DA_Evelynn19",
+      "name": "伊芙琳",
+      "en_name": "Evelynn",
+      "cost": 3,
+      "traits": [
+        "DA_KDA19",
+        "DA_Renegade19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "3个不同的【K/DA】或【非主流】弈子。"
+      }
+    },
+    "DA_Galio19": {
+      "id": "DA_Galio19",
+      "name": "加里奥",
+      "en_name": "Galio",
+      "cost": 3,
+      "traits": [
+        "DA_Jazz19",
+        "DA_Frontman19"
+      ],
+      "unlock": null
+    },
+    "DA_KSante19": {
+      "id": "DA_KSante19",
+      "name": "奎桑提",
+      "en_name": "K'Sante",
+      "cost": 3,
+      "traits": [
+        "DA_Heartsteel19",
+        "DA_Bodyguard19"
+      ],
+      "unlock": null
+    },
+    "DA_Kaisa19": {
+      "id": "DA_Kaisa19",
+      "name": "卡莎",
+      "en_name": "Kai'Sa",
+      "cost": 3,
+      "traits": [
+        "DA_KDA19",
+        "DA_Trickshot19"
+      ],
+      "unlock": null
+    },
+    "DA_Malzahar19": {
+      "id": "DA_Malzahar19",
+      "name": "玛尔扎哈",
+      "en_name": "Malzahar",
+      "cost": 3,
+      "traits": [
+        "DA_Malzahar19_UniqueTrait",
+        "DA_Prodigy19"
+      ],
+      "unlock": null
+    },
+    "DA_Senna19": {
+      "id": "DA_Senna19",
+      "name": "赛娜",
+      "en_name": "Senna",
+      "cost": 3,
+      "traits": [
+        "DA_TrueDamage19",
+        "DA_Hitmaker19"
+      ],
+      "unlock": null
+    },
+    "DA_Swain19": {
+      "id": "DA_Swain19",
+      "name": "斯维因",
+      "en_name": "Swain",
+      "cost": 3,
+      "traits": [
+        "DA_DemonVision19",
+        "DA_Arcanist19",
+        "DA_Frontman19"
+      ],
+      "unlock": null
+    },
+    "DA_Syndra19": {
+      "id": "DA_Syndra19",
+      "name": "辛德拉",
+      "en_name": "Syndra",
+      "cost": 3,
+      "traits": [
+        "DA_OceanSong19",
+        "DA_Choreographer19"
+      ],
+      "unlock": null
+    },
+    "DA_Tibbers19": {
+      "id": "DA_Tibbers19",
+      "name": "提伯斯",
+      "en_name": "Tibbers",
+      "cost": 3,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Bodyguard19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "2星【安妮】携带着1件装备。"
+      }
+    },
+    "DA_Viego19": {
+      "id": "DA_Viego19",
+      "name": "佛耶戈",
+      "en_name": "Viego",
+      "cost": 3,
+      "traits": [
+        "DA_Pentakill19",
+        "DA_Choreographer19",
+        "DA_Mosher19"
+      ],
+      "unlock": null
+    },
+    "DA_19_Ahri": {
+      "id": "DA_19_Ahri",
+      "name": "阿狸",
+      "en_name": "Ahri",
+      "cost": 4,
+      "traits": [
+        "DA_KDA19",
+        "DA_Choreographer19"
+      ],
+      "unlock": null
+    },
+    "DA_Alistar19": {
+      "id": "DA_Alistar19",
+      "name": "阿利斯塔",
+      "en_name": "Alistar",
+      "cost": 4,
+      "traits": [
+        "DA_Alistar19_UniqueTrait"
+      ],
+      "unlock": {
+        "level_required": 7,
+        "condition": "1件【锁子甲】配备给1个术师或射手弈子。"
+      }
+    },
+    "DA_Alune19": {
+      "id": "DA_Alune19",
+      "name": "拉露恩",
+      "en_name": "Alune",
+      "cost": 4,
+      "traits": [
+        "DA_Heartsteel19",
+        "DA_Manager19",
+        "DA_Prodigy19"
+      ],
+      "unlock": {
+        "level_required": 7,
+        "condition": "4个不同的【心之钢】或【天才】弈子。"
+      }
+    },
+    "DA_Aurora19": {
+      "id": "DA_Aurora19",
+      "name": "阿萝拉",
+      "en_name": "Aurora",
+      "cost": 4,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Renegade19"
+      ],
+      "unlock": null
+    },
+    "DA_Garen19": {
+      "id": "DA_Garen19",
+      "name": "盖伦",
+      "en_name": "Garen",
+      "cost": 4,
+      "traits": [
+        "DA_Garen19_UniqueTrait",
+        "DA_Choreographer19"
+      ],
+      "unlock": null
+    },
+    "DA_Graves19": {
+      "id": "DA_Graves19",
+      "name": "格雷福斯",
+      "en_name": "Graves",
+      "cost": 4,
+      "traits": [
+        "DA_OceanSong19",
+        "DA_Renegade19"
+      ],
+      "unlock": null
+    },
+    "DA_Jhin19": {
+      "id": "DA_Jhin19",
+      "name": "烬",
+      "en_name": "Jhin",
+      "cost": 4,
+      "traits": [
+        "DA_Virtuosos19",
+        "DA_Encore19"
+      ],
+      "unlock": null
+    },
+    "DA_Jinx19": {
+      "id": "DA_Jinx19",
+      "name": "金克丝",
+      "en_name": "Jinx",
+      "cost": 4,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Hitmaker19"
+      ],
+      "unlock": {
+        "level_required": 7,
+        "condition": "3件装备配备在1个【离子火花】或【音乐制作人】弈子身上。"
+      }
+    },
+    "DA_Kayle19": {
+      "id": "DA_Kayle19",
+      "name": "凯尔",
+      "en_name": "Kayle",
+      "cost": 4,
+      "traits": [
+        "DA_Pentakill19",
+        "DA_Swiftstriker19"
+      ],
+      "unlock": {
+        "level_required": 7,
+        "condition": "4个不同的【五杀乐队】或【迅击鼓手】弈子。"
+      }
+    },
+    "DA_Leona19": {
+      "id": "DA_Leona19",
+      "name": "蕾欧娜",
+      "en_name": "Leona",
+      "cost": 4,
+      "traits": [
+        "DA_KDA19",
+        "DA_Bodyguard19",
+        "DA_Manager19"
+      ],
+      "unlock": null
+    },
+    "DA_Locke19": {
+      "id": "DA_Locke19",
+      "name": "洛克",
+      "en_name": "Locke",
+      "cost": 4,
+      "traits": [
+        "DA_DemonVision19",
+        "DA_Swiftstriker19"
+      ],
+      "unlock": null
+    },
+    "DA_Mel19": {
+      "id": "DA_Mel19",
+      "name": "梅尔",
+      "en_name": "Mel",
+      "cost": 4,
+      "traits": [
+        "DA_RnB19",
+        "DA_Arcanist19"
+      ],
+      "unlock": null
+    },
+    "DA_Shyvana19": {
+      "id": "DA_Shyvana19",
+      "name": "希瓦娜",
+      "en_name": "Shyvana",
+      "cost": 4,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Frontman19"
+      ],
+      "unlock": null
+    },
+    "DA_Thresh19": {
+      "id": "DA_Thresh19",
+      "name": "锤石",
+      "en_name": "Thresh",
+      "cost": 4,
+      "traits": [
+        "DA_Virtuosos19",
+        "DA_Frontman19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "敌人因【古典乐】而【沉醉】275秒。"
+      }
+    },
+    "DA_Vayne19": {
+      "id": "DA_Vayne19",
+      "name": "薇恩",
+      "en_name": "Vayne",
+      "cost": 4,
+      "traits": [
+        "DA_DemonVision19",
+        "DA_Trickshot19"
+      ],
+      "unlock": {
+        "level_required": 7,
+        "condition": "5独特星级总数的【摇滚恶魔】或【花式射手】。"
+      }
+    },
+    "DA_Wukong19": {
+      "id": "DA_Wukong19",
+      "name": "孙悟空",
+      "en_name": "Wukong",
+      "cost": 4,
+      "traits": [
+        "DA_Heavenscale19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "在登场了【霞】的状态下，友军们造成25000伤害。"
+      }
+    },
+    "DA_Xayah19": {
+      "id": "DA_Xayah19",
+      "name": "霞",
+      "en_name": "Xayah",
+      "cost": 4,
+      "traits": [
+        "DA_Heavenscale19",
+        "DA_Hitmaker19"
+      ],
+      "unlock": null
+    },
+    "DA_Yasuo19": {
+      "id": "DA_Yasuo19",
+      "name": "亚索",
+      "en_name": "Yasuo",
+      "cost": 4,
+      "traits": [
+        "DA_TrueDamage19",
+        "DA_Mosher19"
+      ],
+      "unlock": {
+        "level_required": 7,
+        "condition": "6独特星级总数的【真实伤害】或【舞者】弈子。"
+      }
+    },
+    "DA_Yone19": {
+      "id": "DA_Yone19",
+      "name": "永恩",
+      "en_name": "Yone",
+      "cost": 4,
+      "traits": [
+        "DA_Heartsteel19",
+        "DA_Mosher19"
+      ],
+      "unlock": null
+    },
+    "DA_Yorick19": {
+      "id": "DA_Yorick19",
+      "name": "约里克",
+      "en_name": "Yorick",
+      "cost": 4,
+      "traits": [
+        "DA_Pentakill19",
+        "DA_Juggernaut19"
+      ],
+      "unlock": null
+    },
+    "DA_Yuumi19": {
+      "id": "DA_Yuumi19",
+      "name": "悠米",
+      "en_name": "Yuumi",
+      "cost": 4,
+      "traits": [
+        "DA_Illbeats19",
+        "DA_Encore19"
+      ],
+      "unlock": null
+    },
+    "DA_Zac19": {
+      "id": "DA_Zac19",
+      "name": "扎克",
+      "en_name": "Zac",
+      "cost": 4,
+      "traits": [
+        "DA_OceanSong19",
+        "DA_Juggernaut19"
+      ],
+      "unlock": {
+        "level_required": 7,
+        "condition": "5个不同的【海之歌】或【主宰】弈子。"
+      }
+    },
+    "DA_AkaliKDA19": {
+      "id": "DA_AkaliKDA19",
+      "name": "阿卡丽",
+      "en_name": "Akali",
+      "cost": 5,
+      "traits": [
+        "DA_KDA19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "12独特星级总数的【K/DA】，且未解锁【阿卡丽(真实伤害)】。"
+      }
+    },
+    "DA_Akali_TrueDamage19": {
+      "id": "DA_Akali_TrueDamage19",
+      "name": "阿卡丽",
+      "en_name": "Akali",
+      "cost": 5,
+      "traits": [
+        "DA_TrueDamage19",
+        "DA_Akali_TrueDamage19_UniqueTrait"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "赚取320 来自【真实伤害】的【珠光贵气】，且未解锁【阿卡丽(K/DA)】。"
+      }
+    },
+    "DA_Aphelios19": {
+      "id": "DA_Aphelios19",
+      "name": "厄斐琉斯",
+      "en_name": "Aphelios",
+      "cost": 5,
+      "traits": [
+        "DA_Heartsteel19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "2星【拉露恩】或【永恩】。"
+      }
+    },
+    "DA_DrMundo19": {
+      "id": "DA_DrMundo19",
+      "name": "蒙多医生",
+      "en_name": "Dr. Mundo",
+      "cost": 5,
+      "traits": [
+        "DA_DrMundo19_UniqueTrait",
+        "DA_Manager19"
+      ],
+      "unlock": null
+    },
+    "DA_Gwen19": {
+      "id": "DA_Gwen19",
+      "name": "格温",
+      "en_name": "Gwen",
+      "cost": 5,
+      "traits": [
+        "DA_IonicSpark19",
+        "DA_Gwen19_UniqueTrait"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "【离子火花粉丝】热情应援250次。"
+      }
+    },
+    "DA_Janna19": {
+      "id": "DA_Janna19",
+      "name": "迦娜",
+      "en_name": "Janna",
+      "cost": 5,
+      "traits": [
+        "DA_Janna19_UniqueTrait",
+        "DA_Heavenscale19",
+        "DA_Prodigy19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "在登场了【霞】的状态下赚取25利息。"
+      }
+    },
+    "DA_LeeSin19": {
+      "id": "DA_LeeSin19",
+      "name": "李青",
+      "en_name": "Lee Sin",
+      "cost": 5,
+      "traits": [
+        "DA_Heavenscale19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "在登场了【霞】的状态下造成40玩家伤害。"
+      }
+    },
+    "DA_MissFortune19": {
+      "id": "DA_MissFortune19",
+      "name": "厄运小姐",
+      "en_name": "Miss Fortune",
+      "cost": 5,
+      "traits": [
+        "DA_MissFortune19_UniqueTrait",
+        "DA_Hitmaker19"
+      ],
+      "unlock": null
+    },
+    "DA_Mordekaiser19": {
+      "id": "DA_Mordekaiser19",
+      "name": "莫德凯撒",
+      "en_name": "Mordekaiser",
+      "cost": 5,
+      "traits": [
+        "DA_Pentakill19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "9独特星级总数的【五杀乐队】。"
+      }
+    },
+    "DA_Nidalee19": {
+      "id": "DA_Nidalee19",
+      "name": "奈德丽",
+      "en_name": "Nidalee",
+      "cost": 5,
+      "traits": [
+        "DA_Nidalee19_UniqueTrait",
+        "DA_Choreographer19"
+      ],
+      "unlock": null
+    },
+    "DA_Nunu19": {
+      "id": "DA_Nunu19",
+      "name": "努努和威朗普",
+      "en_name": "Nunu & Willump",
+      "cost": 5,
+      "traits": [
+        "DA_Nunu19_UniqueTrait",
+        "DA_Frontman19"
+      ],
+      "unlock": null
+    },
+    "DA_Pyke19": {
+      "id": "DA_Pyke19",
+      "name": "派克",
+      "en_name": "Pyke",
+      "cost": 5,
+      "traits": [
+        "DA_DemonVision19",
+        "DA_Renegade19"
+      ],
+      "unlock": {
+        "level_required": 7,
+        "condition": "战斗结束时拥有85或更多金币。"
+      }
+    },
+    "DA_Rell19": {
+      "id": "DA_Rell19",
+      "name": "芮尔",
+      "en_name": "Rell",
+      "cost": 5,
+      "traits": [
+        "DA_RnB19",
+        "DA_Rell19_UniqueTrait"
+      ],
+      "unlock": null
+    },
+    "DA_Taliyah19": {
+      "id": "DA_Taliyah19",
+      "name": "塔莉垭",
+      "en_name": "Taliyah",
+      "cost": 5,
+      "traits": [
+        "DA_OceanSong19",
+        "DA_Encore19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "每个费用的1个弈子在开战时位于【海之歌】格子内。"
+      }
+    },
+    "DA_Teemo19": {
+      "id": "DA_Teemo19",
+      "name": "提莫",
+      "en_name": "Teemo",
+      "cost": 5,
+      "traits": [
+        "DA_GlitterBomb19",
+        "DA_Teemo19_UniqueTrait"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "收集900 来自【高能流行】的【热度】。"
+      }
+    },
+    "DA_TwistedFate19": {
+      "id": "DA_TwistedFate19",
+      "name": "崔斯特",
+      "en_name": "Twisted Fate",
+      "cost": 5,
+      "traits": [
+        "DA_TwistedFate19_UniqueTrait",
+        "DA_Trickshot19"
+      ],
+      "unlock": null
+    },
+    "DA_Vi19": {
+      "id": "DA_Vi19",
+      "name": "蔚",
+      "en_name": "Vi",
+      "cost": 5,
+      "traits": [
+        "DA_EDM19",
+        "DA_Juggernaut19"
+      ],
+      "unlock": null
+    },
+    "DA_Vladimir19": {
+      "id": "DA_Vladimir19",
+      "name": "弗拉基米尔",
+      "en_name": "Vladimir",
+      "cost": 5,
+      "traits": [
+        "DA_Virtuosos19",
+        "DA_Arcanist19"
+      ],
+      "unlock": {
+        "level_required": 8,
+        "condition": "仅1个弈子处在战场的前两排。"
+      }
+    },
+    "DA_Zeri19": {
+      "id": "DA_Zeri19",
+      "name": "泽丽",
+      "en_name": "Zeri",
+      "cost": 5,
+      "traits": [
+        "DA_Zeri19_UniqueTrait",
+        "DA_Swiftstriker19"
+      ],
+      "unlock": null
+    },
+    "DA_BaronNashor19": {
+      "id": "DA_BaronNashor19",
+      "name": "纳什男爵",
+      "en_name": "Baron Nashor",
+      "cost": 7,
+      "traits": [
+        "DA_BaronNashor19_UniqueTrait"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "集齐全部5个男爵乐团成员。 / 使用你最强大的那个【玛尔扎哈】造成60000伤害。"
+      }
+    },
+    "DA_Rakan19": {
+      "id": "DA_Rakan19",
+      "name": "洛",
+      "en_name": "Rakan",
+      "cost": 7,
+      "traits": [
+        "DA_Rakan19_UniqueTrait",
+        "DA_Choreographer19"
+      ],
+      "unlock": {
+        "level_required": null,
+        "condition": "在8级及以上连续赢得4场战斗 / 在8级及以上连续输掉3场战斗"
+      }
+    },
+    "DA_Smeech19": {
+      "id": "DA_Smeech19",
+      "name": "史密奇",
+      "en_name": "Smeech",
+      "cost": 7,
+      "traits": [
+        "DA_Jazz19",
+        "DA_Mosher19"
+      ],
+      "unlock": {
+        "level_required": 9,
+        "condition": "激活9个及以上的非单人羁绊。"
+      }
+    },
+    "DA_Sona19": {
+      "id": "DA_Sona19",
+      "name": "娑娜",
+      "en_name": "Sona",
+      "cost": 7,
+      "traits": [
+        "DA_Sona19_UniqueTrait",
+        "DA_Collab19"
+      ],
+      "unlock": {
+        "level_required": 10,
+        "condition": "【合奏】弈子在玩家对战期间【灵光一闪】20次。"
+      }
+    }
+  },
+  "collab_groups": [
+    {
+      "id": 1,
+      "units": [
+        "DA_Taric19",
+        "DA_Camille19",
+        "DA_Ezreal19",
+        "DA_Senna19",
+        "DA_Tibbers19",
+        "DA_DrMundo19"
+      ]
+    },
+    {
+      "id": 2,
+      "units": [
+        "DA_Gnar19",
+        "DA_Camille19",
+        "DA_Nasus19",
+        "DA_Yuumi19",
+        "DA_Shyvana19"
+      ]
+    },
+    {
+      "id": 3,
+      "units": [
+        "DA_Kennen19",
+        "DA_Sett19",
+        "DA_Karthus19",
+        "DA_Bard19",
+        "DA_Evelynn19",
+        "DA_TwistedFate19"
+      ]
+    },
+    {
+      "id": 4,
+      "units": [
+        "DA_Lillia19",
+        "DA_Karthus19",
+        "DA_Camille19",
+        "DA_Braum19",
+        "DA_Aurora19"
+      ]
+    },
+    {
+      "id": 5,
+      "units": [
+        "DA_Taric19",
+        "DA_Kayn19",
+        "DA_RenataGlasc19",
+        "DA_Bard19",
+        "DA_Shyvana19"
+      ]
+    },
+    {
+      "id": 6,
+      "units": [
+        "DA_Gnar19",
+        "DA_Kennen19",
+        "DA_Gragas19",
+        "DA_Amumu19",
+        "DA_Aurora19"
+      ]
+    },
+    {
+      "id": 7,
+      "units": [
+        "DA_Kayn19",
+        "DA_Varus19",
+        "DA_Karthus19",
+        "DA_Illaoi19",
+        "DA_Tibbers19",
+        "DA_Graves19"
+      ]
+    },
+    {
+      "id": 8,
+      "units": [
+        "DA_Elise19",
+        "DA_Kayn19",
+        "DA_Karthus19",
+        "DA_Malzahar19",
+        "DA_Jhin19"
+      ]
+    },
+    {
+      "id": 9,
+      "units": [
+        "DA_Sett19",
+        "DA_Yunara19",
+        "DA_Qiyana19",
+        "DA_Braum19",
+        "DA_Xayah19"
+      ]
+    },
+    {
+      "id": 10,
+      "units": [
+        "DA_Kennen19",
+        "DA_Gnar19",
+        "DA_Ezreal19",
+        "DA_RenataGlasc19",
+        "DA_Evelynn19",
+        "DA_Locke19"
+      ]
+    },
+    {
+      "id": 11,
+      "units": [
+        "DA_Kayn19",
+        "DA_Yunara19",
+        "DA_Nasus19",
+        "DA_Senna19",
+        "DA_Evelynn19",
+        "DA_Nunu19"
+      ]
+    },
+    {
+      "id": 12,
+      "units": [
+        "DA_Gnar19",
+        "DA_Yunara19",
+        "DA_Gragas19",
+        "DA_Qiyana19",
+        "DA_Syndra19",
+        "DA_Vladimir19"
+      ]
+    },
+    {
+      "id": 13,
+      "units": [
+        "DA_Varus19",
+        "DA_Zoe19",
+        "DA_Nasus19",
+        "DA_Bard19",
+        "DA_Draven19"
+      ]
+    },
+    {
+      "id": 14,
+      "units": [
+        "DA_Elise19",
+        "DA_Gnar19",
+        "DA_Gragas19",
+        "DA_Qiyana19",
+        "DA_Ezreal19",
+        "DA_Jinx19"
+      ]
+    },
+    {
+      "id": 15,
+      "units": [
+        "DA_Katarina19",
+        "DA_Lux19",
+        "DA_Renekton19",
+        "DA_KSante19",
+        "DA_Evelynn19",
+        "DA_Rell19"
+      ]
+    },
+    {
+      "id": 16,
+      "units": [
+        "DA_Lillia19",
+        "DA_Illaoi19",
+        "DA_RenataGlasc19",
+        "DA_Briar19",
+        "DA_Mel19"
+      ]
+    },
+    {
+      "id": 17,
+      "units": [
+        "DA_Katarina19",
+        "DA_Zoe19",
+        "DA_Gragas19",
+        "DA_Malzahar19",
+        "DA_Garen19"
+      ]
+    },
+    {
+      "id": 18,
+      "units": [
+        "DA_Lillia19",
+        "DA_Sett19",
+        "DA_RenataGlasc19",
+        "DA_Draven19",
+        "DA_Jinx19",
+        "DA_Vi19"
+      ]
+    },
+    {
+      "id": 19,
+      "units": [
+        "DA_Lillia19",
+        "DA_Ezreal19",
+        "DA_Renekton19",
+        "DA_Malzahar19",
+        "DA_Jinx19",
+        "DA_Zeri19"
+      ]
+    },
+    {
+      "id": 20,
+      "units": [
+        "DA_Katarina19",
+        "DA_Yunara19",
+        "DA_Renekton19",
+        "DA_Draven19",
+        "DA_19_Ahri"
+      ]
+    },
+    {
+      "id": 21,
+      "units": [
+        "DA_Katarina19",
+        "DA_Taric19",
+        "DA_Karthus19",
+        "DA_Galio19",
+        "DA_Xayah19"
+      ]
+    },
+    {
+      "id": 22,
+      "units": [
+        "DA_Sett19",
+        "DA_Zoe19",
+        "DA_RenataGlasc19",
+        "DA_Senna19",
+        "DA_Tibbers19",
+        "DA_Rell19"
+      ]
+    },
+    {
+      "id": 23,
+      "units": [
+        "DA_Yunara19",
+        "DA_Zoe19",
+        "DA_Illaoi19",
+        "DA_KSante19",
+        "DA_Jhin19"
+      ]
+    },
+    {
+      "id": 24,
+      "units": [
+        "DA_Varus19",
+        "DA_Lux19",
+        "DA_Renekton19",
+        "DA_Braum19",
+        "DA_Garen19"
+      ]
+    },
+    {
+      "id": 25,
+      "units": [
+        "DA_Sett19",
+        "DA_Gragas19",
+        "DA_Karthus19",
+        "DA_Briar19",
+        "DA_Yuumi19"
+      ]
+    },
+    {
+      "id": 26,
+      "units": [
+        "DA_Lillia19",
+        "DA_Lux19",
+        "DA_Qiyana19",
+        "DA_Bard19",
+        "DA_Yorick19"
+      ]
+    },
+    {
+      "id": 27,
+      "units": [
+        "DA_Elise19",
+        "DA_Gragas19",
+        "DA_RenataGlasc19",
+        "DA_Draven19",
+        "DA_Graves19"
+      ]
+    },
+    {
+      "id": 28,
+      "units": [
+        "DA_Gnar19",
+        "DA_Taric19",
+        "DA_Illaoi19",
+        "DA_Malzahar19",
+        "DA_19_Ahri"
+      ]
+    },
+    {
+      "id": 29,
+      "units": [
+        "DA_Katarina19",
+        "DA_Varus19",
+        "DA_Illaoi19",
+        "DA_Senna19",
+        "DA_Tibbers19",
+        "DA_TwistedFate19"
+      ]
+    },
+    {
+      "id": 30,
+      "units": [
+        "DA_Elise19",
+        "DA_Zoe19",
+        "DA_Nasus19",
+        "DA_Braum19",
+        "DA_Yone19"
+      ]
+    },
+    {
+      "id": 31,
+      "units": [
+        "DA_Taric19",
+        "DA_Varus19",
+        "DA_Qiyana19",
+        "DA_Briar19",
+        "DA_Vayne19",
+        "DA_MissFortune19"
+      ]
+    },
+    {
+      "id": 32,
+      "units": [
+        "DA_Lillia19",
+        "DA_Yunara19",
+        "DA_Ezreal19",
+        "DA_Galio19",
+        "DA_Garen19"
+      ]
+    },
+    {
+      "id": 33,
+      "units": [
+        "DA_Gnar19",
+        "DA_Gragas19",
+        "DA_Renekton19",
+        "DA_KSante19",
+        "DA_Mel19"
+      ]
+    },
+    {
+      "id": 34,
+      "units": [
+        "DA_Kennen19",
+        "DA_Karthus19",
+        "DA_Renekton19",
+        "DA_Draven19",
+        "DA_Yone19"
+      ]
+    },
+    {
+      "id": 35,
+      "units": [
+        "DA_Sett19",
+        "DA_Varus19",
+        "DA_Nasus19",
+        "DA_Malzahar19",
+        "DA_Aurora19"
+      ]
+    },
+    {
+      "id": 36,
+      "units": [
+        "DA_Kennen19",
+        "DA_Zoe19",
+        "DA_Lux19",
+        "DA_Galio19",
+        "DA_Evelynn19",
+        "DA_DrMundo19"
+      ]
+    },
+    {
+      "id": 37,
+      "units": [
+        "DA_Katarina19",
+        "DA_Lillia19",
+        "DA_Karthus19",
+        "DA_Syndra19",
+        "DA_Jinx19",
+        "DA_Nunu19"
+      ]
+    },
+    {
+      "id": 38,
+      "units": [
+        "DA_Kayn19",
+        "DA_RenataGlasc19",
+        "DA_Renekton19",
+        "DA_Braum19",
+        "DA_Evelynn19",
+        "DA_DrMundo19"
+      ]
+    },
+    {
+      "id": 39,
+      "units": [
+        "DA_Zoe19",
+        "DA_Camille19",
+        "DA_Illaoi19",
+        "DA_Bard19",
+        "DA_Xayah19"
+      ]
+    },
+    {
+      "id": 40,
+      "units": [
+        "DA_Elise19",
+        "DA_Karthus19",
+        "DA_Qiyana19",
+        "DA_KSante19",
+        "DA_19_Ahri"
+      ]
+    }
+  ],
+  "sona_bands": [
+    {
+      "id": "DA_KDA19",
+      "name": "K/DA",
+      "note": "最百搭，易与阿狸/蕾欧娜/盖伦等九五前排联动，补法强与羁绊层数。"
+    },
+    {
+      "id": "DA_Heartsteel19",
+      "name": "心之钢",
+      "note": "1人即激活全队加成，若已有心之钢体系可顺手冲高阶层数。"
+    },
+    {
+      "id": "DA_IonicSpark19",
+      "name": "离子火花",
+      "note": "适合前期走离子火花/金克丝过渡的局，补全 3/5/7 羁绊。"
+    },
+    {
+      "id": "DA_Pentakill19",
+      "name": "五杀乐队",
+      "note": "适合五杀凯尔/莫德凯撒体系上 10 外挂琴女时补 5/7 五杀。"
+    },
+    {
+      "id": "DA_TrueDamage19",
+      "name": "真实伤害",
+      "note": "适合真实伤害过渡局，补足 3/5 真实伤害羁绊与珠光加成。"
+    }
+  ]
+}

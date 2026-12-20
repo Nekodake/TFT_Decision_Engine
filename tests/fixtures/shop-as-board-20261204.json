@@ -1,0 +1,314 @@
+{
+  "capture_id": "0b0a37165039",
+  "observation": {
+    "scene": "combat",
+    "view": "self",
+    "stage": "1-4",
+    "gold": 3,
+    "hp": 100,
+    "level": 3,
+    "xp": 0,
+    "xp_max": 6,
+    "board": [
+      {
+        "name": "莫德凯撒",
+        "stars": 3,
+        "items": [],
+        "confidence": 0.98,
+        "bbox": [
+          428,
+          375,
+          530,
+          530
+        ]
+      },
+      {
+        "name": "拉克丝",
+        "stars": 2,
+        "items": [
+          "离子火花",
+          "天才"
+        ],
+        "confidence": 0.95,
+        "bbox": [
+          300,
+          855,
+          390,
+          960
+        ]
+      },
+      {
+        "name": "塔里克",
+        "stars": 1,
+        "items": [
+          "海之歌",
+          "主宰"
+        ],
+        "confidence": 0.92,
+        "bbox": [
+          395,
+          855,
+          485,
+          960
+        ]
+      },
+      {
+        "name": "卡特琳娜",
+        "stars": 1,
+        "items": [
+          "古典乐",
+          "舞者"
+        ],
+        "confidence": 0.92,
+        "bbox": [
+          490,
+          855,
+          580,
+          960
+        ]
+      },
+      {
+        "name": "佐伊",
+        "stars": 1,
+        "items": [
+          "海之歌",
+          "法师",
+          "合奏"
+        ],
+        "confidence": 0.9,
+        "bbox": [
+          590,
+          855,
+          680,
+          960
+        ]
+      },
+      {
+        "name": "卡特琳娜",
+        "stars": 1,
+        "items": [
+          "古典乐",
+          "舞者"
+        ],
+        "confidence": 0.88,
+        "bbox": [
+          690,
+          855,
+          780,
+          960
+        ]
+      },
+      {
+        "name": "佛耶戈",
+        "stars": null,
+        "items": [],
+        "confidence": 0.75,
+        "bbox": [
+          340,
+          230,
+          385,
+          320
+        ]
+      },
+      {
+        "name": "厄斐琉斯",
+        "stars": null,
+        "items": [],
+        "confidence": 0.7,
+        "bbox": [
+          255,
+          485,
+          295,
+          580
+        ]
+      },
+      {
+        "name": "古拉加斯",
+        "stars": null,
+        "items": [],
+        "confidence": 0.65,
+        "bbox": [
+          195,
+          660,
+          255,
+          760
+        ]
+      }
+    ],
+    "bench": null,
+    "items": [],
+    "choices": [
+      "离子火花",
+      "天才",
+      "海之歌",
+      "主宰",
+      "古典乐",
+      "舞者",
+      "法师",
+      "合奏"
+    ],
+    "augments": [
+      "摇滚恶魔",
+      "主宰",
+      "安可",
+      "舞者",
+      "五杀乐队"
+    ],
+    "traits": [
+      "摇滚恶魔",
+      "主宰",
+      "安可",
+      "舞者",
+      "五杀乐队"
+    ],
+    "special_units": [
+      {
+        "name": "莫德雷德",
+        "kind": "summon"
+      }
+    ],
+    "carousel": null,
+    "strength": "unknown",
+    "streak": null,
+    "confidence": {
+      "stage": 0.98,
+      "gold": 0.98,
+      "hp": 0.98,
+      "level": 0.98,
+      "xp": 0.98,
+      "xp_max": 0.98,
+      "board": 0.85,
+      "bench": 0.8,
+      "items": 0.95,
+      "choices": 0.98,
+      "augments": 0.95,
+      "carousel": 0.8
+    },
+    "uncertain": [
+      "佛耶戈星级与装备",
+      "厄斐琉斯星级与装备",
+      "古拉加斯星级与装备",
+      "右侧敌方棋盘单位身份未确认，未计入board",
+      "左侧羁绊层数（3>4>5>7）非棋子星级，已忽略"
+    ]
+  },
+  "review": {
+    "units": [
+      {
+        "slot": "board:0",
+        "name": "拉克丝",
+        "side": "self",
+        "kind": "champion",
+        "basis": "reference_match",
+        "visible_text": "拉克丝",
+        "details": "蓝发双马尾，穿深蓝白边短裙，手持发光法杖，头顶有星形光效；与局部图board:0及词典中拉克丝头像一致",
+        "confidence": 1.0,
+        "stars": 3,
+        "stars_confidence": 1.0
+      },
+      {
+        "slot": "board:1",
+        "name": "拉克丝",
+        "side": "self",
+        "kind": "champion",
+        "basis": "reference_match",
+        "visible_text": "拉克丝",
+        "details": "金发双马尾，穿粉紫礼服，持花束状法器；局部图board:1显示‘离子火花’‘天才’羁绊，头像与词典拉克丝‘离子火花’皮肤一致",
+        "confidence": 1.0,
+        "stars": 2,
+        "stars_confidence": 1.0
+      },
+      {
+        "slot": "board:2",
+        "name": "塔里克",
+        "side": "self",
+        "kind": "champion",
+        "basis": "reference_match",
+        "visible_text": "塔里克",
+        "details": "金色长发，赤裸上身，戴蓝色披风与项链，肌肉发达；局部图board:2显示‘海之歌’‘主宰’羁绊，与词典塔里克头像（S19海之歌主题）一致",
+        "confidence": 1.0,
+        "stars": 1,
+        "stars_confidence": 1.0
+      },
+      {
+        "slot": "board:3",
+        "name": "卡特琳娜",
+        "side": "self",
+        "kind": "champion",
+        "basis": "reference_match",
+        "visible_text": "卡特琳娜",
+        "details": "蓝发高马尾，戴面具，穿黑蓝紧身衣，持双匕首；局部图board:3显示‘古典乐’‘舞者’羁绊，与词典卡特琳娜头像（S19古典乐皮肤）一致",
+        "confidence": 1.0,
+        "stars": 1,
+        "stars_confidence": 1.0
+      },
+      {
+        "slot": "board:4",
+        "name": "佐伊",
+        "side": "self",
+        "kind": "champion",
+        "basis": "reference_match",
+        "visible_text": "佐伊",
+        "details": "蓝发双马尾，戴星形发饰，穿蓝黄相间法师袍，持星形法杖；局部图board:4显示‘海之歌’‘法师’‘合奏’羁绊，与词典佐伊头像（S19海之歌主题）一致",
+        "confidence": 1.0,
+        "stars": 1,
+        "stars_confidence": 1.0
+      },
+      {
+        "slot": "board:5",
+        "name": "卡特琳娜",
+        "side": "self",
+        "kind": "champion",
+        "basis": "reference_match",
+        "visible_text": "卡特琳娜",
+        "details": "同board:3造型：蓝发高马尾、面具、黑蓝装束、双匕首；局部图board:5显示‘古典乐’‘舞者’羁绊，与词典卡特琳娜一致",
+        "confidence": 1.0,
+        "stars": 1,
+        "stars_confidence": 1.0
+      },
+      {
+        "slot": "board:6",
+        "name": null,
+        "side": "unknown",
+        "kind": "unknown",
+        "basis": "uncertain",
+        "visible_text": null,
+        "details": "仅见小范围蓝发+金色装饰轮廓，无完整面部或特征；无法匹配词典任何头像；非己方棋盘主区域，可能为敌方单位或装饰元素",
+        "confidence": 0.3,
+        "stars": null,
+        "stars_confidence": 0.0
+      },
+      {
+        "slot": "board:7",
+        "name": null,
+        "side": "opponent",
+        "kind": "champion",
+        "basis": "uncertain",
+        "visible_text": null,
+        "details": "红发络腮胡，赤裸上身，穿深色护甲裤，持斧；局部图board:7为侧身背影，面部不可见；词典中格雷福斯、奥拉夫、布隆等有类似体型但发型/武器不完全匹配；无可见文字确认",
+        "confidence": 0.4,
+        "stars": null,
+        "stars_confidence": 0.0
+      },
+      {
+        "slot": "board:8",
+        "name": "阿利斯塔",
+        "side": "opponent",
+        "kind": "champion",
+        "basis": "reference_match",
+        "visible_text": null,
+        "details": "红衣白须壮汉，持银盾，头戴角盔；局部图board:8清晰显示其经典造型，与词典阿利斯塔头像（S19版本）一致；虽无场上文字，但外观唯一匹配",
+        "confidence": 0.95,
+        "stars": null,
+        "stars_confidence": 0.0
+      }
+    ]
+  },
+  "user_reported_recap": [
+    "卡密尔",
+    "韦鲁斯",
+    "奥拉夫",
+    "恶魔偶像"
+  ],
+  "note": "人工名单只用于核对，不是识别器的候选白名单；本案例原图未保存"
+}

@@ -1,0 +1,1382 @@
+"""Main PySide6 application shell for Scheme B (曜石毛玻璃)."""
+from contextvars import copy_context
+import ctypes
+import json
+from pathlib import Path
+import queue
+import sys
+import threading
+import time
+
+from PIL import Image
+import numpy as np
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+    QMainWindow, QProgressBar, QPushButton, QVBoxLayout, QWidget,
+)
+
+from .. import capture, diagnostics as debug
+from ..board_directions import BoardScanStabilizer, DirectionStabilizer, recommend_directions
+from ..board_scanner import FastBoardScanner
+from ..calibration import TOCKERS_HUD_DX, TOCKERS_SHOP_DX, load_calibration
+from ..daily_update import DailyCompUpdater
+from ..data import DATA, DataStore, atomic_json
+from ..hotkeys import CaptureHotkey, load_hotkey_config
+from ..lookup import compare_augments, find_comp
+from ..match_timeline import MatchTimeline
+from ..model_api import ModelSettings
+from ..models import GameState
+from ..overlay_model import build_overlay_payload, load_overlay_prefs, save_overlay_prefs
+from ..recap import RecapRecognizer
+from ..single_instance import SingleInstanceGuard, activate_existing_window
+from ..unit_identity import fetch_portraits, reference_directory
+from ..visual_attributes import ItemIcons, fetch_items, item_directory
+from .calibration_dialog import QtCalibrationDialog
+from .dialogs import (
+    QtAugmentHelperDialog, QtCompDetailDialog, QtDiagnosticsDialog,
+    QtSettingsDialog, QtTimelineDialog,
+)
+from .overlay import QtAdviceOverlay
+from .quick_lookup import QUICK_LOOKUP_TITLE, QtQuickLookupOverlay, QtQuickLookupPanel
+from .s19_tools import QtS19ToolsDialog
+from .shop_highlight import QtShopHighlightOverlay
+from .theme import (
+    APP_QSS, BG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX,
+    MUTED_HEX, SURFACE_HEX, app_icon, apply_dark_titlebar, brand_pixmap,
+    qfont, set_windows_app_id,
+)
+from .widgets import PillToggle
+
+
+ASSISTANT_TITLES = ("云顶决策助手", "云顶即时建议", QUICK_LOOKUP_TITLE)
+
+
+def _parse_stage_tuple(stage):
+    parts = str(stage or "").strip().split("-")
+    if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+        return int(parts[0]), int(parts[1])
+    return None
+
+
+def is_new_match_transition(prev_scan, new_scan):
+    """Return True when a live scan clearly indicates the player entered a new TFT match."""
+    if not prev_scan or not new_scan:
+        return False
+    prev_st = _parse_stage_tuple(prev_scan.get("stage"))
+    new_st = _parse_stage_tuple(new_scan.get("stage"))
+    prev_lv = prev_scan.get("level")
+    new_lv = new_scan.get("level")
+    if new_st is None:
+        return False
+    # Returning to Stage 1-x after reaching Stage 3-1+ (or Level 6+) is unambiguously a new match.
+    if new_st[0] == 1 and ((prev_st is not None and prev_st >= (3, 1)) or (isinstance(prev_lv, int) and prev_lv >= 6)):
+        return True
+    # Jumping from late Stage 3-5+ / 4-x+ directly to Stage 2-1 at low level (<=4) also means a new match.
+    if new_st == (2, 1) and isinstance(new_lv, int) and new_lv <= 4:
+        if (prev_st is not None and prev_st >= (3, 5)) or (isinstance(prev_lv, int) and prev_lv >= 7):
+            return True
+    return False
+
+
+class QtApp(QMainWindow):
+    """Main PySide6 window hosting Frosted Obsidian Glass quick lookup & in-game overlay."""
+
+    def __init__(self, resume=None, auto_capture=False, *, start_hotkeys=True):
+        super().__init__()
+        self.setWindowTitle("云顶决策助手 · TDE")
+        self.setWindowIcon(app_icon())
+        self.resize(1280, 840)
+        self.setMinimumSize(1060, 680)
+        self.setStyleSheet(f"QMainWindow {{ background-color: {BG_HEX}; }}")
+
+        self.store = DataStore()
+        self.catalog = None
+        self.ranking_catalog = None
+        self.saved_target = None
+        self.state = GameState()
+        self.decisions = []
+        self.owned_augments = []
+        self.excluded_comps = set()
+        self.timeline = MatchTimeline()
+
+        prefs = load_overlay_prefs()
+        self.overlay_force_list = False
+        self.overlay_opacity = prefs["opacity"]
+        self.shop_highlight_enabled = prefs["shop_highlight"]
+        self.shop_sound_enabled = prefs["shop_sound"]
+        self.overlay_enabled = True
+        self.overlay_manual_show = False
+        self.auto_board_scan = True
+        self.hotkey_config = load_hotkey_config()
+        self._start_hotkeys = start_hotkeys
+        self.closed = False
+        self.busy = False
+        self.capture_inflight = False
+        self.capture_generation = 0
+
+        self.recap_recognizer = None
+        self.item_icons = None
+        self.board_scanner = None
+        self.board_scanner_warming = False
+        self.board_scan_busy = False
+        self.board_scan_results = queue.Queue()
+        self.shop_scan_busy = False
+        self.shop_scan_results = queue.Queue()
+        self._last_shop_fingerprint = None
+        self.detected_layout = "pvp"
+        self.last_board_scan = None
+        self.last_board_scan_time = 0.0
+        self.last_board_direction_top = None
+        self.last_direction_result = None
+        self.last_direction_sig = None
+        self.scan_stabilizer = BoardScanStabilizer()
+        self.direction_stabilizer = DirectionStabilizer()
+        self.last_augment_comparison = None
+        self.last_auto_board_attempt = 0.0
+        self._last_window_refresh = 0.0
+
+        self.comp_updater = DailyCompUpdater(self.store)
+        self.comp_update_results = queue.Queue()
+        self.comp_update_running = False
+        self.asset_sync_results = queue.Queue()
+        self.asset_sync_running = False
+        self.windows = []
+        self.augment_dialog = None
+        self.s19_tools_dialog = None
+        self.active_collab_units = []
+        self.active_collab_group_id = None
+        self.collab_shop_highlight = False
+
+        try:
+            strategy_config = json.loads((DATA / "config/strategy.json").read_text(encoding="utf-8"))
+            saved_goal = strategy_config.get("goal", "placement")
+            self.saved_target = strategy_config.get("target")
+            self.state.comp_goal = saved_goal if saved_goal in ("placement", "win") else "placement"
+        except (OSError, ValueError, AttributeError):
+            pass
+
+        try:
+            self.settings = ModelSettings.load()
+        except (OSError, ValueError):
+            self.settings = ModelSettings()
+
+        recorder = debug.get_log()
+        if recorder:
+            try:
+                recorder.save_images = json.loads((DATA / "debug_settings.json").read_text(encoding="utf-8")).get("save_images") is True
+            except (OSError, ValueError, AttributeError):
+                pass
+
+        self._build_ui()
+        apply_dark_titlebar(self)
+        self.refresh_windows()
+
+        self.hotkey = CaptureHotkey(bindings=self.hotkey_config) if start_hotkeys else None
+        self._apply_hotkey_labels()
+        try:
+            self.set_catalog(self.store.load())
+        except (OSError, ValueError, KeyError) as error:
+            self.set_status("本地数据未就绪，请点击顶部「数据设置」加载赛季数据：" + str(error))
+
+        if resume and self.catalog:
+            try:
+                state = GameState.from_dict(json.loads(Path(resume).read_text(encoding="utf-8")))
+                self.catalog.validate_state(state)
+                state.comp_goal = self.state.comp_goal
+                self.state = state
+            except (OSError, ValueError, KeyError):
+                debug.record("state.resume_failed")
+
+        self.overlay = self._create_overlay()
+        self.shop_highlight = QtShopHighlightOverlay()
+
+        self._drain_timer = QTimer(self)
+        self._drain_timer.setInterval(50)
+        self._drain_timer.timeout.connect(self.drain)
+        self._drain_timer.start()
+
+        self._auto_timer = QTimer(self)
+        self._auto_timer.setInterval(1000)
+        self._auto_timer.timeout.connect(self.auto_tick)
+        self._auto_timer.start()
+
+        self._shop_timer = QTimer(self)
+        self._shop_timer.setInterval(380)
+        self._shop_timer.timeout.connect(self.shop_tick)
+        self._shop_timer.start()
+
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(60000)
+        self._update_timer.timeout.connect(self.comp_update_tick)
+        self._update_timer.start()
+
+        QTimer.singleShot(800, self.prepare_board_scanner)
+        QTimer.singleShot(2000, self.comp_update_tick)
+        debug.record("strategy.ui_started", version="2.1-qt-glass", comp_goal=self.state.comp_goal,
+                     hotkeys=self.hotkey_config)
+
+    def _build_ui(self):
+        central = QWidget(self)
+        self.setCentralWidget(central)
+        main_lay = QVBoxLayout(central)
+        main_lay.setContentsMargins(0, 0, 0, 0)
+        main_lay.setSpacing(0)
+
+        # Header Bar
+        header_frame = QFrame()
+        header_frame.setStyleSheet(
+            f"QFrame {{ background-color: {SURFACE_HEX}; border-bottom: 1px solid rgba(229, 197, 122, 0.22); }}"
+        )
+        hl = QHBoxLayout(header_frame)
+        hl.setContentsMargins(18, 10, 18, 10)
+        hl.setSpacing(8)
+
+        logo_pix = brand_pixmap(28)
+        if logo_pix:
+            logo_lbl = QLabel()
+            logo_lbl.setPixmap(logo_pix)
+            logo_lbl.setFixedSize(28, 28)
+            hl.addWidget(logo_lbl)
+
+        brand = QLabel("云顶决策助手" if logo_pix else "◆  云顶决策助手")
+        brand.setFont(qfont(14, True))
+        brand.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        hl.addWidget(brand)
+
+        sub = QLabel("TDE")
+        sub.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        hl.addWidget(sub)
+        hl.addStretch(1)
+
+        self.overlay_toggle = PillToggle("小建议悬浮窗 (F7)")
+        self.overlay_toggle.setChecked(True)
+        self.overlay_toggle.toggled.connect(self.overlay_toggled)
+        hl.addWidget(self.overlay_toggle)
+
+        self.opacity_button = QPushButton(f"透明 {int(round(self.overlay_opacity * 100))}%")
+        self.opacity_button.setProperty("variant", "ghost")
+        self.opacity_button.clicked.connect(self.cycle_overlay_opacity)
+        hl.addWidget(self.opacity_button)
+
+        s19_btn = QPushButton("史密奇/合奏")
+        s19_btn.setProperty("variant", "gold")
+        s19_btn.setToolTip("史密奇 9 羁绊实时计算 / 琴女合奏适配速查 / 全 32 解锁条件表")
+        s19_btn.clicked.connect(lambda: self.show_s19_tools("smeech"))
+        hl.addWidget(s19_btn)
+
+        timeline_btn = QPushButton("本局复盘")
+        timeline_btn.clicked.connect(self.show_timeline)
+        hl.addWidget(timeline_btn)
+
+        aug_btn = QPushButton("海克斯自查")
+        aug_btn.clicked.connect(self.show_augment_helper)
+        hl.addWidget(aug_btn)
+
+        set_btn = QPushButton("设置")
+        set_btn.clicked.connect(self.show_settings)
+        hl.addWidget(set_btn)
+
+        log_btn = QPushButton("日志")
+        log_btn.setProperty("variant", "ghost")
+        log_btn.clicked.connect(self.show_diagnostics)
+        hl.addWidget(log_btn)
+        main_lay.addWidget(header_frame)
+
+        # Center Quick Lookup Panel
+        self._panel_actions = dict(
+            request_update=lambda: self.update_comp_rankings(manual=True),
+            select_target=self.set_target_comp,
+            get_target=lambda: self.state.target_comp,
+            open_library=self.show_comp_library,
+            open_augments=self.show_augment_helper,
+            open_s19_tools=self.show_s19_tools,
+            on_scan_game=lambda: self.scan_current_board(trigger="button"),
+            on_scan_image=self.scan_board_image,
+            on_toggle_auto_scan=self.auto_board_scan_changed,
+            on_clear_scan=self.clear_board_scan,
+            get_owned_augments=lambda: list(self.owned_augments),
+            on_pick_augment=self.record_owned_augment,
+            on_clear_augments=self.clear_owned_augments,
+            get_excluded_comps=lambda: list(self.excluded_comps),
+            on_exclude_comp=self.toggle_exclude_comp,
+            on_clear_excluded=self.clear_excluded_comps,
+            on_copy_code=self.copy_team_code,
+        )
+        self.quick_lookup = QtQuickLookupPanel(self.ranking_catalog, **self._panel_actions)
+        main_lay.addWidget(self.quick_lookup, 1)
+        self.quick_lookup_overlay = QtQuickLookupOverlay(self.ranking_catalog, **self._panel_actions)
+        self.quick_lookup.set_auto_scan_checked(self.auto_board_scan)
+        self.quick_lookup_overlay.panel.set_auto_scan_checked(self.auto_board_scan)
+
+        # Footer Bar
+        footer_frame = QFrame()
+        footer_frame.setStyleSheet(
+            f"QFrame {{ background-color: {SURFACE_HEX}; border-top: 1px solid rgba(229, 197, 122, 0.20); }}"
+        )
+        fl = QHBoxLayout(footer_frame)
+        fl.setContentsMargins(16, 7, 16, 7)
+        fl.setSpacing(8)
+
+        wl = QLabel("游戏窗口")
+        wl.setStyleSheet(f"color: {GOLD_HEX}; font-size: 12px; font-weight: 700;")
+        fl.addWidget(wl)
+
+        self.window_picker = QComboBox()
+        self.window_picker.setFixedWidth(240)
+        fl.addWidget(self.window_picker)
+
+        ref_btn = QPushButton("刷新")
+        ref_btn.setProperty("variant", "ghost")
+        ref_btn.clicked.connect(self.refresh_windows)
+        fl.addWidget(ref_btn)
+
+        self.progress = QProgressBar()
+        self.progress.setFixedWidth(68)
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        fl.addWidget(self.progress)
+
+        self.status_label = QLabel("")
+        self.status_label.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 12px;")
+        fl.addWidget(self.status_label, 1)
+
+        new_btn = QPushButton("新对局")
+        new_btn.setProperty("variant", "ghost")
+        new_btn.clicked.connect(self.new_state)
+        fl.addWidget(new_btn)
+        main_lay.addWidget(footer_frame)
+
+    def _apply_hotkey_labels(self):
+        cap = self.hotkey_config.get("capture", "F8")
+        ql = self.hotkey_config.get("quick_lookup", "F7")
+        self.overlay_toggle.setText(f"小建议悬浮窗 ({ql})")
+        self.quick_lookup.set_hotkey_labels(cap)
+        self.quick_lookup_overlay.panel.set_hotkey_labels(cap)
+        self.set_status(f"按 {ql} 显/隐小建议悬浮窗 · 按 {cap} 扫描当前盘面")
+
+    def reload_hotkeys(self, cfg):
+        self.hotkey_config = dict(cfg)
+        if self.hotkey is not None:
+            self.hotkey.close()
+            self.hotkey = None
+        if self._start_hotkeys and not self.closed:
+            self.hotkey = CaptureHotkey(bindings=self.hotkey_config)
+        self._apply_hotkey_labels()
+        debug.record("hotkey.reloaded", hotkeys=self.hotkey_config)
+
+    def pause_hotkeys(self):
+        if self.hotkey is not None:
+            self.hotkey.close()
+            self.hotkey = None
+
+    def resume_hotkeys(self):
+        if self._start_hotkeys and self.hotkey is None and not self.closed:
+            self.hotkey = CaptureHotkey(bindings=self.hotkey_config)
+
+    def set_status(self, text):
+        self.status_label.setText(text)
+
+    def _set_busy_bar(self, active):
+        self.progress.setRange(0, 0 if active else 1)
+        self.progress.setValue(0)
+
+    def _create_overlay(self):
+        return QtAdviceOverlay(
+            self._close_overlay,
+            on_lock_comp=self.set_overlay_lock_comp,
+            on_pick_augment=self.record_owned_augment,
+            on_toggle_list=self.set_overlay_force_list,
+            on_exclude_comp=self.toggle_exclude_comp,
+            on_clear_excluded=self.clear_excluded_comps,
+            on_copy_code=self.copy_team_code,
+            on_open_s19_tools=lambda: self.show_s19_tools("smeech"),
+            on_exit_augment=self.exit_augment_view,
+            on_reset_initial=self.reset_overlay_to_initial,
+        )
+
+    def set_catalog(self, catalog):
+        self.catalog = catalog
+        self.ranking_catalog = catalog
+        self.recap_recognizer = None
+        self.item_icons = None
+        self.board_scanner = None
+        if self.state.season != catalog.season or self.state.patch != catalog.patch:
+            self.state = GameState(season=catalog.season, patch=catalog.patch)
+        if self.state.target_comp and not find_comp(catalog, self.state.target_comp):
+            self.state.target_comp = None
+        if (not self.state.target_comp and isinstance(self.saved_target, dict)
+                and self.saved_target.get("season") == catalog.season
+                and self.saved_target.get("patch") == catalog.patch):
+            cand = self.saved_target.get("id")
+            if find_comp(catalog, cand):
+                self.state.target_comp = cand
+        self.state.catalog_snapshot = catalog.snapshot
+        debug.record("catalog.loaded", season=catalog.season, patch=catalog.patch, snapshot=catalog.snapshot)
+        self.quick_lookup.replace_catalog(catalog)
+        self.quick_lookup_overlay.replace_catalog(catalog)
+        self.set_update_status(self.comp_updater.describe(catalog))
+        self._ensure_visual_assets(catalog)
+
+    def _ensure_visual_assets(self, catalog):
+        """On fresh installs without cached icons, fetch Data Dragon portraits & item icons in background."""
+        if not catalog or self.asset_sync_running or self.closed:
+            return
+        try:
+            p_dir = reference_directory(catalog)
+            i_dir = item_directory(catalog)
+            need_portraits = not p_dir.is_dir() or len(list(p_dir.glob("*.png"))) < 20
+            need_items = not i_dir.is_dir() or len(list(i_dir.glob("*.png"))) < 20
+        except Exception:
+            return
+        if not need_portraits and not need_items:
+            return
+        self.asset_sync_running = True
+        self.set_status("首次运行正在后台缓存英雄头像与装备图标，请稍候…")
+        context = copy_context()
+
+        def run():
+            try:
+                if need_portraits:
+                    fetch_portraits(catalog)
+                if need_items:
+                    fetch_items(catalog)
+                self.asset_sync_results.put((catalog.snapshot, None))
+            except Exception as err:
+                self.asset_sync_results.put((catalog.snapshot, str(err)))
+
+        threading.Thread(target=lambda: context.run(run), name="assets.bootstrap", daemon=True).start()
+
+    def drain_asset_sync(self):
+        try:
+            snap, error = self.asset_sync_results.get_nowait()
+        except queue.Empty:
+            return
+        self.asset_sync_running = False
+        if error:
+            debug.record("assets.bootstrap_failed", error=error)
+            return
+        if self.closed or not self.catalog or self.catalog.snapshot != snap:
+            return
+        self.item_icons = None
+        self.recap_recognizer = None
+        self.board_scanner = None
+        self.quick_lookup.icon_cache.snapshot = None
+        self.quick_lookup.replace_catalog(self.catalog)
+        if self.overlay:
+            self.overlay.icon_cache.snapshot = None
+        self.set_status("英雄头像与装备图标已缓存完成。")
+        debug.record("assets.bootstrap_ready", snapshot=snap)
+
+    def set_update_status(self, text):
+        self.quick_lookup.set_update_status(text)
+        self.quick_lookup_overlay.panel.set_update_status(text)
+
+    def save_strategy(self):
+        atomic_json(DATA / "config/strategy.json", {"goal": self.state.comp_goal, "target": self.saved_target})
+
+    def _persist_overlay_flags(self):
+        prefs = load_overlay_prefs()
+        prefs["opacity"] = self.overlay_opacity
+        prefs["shop_highlight"] = self.shop_highlight_enabled
+        prefs["shop_sound"] = self.shop_sound_enabled
+        save_overlay_prefs(prefs)
+
+    def set_shop_highlight(self, enabled):
+        self.shop_highlight_enabled = bool(enabled)
+        self._last_shop_fingerprint = None
+        self._persist_overlay_flags()
+        self.update_overlay()
+        self.set_status("已开启商店底部核心卡穿透高亮框。" if enabled else "已关闭商店底部高亮框。")
+
+    def set_shop_sound(self, enabled):
+        self.shop_sound_enabled = bool(enabled)
+        self._persist_overlay_flags()
+        self.set_status("已开启刷到核心卡轻提示音。" if enabled else "已关闭商店提示音。")
+
+    def reset_overlay_position(self):
+        if self.overlay:
+            self.overlay.reset_position()
+        self.set_status("已重置悬浮窗位置回主屏左上角并保存。")
+
+    def copy_team_code(self, code, name=""):
+        QApplication.clipboard().setText(code)
+        self.set_status(f"已复制「{name}」小队规划器阵容码（切回游戏 Ctrl+V 直接导入）。")
+        debug.record("team_planner.copied", name=name, code=code)
+
+    def set_target_comp(self, identifier):
+        catalog = self.ranking_catalog or self.catalog
+        comp = find_comp(catalog, identifier) if (catalog and identifier) else None
+        if identifier and not comp:
+            self.set_status("该阵容已不在当前资料中，请刷新阵容列表。")
+            return
+        self.state.target_comp = str(identifier) if comp else None
+        self._last_shop_fingerprint = None
+        if self.state.target_comp:
+            self.excluded_comps.discard(self.state.target_comp)
+        self.saved_target = {"id": str(identifier), "season": catalog.season, "patch": catalog.patch} if comp else None
+        self.save_strategy()
+        self.quick_lookup.refresh_target()
+        self.quick_lookup_overlay.panel.refresh_target()
+        self.set_status("目标阵容：" + (comp["name"] + " · 悬浮窗已切换锁阵专注模式" if comp else "保持灵活（Top 3 推荐）"))
+        debug.record("strategy.target_selected", comp_id=identifier, season=catalog.season if catalog else None)
+        self.update_overlay()
+
+    def set_overlay_lock_comp(self, comp_id):
+        self.overlay_force_list = False
+        self.set_target_comp(comp_id)
+
+    def set_overlay_force_list(self, flag):
+        self.overlay_force_list = bool(flag)
+        self.update_overlay()
+
+    def toggle_exclude_comp(self, comp_id):
+        cid = str(comp_id or "")
+        if not cid:
+            return
+        catalog = self.ranking_catalog or self.catalog
+        comp = find_comp(catalog, cid) if catalog else None
+        name = comp["name"] if comp else cid
+        if cid in self.excluded_comps:
+            self.excluded_comps.remove(cid)
+            self.set_status(f"已恢复阵容「{name}」参与推荐。")
+        else:
+            self.excluded_comps.add(cid)
+            if self.state.target_comp == cid:
+                self.set_target_comp(None)
+            self.set_status(f"已标记「{name}」有同行并排除，已自动重排最优转阵备选。")
+        self.quick_lookup.render_list(keep_selection=True)
+        self.quick_lookup_overlay.panel.render_list(keep_selection=True)
+        self.update_overlay()
+        debug.record("comp.excluded_updated", excluded=sorted(self.excluded_comps))
+
+    def clear_excluded_comps(self):
+        self.excluded_comps.clear()
+        self.quick_lookup.render_list(keep_selection=True)
+        self.quick_lookup_overlay.panel.render_list(keep_selection=True)
+        self.update_overlay()
+        self.set_status("已恢复全部被排除的同行阵容。")
+
+    def set_overlay_opacity(self, opacity):
+        self.overlay_opacity = round(min(1.0, max(0.65, float(opacity))), 2)
+        if self.overlay:
+            self.overlay.set_opacity(self.overlay_opacity)
+        self.opacity_button.setText(f"透明 {int(round(self.overlay_opacity * 100))}%")
+
+    def cycle_overlay_opacity(self):
+        steps = (0.94, 0.85, 0.76, 1.0)
+        cur = self.overlay.opacity if self.overlay else self.overlay_opacity
+        idx = min(range(len(steps)), key=lambda i: abs(steps[i] - cur))
+        nxt = steps[(idx + 1) % len(steps)]
+        self.set_overlay_opacity(nxt)
+        self.set_status(f"已调整悬浮窗透明度为 {int(round(nxt * 100))}%（自动保存）。")
+
+    def record_owned_augment(self, aug_id, unlocks_comp_id=None):
+        catalog = self.ranking_catalog or self.catalog
+        if not aug_id or not catalog:
+            return
+        if aug_id in self.owned_augments:
+            self.owned_augments.remove(aug_id)
+            msg = f"已取消海克斯记录：{catalog.name(aug_id)}"
+        else:
+            self.owned_augments.append(aug_id)
+            if len(self.owned_augments) > 4:
+                self.owned_augments = self.owned_augments[-4:]
+            msg = f"已记录本局海克斯：{catalog.name(aug_id)}"
+            if unlocks_comp_id and find_comp(catalog, unlocks_comp_id):
+                comp = find_comp(catalog, unlocks_comp_id)
+                msg += f" · 已自动解锁专属路线「{comp['name']}」"
+            # Picking an augment completes the augment round: return overlay immediately to comp advice.
+            self.last_augment_comparison = None
+            if isinstance(self.last_board_scan, dict):
+                self.last_board_scan.pop("augment_comparison", None)
+                self.last_board_scan.pop("augment_choices", None)
+        self.state.augments = list(self.owned_augments)
+        self.quick_lookup.render_list(keep_selection=True)
+        self.quick_lookup_overlay.panel.render_list(keep_selection=True)
+        self.update_overlay()
+        self.set_status(msg)
+        debug.record("augment.owned_updated", owned=list(self.owned_augments), unlocks_comp=unlocks_comp_id)
+
+    def exit_augment_view(self):
+        """Exit the augment 3-choice view on the overlay and return to normal comp recommendations."""
+        self.last_augment_comparison = None
+        if isinstance(self.last_board_scan, dict):
+            self.last_board_scan.pop("augment_comparison", None)
+            self.last_board_scan.pop("augment_choices", None)
+        self.update_overlay()
+        self.set_status("已退出海克斯界面，回到当前盘面阵容推荐。")
+
+    def reset_overlay_to_initial(self):
+        """Reset match progress and return the overlay cleanly to its initial ready state."""
+        was_visible = bool(self.overlay and self.overlay.visible)
+        self.new_state()
+        if was_visible and self.overlay_enabled:
+            self.overlay_manual_show = True
+            self.update_overlay()
+        self.set_status("悬浮窗已恢复初始状态（已清空上一局盘面、海克斯与锁阵目标）。")
+
+    def clear_owned_augments(self):
+        self.owned_augments.clear()
+        self.state.augments = []
+        self.quick_lookup.render_list(keep_selection=True)
+        self.quick_lookup_overlay.panel.render_list(keep_selection=True)
+        self.update_overlay()
+        self.set_status("已清空本局已选海克斯记录。")
+
+    def refresh_windows(self):
+        self.windows = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
+        self.window_picker.clear()
+        for w in self.windows:
+            self.window_picker.addItem(f"{w.title.strip()} · {w.width}×{w.height}")
+        candidates = [i for i, w in enumerate(self.windows)
+                      if w.title.strip().casefold() == "tft" or "teamfight tactics" in w.title.lower() or "云顶之弈" in w.title]
+        self.window_picker.setCurrentIndex(candidates[0] if candidates else -1)
+
+    def resolve_capture_target(self, selected):
+        available = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
+        target = capture.resolve_target(selected, available, capture.foreground_handle())
+        if target:
+            self.windows = available
+            self.window_picker.clear()
+            for w in available:
+                self.window_picker.addItem(f"{w.title.strip()} · {w.width}×{w.height}")
+            self.window_picker.setCurrentIndex(next(i for i, w in enumerate(available) if w.handle == target.handle))
+        return target
+
+    def _get_board_scanner(self, catalog):
+        if self.board_scanner is None or self.board_scanner.catalog is not catalog:
+            if self.recap_recognizer is None:
+                self.recap_recognizer = RecapRecognizer(catalog)
+            if self.item_icons is None:
+                self.item_icons = ItemIcons(catalog)
+            existing_ocr = getattr(self.board_scanner, "ocr", None)
+            self.board_scanner = FastBoardScanner(catalog, ocr=existing_ocr, icons=self.item_icons, recap=self.recap_recognizer)
+        return self.board_scanner
+
+    def prepare_board_scanner(self):
+        if self.closed or self.board_scanner_warming or not (self.ranking_catalog or self.catalog):
+            return
+        self.board_scanner_warming = True
+        catalog = self.ranking_catalog or self.catalog
+        context = copy_context()
+
+        def warm():
+            try:
+                elapsed = self._get_board_scanner(catalog).warmup()
+                debug.record("board.scanner_ready", elapsed_ms=elapsed)
+            except Exception as err:
+                debug.record("board.scanner_warmup_failed", error=str(err))
+
+        threading.Thread(target=lambda: context.run(warm), name="board.warmup", daemon=True).start()
+
+    def auto_board_scan_changed(self, checked):
+        self.auto_board_scan = bool(checked)
+        self.quick_lookup.set_auto_scan_checked(self.auto_board_scan)
+        self.quick_lookup_overlay.panel.set_auto_scan_checked(self.auto_board_scan)
+        cap = self.hotkey_config.get("capture", "F8")
+        if self.auto_board_scan:
+            self.prepare_board_scanner()
+            self.set_status("已开启盘面自动巡检（每 5 秒游戏前台静默扫描）。")
+        else:
+            self.set_status(f"已关闭自动巡检，可随时按 {cap} 或点击「扫描盘面」。")
+        debug.record("board.auto_scan_changed", enabled=self.auto_board_scan)
+
+    def clear_board_scan(self):
+        self.last_board_scan = None
+        self.last_board_scan_time = 0.0
+        self.last_board_direction_top = None
+        self.last_direction_result = None
+        self.last_direction_sig = None
+        self.scan_stabilizer.reset()
+        self.direction_stabilizer.reset()
+        self.last_augment_comparison = None
+        self._last_shop_fingerprint = None
+        self.quick_lookup.clear_board_scan()
+        self.quick_lookup_overlay.clear_board_scan()
+        self.update_overlay()
+        self.set_status("已清除当前盘面，恢复纯胜率榜排序。")
+
+    def scan_board_image(self):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog or self.board_scan_busy:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "选择游戏截图", "", "图片 (*.png *.jpg *.jpeg *.webp *.bmp)")
+        if not path:
+            return
+        try:
+            with Image.open(path) as img:
+                frame = img.convert("RGB")
+        except (OSError, ValueError) as err:
+            self.set_status("截图无法读取：" + str(err))
+            return
+        self._start_board_scan(frame, catalog, restore=False, trigger="import")
+
+    def scan_current_board(self, trigger="button"):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog:
+            self.set_status("请先加载当前赛季资料。")
+            return
+        if self.board_scan_busy:
+            if trigger != "auto":
+                self.set_status("正在扫描当前盘面，请稍候。")
+            return
+        selected = self.window_picker.currentIndex()
+        if selected < 0:
+            self.refresh_windows()
+            selected = self.window_picker.currentIndex()
+        if selected < 0:
+            if trigger != "auto":
+                self.set_status("未找到《云顶之弈》游戏窗口；可先点「导入图定阵」测试。")
+            return
+        target = self.resolve_capture_target(self.windows[selected])
+        if target is None:
+            self.refresh_windows()
+            selected = self.window_picker.currentIndex()
+            target = self.resolve_capture_target(self.windows[selected]) if 0 <= selected < len(self.windows) else None
+        if target is None:
+            if trigger != "auto":
+                self.set_status("游戏窗口暂不可用，等待窗口恢复。")
+            return
+        if trigger == "button":
+            self.quick_lookup_overlay.hide()
+            self.showMinimized()
+            try:
+                capture.activate(target)
+            except ValueError as err:
+                self.set_status(str(err))
+                self.showNormal()
+                return
+            QTimer.singleShot(350, lambda: self._capture_board_visible(target, catalog, trigger, restore=True))
+        else:
+            self._capture_board_visible(target, catalog, trigger, restore=False)
+
+    def _capture_board_visible(self, target, catalog, trigger, restore=False):
+        if self.closed or self.board_scan_busy:
+            return
+        if trigger == "hotkey":
+            self.quick_lookup_overlay.hide()
+        if not capture.is_foreground(target):
+            if restore:
+                self.showNormal()
+            if trigger != "auto":
+                self.set_status("请先切到《云顶之弈》游戏窗口再按快捷键扫描。")
+            return
+        if self.overlay and getattr(self.overlay, "excluded_from_capture", False) is not True:
+            self.overlay.hide_overlay()
+        if trigger != "hotkey":
+            self.quick_lookup_overlay.hide()
+        self.capture_inflight = True
+        try:
+            image = capture.capture(target, foreground_only=True)
+        except Exception as err:
+            self.capture_inflight = False
+            if restore:
+                self.showNormal()
+            if trigger != "auto":
+                self.set_status("采集失败：" + str(err))
+            return
+        self.capture_inflight = False
+        self._start_board_scan(image, catalog, restore=restore, trigger=trigger)
+
+    def _start_board_scan(self, image, catalog, restore=False, trigger="button"):
+        self.board_scan_busy = True
+        self._set_busy_bar(True)
+        generation = self.capture_generation
+        if trigger != "auto":
+            self.set_status("正在扫描当前盘面…")
+        context = copy_context()
+
+        def run():
+            try:
+                scan = self._get_board_scanner(catalog).scan(image)
+                self.board_scan_results.put((scan, catalog, generation, restore, trigger, None))
+            except Exception as err:
+                self.board_scan_results.put((None, catalog, generation, restore, trigger, str(err)))
+
+        threading.Thread(target=lambda: context.run(run), name="board.scan", daemon=True).start()
+
+    def _active_augment_target(self, catalog):
+        if self.state.target_comp and find_comp(catalog, self.state.target_comp):
+            return self.state.target_comp
+        if self.last_board_direction_top and find_comp(catalog, self.last_board_direction_top):
+            return self.last_board_direction_top
+        return None
+
+    def _effective_calibration(self):
+        cal = load_calibration()
+        if abs(cal.get("shop_dx", 0.0)) < 1e-4 and self.detected_layout == "tockers":
+            return {**cal, "shop_dx": TOCKERS_SHOP_DX, "hud_dx": TOCKERS_HUD_DX}
+        return cal
+
+    def _apply_board_scan(self, scan, catalog, restore, trigger):
+        if is_new_match_transition(self.last_board_scan, scan):
+            self._reset_match_progress(reason="auto_new_match")
+        if scan.get("layout") in ("pvp", "tockers"):
+            self.detected_layout = scan["layout"]
+        # Stabilize combat-VFX occlusions on live/auto scans while keeping augment & shop fresh
+        stabilized = self.scan_stabilizer.stabilize(scan) if trigger in ("auto", "hotkey", "button") else dict(scan)
+        self.last_board_scan = stabilized
+        self.last_board_scan_time = time.monotonic()
+        elapsed = stabilized.get("elapsed_ms", 0)
+        if stabilized.get("augment_choices"):
+            stage = stabilized.get("stage")
+            target = self._active_augment_target(catalog)
+            comparison = compare_augments(catalog, stabilized["augment_choices"], stage, target, bridge_academy=True)
+            stabilized["augment_comparison"] = comparison
+            self.last_augment_comparison = comparison
+            self.quick_lookup.apply_board_scan(stabilized)
+            self.quick_lookup_overlay.apply_board_scan(stabilized)
+            if self.augment_dialog and self.augment_dialog.isVisible():
+                names = [catalog.name(cid) if cid else "" for cid in stabilized["augment_choices"]]
+                self.augment_dialog.apply_choices(names, stage)
+            if restore:
+                self.showNormal()
+                self.raise_()
+            self.set_status(f"海克斯识别完成（{elapsed:.0f}ms）· {comparison['action']}")
+            debug.record("board.augment_detected", trigger=trigger, elapsed_ms=elapsed, stage=stage,
+                         target=target, choices=stabilized["augment_choices"], action=comparison["action"])
+            self.update_overlay()
+            return
+
+        self.last_augment_comparison = None
+        self.quick_lookup.apply_board_scan(stabilized)
+        self.quick_lookup_overlay.apply_board_scan(stabilized)
+        if restore:
+            self.showNormal()
+            self.raise_()
+        src = self.quick_lookup.source()
+        goal = self.quick_lookup.goal()
+        raw_rec = recommend_directions(
+            stabilized, catalog, source=src, goal=goal, limit=3,
+            owned_augments=self.owned_augments, excluded_comps=self.excluded_comps,
+        )
+        rec = self.direction_stabilizer.apply(
+            raw_rec, source=src, goal=goal, excluded_comps=self.excluded_comps,
+        )
+        self.last_direction_result = rec
+        self.last_direction_sig = (src, goal, tuple(self.owned_augments), tuple(sorted(self.excluded_comps)),
+                                   tuple(stabilized.get("shop_units") or ()))
+        self.last_board_direction_top = rec["candidates"][0]["id"] if rec["candidates"] else None
+        top = rec["candidates"][0]["name"] if rec["candidates"] else "先保留过渡"
+        target_name = None
+        if self.state.target_comp:
+            tc = find_comp(catalog, self.state.target_comp)
+            target_name = tc["name"] if tc else None
+        self.timeline.record(
+            stabilized, catalog=catalog, target_comp=target_name, top_comp=top, owned_augments=self.owned_augments
+        )
+        self.set_status(f"盘面扫描完成（{elapsed:.0f}ms）· {rec['headline']}（首选：{top}）")
+        debug.record("board.scan_completed", trigger=trigger, elapsed_ms=elapsed, stage=stabilized.get("stage"),
+                     level=stabilized.get("level"), gold=stabilized.get("gold"), hud_raw=stabilized.get("hud_raw"),
+                     aug_raw=stabilized.get("aug_raw") or None,
+                     shop=[catalog.name(u) if u else None for u in (stabilized.get("shop_units") or [])],
+                     shop_raw=stabilized.get("shop_raw"),
+                     traits=len(stabilized.get("traits", [])), equipped=len(stabilized.get("equipped_items", [])), top=top)
+        self.update_overlay()
+
+    def _build_board_overlay_payload(self):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog:
+            return None
+        if not self.last_board_scan and not self.state.target_comp:
+            return None
+        age = max(0, int(time.monotonic() - self.last_board_scan_time)) if self.last_board_scan else 0
+        src = self.quick_lookup.source()
+        goal = self.quick_lookup.goal()
+        cur_sig = (src, goal, tuple(self.owned_augments), tuple(sorted(self.excluded_comps)),
+                   tuple((self.last_board_scan or {}).get("shop_units") or ()))
+        dir_override = self.last_direction_result if (self.last_direction_result and self.last_direction_sig == cur_sig) else None
+        return build_overlay_payload(
+            self.last_board_scan or {},
+            catalog,
+            source=src,
+            goal=goal,
+            target_comp=self.state.target_comp,
+            owned_augments=self.owned_augments,
+            excluded_comps=self.excluded_comps,
+            library=self.quick_lookup.library,
+            age_seconds=age,
+            force_list=self.overlay_force_list,
+            direction_override=dir_override,
+        )
+
+    def update_overlay(self):
+        if not self.overlay or self.closed:
+            return
+        index = self.window_picker.currentIndex()
+        win_obj = self.windows[index] if 0 <= index < len(self.windows) else None
+        active = bool(win_obj and capture.is_foreground(win_obj))
+        if active and self.overlay_manual_show:
+            # Once the game window is in the foreground, hand visibility back to automatic tracking.
+            self.overlay_manual_show = False
+        hiding_for_capture = self.capture_inflight and getattr(self.overlay, "excluded_from_capture", False) is not True
+        should_show = bool((active or self.overlay_manual_show) and self.overlay_enabled and not hiding_for_capture)
+        payload = self._build_board_overlay_payload()
+        if payload:
+            self.overlay.update_structured(payload, should_show, catalog=self.ranking_catalog or self.catalog)
+            if self.shop_highlight:
+                slots = list(payload.get("shop_highlight_slots") or [])
+                if self.collab_shop_highlight and self.active_collab_units and self.last_board_scan:
+                    cat = self.ranking_catalog or self.catalog
+                    existing_slots = {s.get("slot") for s in slots}
+                    collab_set = set(self.active_collab_units)
+                    for idx, uid in enumerate((self.last_board_scan.get("shop_units") or [])[:5]):
+                        if uid and uid in collab_set and idx not in existing_slots:
+                            slots.append({
+                                "slot": idx,
+                                "id": uid,
+                                "name": f"♪{cat.name(uid)}" if cat else uid,
+                                "priority": True,
+                            })
+                self.shop_highlight.update_highlights(
+                    win_obj.handle if win_obj else None,
+                    slots,
+                    enabled=self.shop_highlight_enabled or self.collab_shop_highlight,
+                    sound=self.shop_sound_enabled,
+                    game_active=bool(active and self.overlay_enabled and not hiding_for_capture),
+                    calibration=self._effective_calibration(),
+                )
+        else:
+            cap = self.hotkey_config.get("capture", "F8")
+            ql = self.hotkey_config.get("quick_lookup", "F7")
+            hint = f"按 {cap} 扫描当前盘面，或在主界面锁定目标阵容 · 按 {ql} 隐藏"
+            self.overlay.update(hint, should_show)
+            if self.shop_highlight:
+                self.shop_highlight.update_highlights(None, [], enabled=False, game_active=False)
+
+    def _sync_overlay_toggle(self, checked):
+        self.overlay_toggle.blockSignals(True)
+        self.overlay_toggle.setChecked(bool(checked))
+        self.overlay_toggle.blockSignals(False)
+
+    def _close_overlay(self):
+        self.overlay_enabled = False
+        self.overlay_manual_show = False
+        self._sync_overlay_toggle(False)
+        if self.overlay:
+            self.overlay.hide_overlay()
+        if self.shop_highlight:
+            self.shop_highlight.update_highlights(None, [], enabled=False, game_active=False)
+        ql = self.hotkey_config.get("quick_lookup", "F7")
+        self.set_status(f"已隐藏小建议悬浮窗，按 {ql} 或点击顶部「小建议悬浮窗」可随时重新打开。")
+
+    def overlay_toggled(self, checked):
+        self.overlay_enabled = bool(checked)
+        if self.overlay_enabled:
+            if not self.overlay:
+                self.overlay = self._create_overlay()
+            self.overlay_manual_show = True
+            ql = self.hotkey_config.get("quick_lookup", "F7")
+            self.set_status(f"已显示小建议悬浮窗（按 {ql} 可随时显/隐，切入游戏后自动置顶防闪烁）。")
+            self.update_overlay()
+        else:
+            self.overlay_manual_show = False
+            if self.overlay:
+                self.overlay.hide_overlay()
+            if self.shop_highlight:
+                self.shop_highlight.update_highlights(None, [], enabled=False, game_active=False)
+            ql = self.hotkey_config.get("quick_lookup", "F7")
+            self.set_status(f"已隐藏小建议悬浮窗，按 {ql} 可随时重新显示。")
+
+    def toggle_advice_overlay(self):
+        """Toggle the compact in-game advice overlay via F7 / custom hotkey."""
+        if not self.overlay:
+            self.overlay = self._create_overlay()
+        currently_shown = bool(self.overlay_enabled and self.overlay.visible)
+        if currently_shown:
+            self._close_overlay()
+            return
+        self.overlay_enabled = True
+        self.overlay_manual_show = True
+        self._sync_overlay_toggle(True)
+        if self.overlay.collapsed:
+            self.overlay.toggle_collapsed()
+        self.update_overlay()
+        ql = self.hotkey_config.get("quick_lookup", "F7")
+        self.set_status(f"已呼出小建议悬浮窗（再按 {ql} 隐藏）。")
+
+    def toggle_quick_lookup(self):
+        self.toggle_advice_overlay()
+
+    def show_comp_library(self, source="auto", initial_comp=None):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog or not initial_comp:
+            return
+        dlg = QtCompDetailDialog(
+            catalog, initial_comp, source=source,
+            select_target=self.set_target_comp, get_target=lambda: self.state.target_comp, parent=self,
+        )
+        dlg.exec()
+
+    def show_augment_helper(self):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog:
+            self.set_status("请先加载当前赛季资料。")
+            return
+        if self.augment_dialog is None or not self.augment_dialog.isVisible():
+            self.augment_dialog = QtAugmentHelperDialog(
+                catalog, self.state.target_comp,
+                on_target=self.set_target_comp,
+                on_capture=lambda: self.scan_current_board(trigger="button"),
+                on_pick_augment=self.record_owned_augment,
+                parent=self,
+            )
+            self.augment_dialog.show()
+        else:
+            self.augment_dialog.raise_()
+            self.augment_dialog.activateWindow()
+
+    def _get_live_board_for_tools(self):
+        scan = self.last_board_scan or {}
+        units = list(scan.get("owned_units") or [])
+        if not units:
+            units = list(scan.get("board_units") or [])
+        return {
+            "units": units,
+            "level": scan.get("level"),
+            "stage": scan.get("stage"),
+        }
+
+    def _get_collab_state(self):
+        return {
+            "units": list(self.active_collab_units),
+            "group_id": self.active_collab_group_id,
+            "highlight": bool(self.collab_shop_highlight),
+        }
+
+    def _set_collab_highlight(self, units, enabled, group_id=None):
+        self.active_collab_units = list(units or [])
+        self.active_collab_group_id = group_id
+        self.collab_shop_highlight = bool(enabled) and bool(self.active_collab_units)
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        if self.collab_shop_highlight:
+            gid = f"#{group_id} " if group_id else ""
+            self.set_status(f"已开启本局 {gid}合奏牌商店穿透高亮（{len(self.active_collab_units)} 张合奏弈子）。")
+        else:
+            self.set_status("已关闭本局合奏牌商店高亮。")
+
+    def show_s19_tools(self, initial_tab="smeech"):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog:
+            self.set_status("请先加载当前赛季资料。")
+            return
+        if self.s19_tools_dialog is None or not self.s19_tools_dialog.isVisible():
+            self.s19_tools_dialog = QtS19ToolsDialog(
+                catalog,
+                get_live_board=self._get_live_board_for_tools,
+                get_collab_state=self._get_collab_state,
+                on_set_collab_highlight=self._set_collab_highlight,
+                on_copy_code=self.copy_team_code,
+                initial_tab=initial_tab,
+                parent=self,
+            )
+            self.s19_tools_dialog.show()
+        else:
+            self.s19_tools_dialog.tab_switch.set_value(initial_tab, emit=True)
+            self.s19_tools_dialog.raise_()
+            self.s19_tools_dialog.activateWindow()
+
+    def show_timeline(self):
+        QtTimelineDialog(self.timeline, parent=self).exec()
+
+    def show_settings(self):
+        self.pause_hotkeys()
+        try:
+            QtSettingsDialog(self, parent=self).exec()
+        finally:
+            self.resume_hotkeys()
+
+    def show_calibration(self):
+        QtCalibrationDialog(self, parent=self).exec()
+
+    def show_diagnostics(self):
+        QtDiagnosticsDialog(self, parent=self).exec()
+
+    def diagnostic_context(self):
+        return {
+            "state": self.state.to_dict(),
+            "owned_augments": list(self.owned_augments),
+            "excluded_comps": sorted(self.excluded_comps),
+            "timeline_count": len(self.timeline.entries),
+            "status": self.status_label.text(),
+            "catalog": {k: v for k, v in self.catalog.pack.items() if k != "raw"} if self.catalog else None,
+        }
+
+    def comp_update_tick(self):
+        if self.closed or not self.ranking_catalog or self.comp_update_running:
+            return
+        self.set_update_status(self.comp_updater.describe(self.ranking_catalog))
+        if self.comp_updater.due(self.ranking_catalog):
+            self.update_comp_rankings(manual=False)
+
+    def update_comp_rankings(self, manual=False):
+        if not self.ranking_catalog or self.closed or self.comp_update_running:
+            return
+        catalog = self.ranking_catalog
+        self.comp_update_running = True
+        self.set_update_status("正在后台更新公开榜单 · 保留现有资料，不调用模型API…")
+        context = copy_context()
+
+        def run():
+            try:
+                result = self.comp_updater.run(catalog, force=manual)
+                self.comp_update_results.put((catalog.snapshot, result, None))
+            except Exception as err:
+                self.comp_update_results.put((catalog.snapshot, None, str(err)))
+
+        threading.Thread(target=lambda: context.run(run), name="library.daily_update", daemon=True).start()
+
+    def drain_comp_updates(self):
+        try:
+            prev_snap, result, error = self.comp_update_results.get_nowait()
+        except queue.Empty:
+            return
+        self.comp_update_running = False
+        if error:
+            self.set_update_status(self.comp_updater.describe(self.ranking_catalog) + " · " + error)
+            return
+        if not result or result.status != "updated":
+            suffix = " · 另一个助手窗口正在更新" if (result and result.status == "locked") else ""
+            self.set_update_status(self.comp_updater.describe(self.ranking_catalog) + suffix)
+            return
+        if not self.ranking_catalog or self.ranking_catalog.snapshot != prev_snap:
+            return
+        upgraded = self.catalog and (result.catalog.patch != self.catalog.patch or result.catalog.version != self.catalog.version)
+        self.ranking_catalog = result.catalog
+        if upgraded and not self.busy:
+            self.set_catalog(result.catalog)
+            self.set_update_status(self.comp_updater.describe(self.ranking_catalog) + f" · 已自动升级至 {result.catalog.patch}")
+            return
+        self.set_update_status(self.comp_updater.describe(self.ranking_catalog) + " · 已更新至最新公开榜单")
+        self.quick_lookup.offer_catalog(result.catalog)
+        self.quick_lookup_overlay.offer_catalog(result.catalog)
+
+    def drain(self):
+        try:
+            while True:
+                scan, catalog, generation, restore, trigger, error = self.board_scan_results.get_nowait()
+                self.board_scan_busy = False
+                self._set_busy_bar(False)
+                if generation != self.capture_generation or self.closed:
+                    continue
+                if error:
+                    if restore:
+                        self.showNormal()
+                    if trigger != "auto":
+                        self.set_status("盘面扫描未完成：" + error)
+                    debug.record("board.scan_failed", trigger=trigger, reason=error)
+                elif scan:
+                    self._apply_board_scan(scan, catalog, restore, trigger)
+        except queue.Empty:
+            pass
+
+        if self.hotkey is not None:
+            try:
+                for _ in range(8):
+                    event = self.hotkey.events.get_nowait()
+                    if event["event"] == "capture":
+                        self.scan_current_board(trigger="hotkey")
+                    elif event["event"] == "quick_lookup":
+                        self.toggle_advice_overlay()
+                    elif event["event"] == "quick_lookup_unavailable":
+                        ql = self.hotkey_config.get("quick_lookup", "F7")
+                        self.set_status(f"{ql} 不可用，可在「设置」更换快捷键或点击顶部「小建议悬浮窗」。")
+            except queue.Empty:
+                pass
+
+        self.drain_shop_scan()
+        self.drain_comp_updates()
+        self.drain_asset_sync()
+        self.update_overlay()
+
+    def shop_tick(self):
+        """Lightweight ~550ms change-detected shop tracker so locked comps & collab highlight immediately."""
+        if (self.closed or self.shop_scan_busy or self.board_scan_busy or self.busy
+                or not self.overlay_enabled):
+            return
+        want_highlight = bool(
+            (self.state.target_comp and self.shop_highlight_enabled)
+            or self.collab_shop_highlight
+        )
+        if not want_highlight:
+            return
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog:
+            return
+        index = self.window_picker.currentIndex()
+        win_obj = self.windows[index] if 0 <= index < len(self.windows) else None
+        if not win_obj or not capture.is_foreground(win_obj):
+            return
+
+        cal = load_calibration()
+        shop_dy = cal["shop_dy"]
+        # Capture lower card artwork + bottom name bar so buying/rolling even 1 card triggers an immediate diff.
+        rel_box = (0.23, max(0.0, 0.875 + shop_dy), 0.84, min(1.0, 0.998 + shop_dy))
+        try:
+            strip_img, client_size = capture.capture_subrect(win_obj, rel_box)
+        except Exception:
+            return
+        if strip_img is None or not client_size:
+            return
+
+        # Per-slot fingerprint across 5 equal slices so buying a single card isn't diluted across all 5 slots.
+        fp = np.asarray(strip_img.convert("L").resize((80, 10)), dtype=np.int16)
+        if self._last_shop_fingerprint is not None and self._last_shop_fingerprint.shape == fp.shape:
+            diff = np.abs(fp - self._last_shop_fingerprint)
+            max_slot_diff = max(float(diff[:, i * 16:(i + 1) * 16].mean()) for i in range(5))
+            if max_slot_diff < 2.2:
+                return
+        self._last_shop_fingerprint = fp
+        self.shop_scan_busy = True
+        generation = self.capture_generation
+        prefer_tockers = (self.detected_layout == "tockers")
+        context = copy_context()
+
+        def run():
+            try:
+                res = self._get_board_scanner(catalog).scan_shop_strip(
+                    strip_img, client_size, rel_box, calibration=cal, prefer_tockers=prefer_tockers
+                )
+                self.shop_scan_results.put((
+                    res["shop_units"], res["shop_raw"], res.get("layout", "pvp"),
+                    res["elapsed_ms"], generation, None,
+                ))
+            except Exception as err:
+                self.shop_scan_results.put((None, None, None, 0.0, generation, str(err)))
+
+        threading.Thread(target=lambda: context.run(run), name="shop.quick_scan", daemon=True).start()
+
+    def drain_shop_scan(self):
+        try:
+            while True:
+                shop_units, shop_raw, layout, elapsed, generation, error = self.shop_scan_results.get_nowait()
+                self.shop_scan_busy = False
+                if generation != self.capture_generation or self.closed or error or shop_units is None:
+                    continue
+                layout_changed = bool(layout in ("pvp", "tockers") and layout != self.detected_layout)
+                if layout in ("pvp", "tockers"):
+                    self.detected_layout = layout
+                if self.last_board_scan is None:
+                    self.last_board_scan = {
+                        "stage": None, "level": None, "gold": None,
+                        "traits": [], "equipped_items": [], "inventory_items": [],
+                        "inventory_components": {}, "recap_units": [],
+                        "shop_units": list(shop_units),
+                        "layout": self.detected_layout,
+                    }
+                    self.last_board_scan_time = time.monotonic()
+                    changed = True
+                else:
+                    prev = list(self.last_board_scan.get("shop_units") or [])
+                    changed = (prev != list(shop_units)) or layout_changed
+                    self.last_board_scan["shop_units"] = list(shop_units)
+                    self.last_board_scan["layout"] = self.detected_layout
+                if changed:
+                    cat = self.ranking_catalog or self.catalog
+                    debug.record(
+                        "shop.quick_scan",
+                        elapsed_ms=elapsed,
+                        layout=self.detected_layout,
+                        shop=[cat.name(u) if (u and cat) else None for u in shop_units],
+                        raw=shop_raw,
+                    )
+        except queue.Empty:
+            pass
+
+    def auto_tick(self):
+        clock = time.monotonic()
+        if not self.closed and clock - self._last_window_refresh >= 3.0:
+            idx = self.window_picker.currentIndex()
+            win_obj = self.windows[idx] if 0 <= idx < len(self.windows) else None
+            if idx < 0 or (win_obj is not None and not capture.is_alive(win_obj)):
+                self._last_window_refresh = clock
+                self.refresh_windows()
+        if (self.auto_board_scan and not self.board_scan_busy and not self.busy
+                and clock - self.last_auto_board_attempt >= 5.0):
+            self.last_auto_board_attempt = clock
+            self.scan_current_board(trigger="auto")
+
+    def _reset_match_progress(self, reason="user_new_match"):
+        """Reset per-match state (target comp, owned augments, excluded comps, collab, timeline)."""
+        self.state = GameState(season=self.catalog.season, patch=self.catalog.patch,
+                               catalog_snapshot=self.catalog.snapshot) if self.catalog else GameState()
+        self.owned_augments = []
+        self.excluded_comps.clear()
+        self.active_collab_units = []
+        self.active_collab_group_id = None
+        self.collab_shop_highlight = False
+        self.detected_layout = "pvp"
+        self.timeline.clear()
+        self.overlay_force_list = False
+        self.saved_target = None
+        self.save_strategy()
+        self.last_board_direction_top = None
+        self.last_direction_result = None
+        self.last_direction_sig = None
+        self.scan_stabilizer.reset()
+        self.direction_stabilizer.reset()
+        self.last_augment_comparison = None
+        self.quick_lookup.refresh_target()
+        self.quick_lookup_overlay.panel.refresh_target()
+        if debug.get_log():
+            debug.get_log().new_match(reason)
+
+    def new_state(self):
+        self.capture_generation += 1
+        self._reset_match_progress(reason="user_new_match")
+        self.clear_board_scan()
+        self.set_status("已开始新对局，已清空上次盘面、海克斯记录、同行排除、复盘时间线与目标阵容。")
+
+    def closeEvent(self, event):
+        self.closed = True
+        self._drain_timer.stop()
+        self._auto_timer.stop()
+        self._shop_timer.stop()
+        self._update_timer.stop()
+        self.capture_generation += 1
+        if self.hotkey is not None:
+            self.hotkey.close()
+        if self.overlay:
+            self.overlay.close_overlay()
+        if self.shop_highlight:
+            self.shop_highlight.close()
+        if self.augment_dialog:
+            self.augment_dialog.close()
+        if self.s19_tools_dialog:
+            self.s19_tools_dialog.close()
+        self.quick_lookup_overlay.deleteLater()
+        debug.record("app.closing", state=self.state.to_dict())
+        super().closeEvent(event)
+        QApplication.quit()
+
+
+def main(resume=None, auto_capture=False):
+    guard = SingleInstanceGuard()
+    if not guard.acquire():
+        activate_existing_window("云顶决策助手")
+        recorder = debug.get_log()
+        if recorder:
+            debug.record("app.duplicate_instance_blocked")
+            recorder.close()
+        return
+
+    recorder = debug.get_log() or debug.configure(DATA / "logs")
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        pass
+    set_windows_app_id()
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setWindowIcon(app_icon())
+    app.setStyleSheet(APP_QSS)
+    window = QtApp(resume=resume, auto_capture=auto_capture)
+    window.show()
+    try:
+        app.exec()
+    finally:
+        debug.record("app.stopped")
+        recorder.close()
+        guard.release()

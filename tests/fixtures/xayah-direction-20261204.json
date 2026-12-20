@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "capture_id": "9b4a59345ad5",
+  "catalog_snapshot": "s19_2026-12-04T09-17-33+00-00_44346c",
+  "observed_at": "2026-12-04T10:45:04+00:00",
+  "source": "日志中的结构化观察回放；截图未保存，不能用于验证头像身份",
+  "stage": "4-2",
+  "accepted_ids": ["DA_Janna19", "DA_Xayah19", "DA_Vi19", "DA_Pyke19", "DA_Alune19", "DA_Wukong19", "DA_Galio19"],
+  "original_preferred_comp": "430001",
+  "expected_preferred_comp": "430022"
+}

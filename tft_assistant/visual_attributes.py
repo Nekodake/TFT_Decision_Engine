@@ -1,0 +1,279 @@
+"""Local attribute evidence: recap star marks and season-scoped item icons."""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import urllib.request
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from .data import DATA, HTTP_HEADERS
+
+
+def is_consumable(identifier):
+    return any(tag in identifier.casefold() for tag in ("consumable", "reforger", "itemremover", "duplicator"))
+
+
+def item_directory(catalog, root=DATA / "assets/items"):
+    key = json.dumps([catalog.season, catalog.version, catalog.entities["items"]], sort_keys=True)
+    return Path(root) / hashlib.sha256(key.encode()).hexdigest()[:20]
+
+
+def fetch_items(catalog, root=DATA / "assets/items"):
+    folder = item_directory(catalog, root)
+    folder.mkdir(parents=True, exist_ok=True)
+    def fetch(pair):
+        identifier, entry = pair
+        filename = entry.get("image", {}).get("full", "")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+\.png", filename) or not re.fullmatch(r"[0-9.]+", catalog.version):
+            return False
+        path = folder / (hashlib.sha256(identifier.encode()).hexdigest()[:20] + ".png")
+        try:
+            if path.exists():
+                with Image.open(path) as icon:
+                    icon.verify()
+                return True
+            url = f"https://ddragon.leagueoflegends.com/cdn/{catalog.version}/img/tft-item/{filename}"
+            request = urllib.request.Request(url, headers=HTTP_HEADERS)
+            with urllib.request.urlopen(request, timeout=15) as response:
+                content = response.read(1_000_001)
+            with Image.open(io.BytesIO(content)) as icon:
+                icon.convert("RGB").resize((96, 96)).save(path, "PNG")
+            return True
+        except (OSError, ValueError):
+            return False
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        return sum(executor.map(fetch, catalog.entities["items"].items()))
+
+
+def pixel_box(box, image):
+    if not isinstance(box, list) or len(box) != 4 or any(type(v) not in (int, float) or not np.isfinite(v) or not 0 <= v <= 1000 for v in box):
+        return None
+    x0, y0, x1, y1 = box
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return tuple(round(v * size / 1000) for v, size in zip(box, [image.width, image.height, image.width, image.height]))
+
+
+def read_recap_stars(image, box):
+    """Read marks actually drawn below a recap portrait; never infer from identity."""
+    x, y, w, h = box
+    left, right = max(0, round(x + w*.13)), min(image.width, round(x + w*.87))
+    top, bottom = max(0, round(y + h*.77)), min(image.height, round(y + h*1.08))
+    if left >= right or top >= bottom:
+        return None
+    patch = np.asarray(image.crop((left, top, right, bottom)).convert("RGB"), dtype=np.int16)
+    r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+    white = (np.minimum(np.minimum(r, g), b) > 130) & (b >= r*.9) & (g >= r*.9)
+    gold = (r > 125) & (g > 65) & (g < r*.95) & (b < g*.8)
+    groups = []
+    for mask in (white, gold):
+        _, _, stats, centers = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+        marks = [(center, rect) for rect, center in zip(stats[1:], centers[1:])
+                 if w*.10 <= rect[2] <= w*.34 and h*.09 <= rect[3] <= h*.30
+                 and w*h*.0075 <= rect[4] <= w*h*.065
+                 and .25 <= rect[4] / max(1, rect[2]*rect[3]) <= .65
+                 and rect[0] > 0 and rect[0]+rect[2] < patch.shape[1]]
+        groups.append(marks)
+    silver, golden = groups
+    if len(silver) == 2:
+        centers = sorted((mark[0] for mark in silver), key=lambda center: center[0])
+        if abs(centers[0][1] - centers[1][1]) < h*.08 and w*.18 <= centers[1][0] - centers[0][0] <= w*.40:
+            return 2
+    if len(golden) == 1 and np.count_nonzero(white) < w*h*.012:
+        center = golden[0][0]
+        if abs(center[0] - patch.shape[1]/2) < w*.12:
+            return 1
+    if len(golden) == 3:
+        centers = sorted((mark[0] for mark in golden), key=lambda center: center[0])
+        if max(c[1] for c in centers) - min(c[1] for c in centers) < h*.08:
+            return 3
+    return None
+
+
+class ItemIcons:
+    def __init__(self, catalog, root=DATA / "assets/items"):
+        self.catalog = catalog
+        self.templates = []
+        folder = item_directory(catalog, root)
+        for identifier in catalog.entities["items"]:
+            path = folder / (hashlib.sha256(identifier.encode()).hexdigest()[:20] + ".png")
+            try:
+                with Image.open(path) as source:
+                    self.templates.append((identifier, np.asarray(source.convert("RGB").resize((32, 32)))))
+            except (OSError, ValueError):
+                pass
+        self.matrices = {}
+        for trim in (0, 3, 4):
+            if self.templates:
+                values = np.stack([pixels[trim:32-trim, trim:32-trim].astype(np.float32).ravel() for _, pixels in self.templates])
+                values -= values.mean(axis=1, keepdims=True)
+                self.matrices[trim] = values / np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-5)
+
+    def identify(self, image, box):
+        rect = pixel_box(box, image)
+        if not rect or not self.templates:
+            return {"status": "unconfirmed", "reason": "无有效图标位置或装备模板未缓存"}
+        x0, y0, x1, y1 = rect
+        if min(x1-x0, y1-y0) < 8 or not .55 <= (x1-x0) / (y1-y0) <= 1.8 or (x1-x0)*(y1-y0) > image.width*image.height*.012:
+            return {"status": "unconfirmed", "reason": "装备图标位置尺寸异常"}
+        crop = image.crop(rect).convert("RGB")
+        patches = []
+        for inset in (0, .08, .16):
+            dx, dy = round(crop.width*inset), round(crop.height*inset)
+            patch = np.asarray(crop.crop((dx, dy, crop.width-dx, crop.height-dy)).resize((32, 32)))
+            patches.append(patch)
+        best = np.full(len(self.templates), -1, dtype=np.float32)
+        for patch in patches:
+            for trim, matrix in self.matrices.items():
+                value = patch[trim:32-trim, trim:32-trim].astype(np.float32).ravel()
+                value -= value.mean()
+                value /= max(float(np.linalg.norm(value)), 1e-5)
+                best = np.maximum(best, np.einsum("ij,j->i", matrix, value, optimize=False))
+        if float(best.max()) < .96:
+            variants = np.stack([patch[y:y+24, x:x+24].astype(np.float32).ravel()
+                                 for patch in patches for y in (0, 2, 4, 6, 8) for x in (0, 2, 4, 6, 8)])
+            variants -= variants.mean(axis=1, keepdims=True)
+            variants /= np.maximum(np.linalg.norm(variants, axis=1, keepdims=True), 1e-5)
+            best = np.maximum(best, np.einsum("ij,kj->ik", self.matrices[4], variants, optimize=False).max(axis=1))
+        scores = [(float(score), identifier) for score, (identifier, _) in zip(best, self.templates)]
+        scores.sort(reverse=True)
+        score, identifier = scores[0]
+        margin = score - (scores[1][0] if len(scores) > 1 else 0)
+        accepted = score >= .76 and margin >= .055
+        return {"status": "matched" if accepted else "unconfirmed", "id": identifier if accepted else None,
+                "name": self.catalog.name(identifier), "score": round(score, 4), "margin": round(margin, 4),
+                "bbox": box, "method": "local_item_icon", "reason": "图标匹配分数或差距不足" if not accepted else "本地图标匹配，分数不是正确概率"}
+
+
+def normalized_box(rect, image):
+    return [float(round(float(value)/size*1000, 2)) for value, size in zip(rect, [image.width, image.height, image.width, image.height])]
+
+
+def scan_inventory(image, icons):
+    width, height = image.size
+    top, bottom, right = round(height*.20), round(height*.82), round(height*.06)
+    region = np.asarray(image.crop((0, top, right, bottom)).convert("RGB"))
+    contours, _ = cv2.findContours(cv2.Canny(cv2.cvtColor(region, cv2.COLOR_RGB2GRAY), 30, 100), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    boxes = []
+    for contour in contours:
+        x, y, w, h = cv2.boundingRect(contour)
+        if height*.018 <= w <= height*.05 and height*.018 <= h <= height*.05 and .8 < w/h < 1.25:
+            boxes.append((x, y+top, x+w, y+top+h))
+    boxes.sort(key=lambda box: -(box[2]-box[0])*(box[3]-box[1]))
+    selected = []
+    for box in boxes:
+        if any(abs((box[0]+box[2]-old[0]-old[2])/2) < height*.012 and abs((box[1]+box[3]-old[1]-old[3])/2) < height*.014 for old in selected):
+            continue
+        selected.append(box)
+    output = []
+    for box in sorted(selected, key=lambda box: box[1]):
+        x0, y0, x1, y1 = box
+        inset = max(2, round((x1-x0)*.2))
+        patch = region[y0-top+inset:y1-top-inset, x0+inset:x1-inset]
+        if patch.size and float(np.mean(patch)) < 35 and float(np.std(patch)) < 18:
+            output.append({"status": "empty", "bbox": normalized_box(box, image)})
+        else:
+            output.append(icons.identify(image, normalized_box(box, image)))
+    return {"visible": len(selected) >= 3 or any(x["status"] == "matched" for x in output),
+            "complete": len(selected) == 10 and all(x["status"] in ("empty", "matched") for x in output),
+            "items": [x["id"] for x in output if x["status"] == "matched"], "evidence": output}
+
+
+def scan_unit_slots(image, icons):
+    """Locate own-color health bars, then verify the three equipment positions."""
+    width, height = image.size
+    # Apply the channel ratios only to possible bar pixels, keeping the board in uint8.
+    x0, y0 = round(width*.13), round(height*.18)
+    board = image.crop((x0, y0, round(width*.885), round(height*.80)))
+    frame = np.asarray(board if board.mode == "RGB" else board.convert("RGB"))
+    mask = cv2.inRange(frame, (0, 151, 0), (139, 255, 154))
+    pixels = cv2.findNonZero(mask)
+    if pixels is None:
+        return []
+    cols, rows = pixels.reshape(-1, 2).T
+    r, g, b = frame[rows, cols].T
+    mask[rows, cols] = (g > r*1.4) & (g > b*1.25)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, max(10, round(height*.012))), np.uint8),
+                            borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    _, _, components, _ = cv2.connectedComponentsWithStats(mask)
+    bars = sorted([(x0+int(x), y0+int(y), int(w), int(h)) for x, y, w, h, _ in components[1:]
+                   if height*.015 <= w <= height*.10 and 2 <= h <= height*.012 and w/max(1, h) > 3], key=lambda rect: (rect[1], rect[0]))
+    merged = []
+    for bar in bars:
+        if merged and abs(bar[1]-merged[-1][1]) <= height*.003 and 0 <= bar[0]-(merged[-1][0]+merged[-1][2]) <= height*.008:
+            old = merged[-1]
+            merged[-1] = (old[0], min(old[1], bar[1]), bar[0]+bar[2]-old[0], max(old[3], bar[3]))
+        else:
+            merged.append(bar)
+    output = []
+    for x, y, w, h in merged[:23]:
+        size = round(height*.0232)
+        start_x, start_y = x-round(height*.0094), y+round(height*.010)
+        equipment = []
+        left, top = max(0, start_x-5), max(0, start_y-5)
+        region = np.asarray(image.crop((left, top, min(width, start_x+size*3+6), min(height, start_y+size+6))).convert("RGB"))
+        contours, _ = cv2.findContours(cv2.Canny(cv2.cvtColor(region, cv2.COLOR_RGB2GRAY), 35, 100), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        frames = []
+        for contour in contours:
+            xx, yy, ww, hh = cv2.boundingRect(contour)
+            polygon = cv2.approxPolyDP(contour, .025*cv2.arcLength(contour, True), True)
+            if (size*.65 <= ww <= size*1.3 and size*.65 <= hh <= size*1.3 and .8 <= ww/hh <= 1.25
+                    and len(polygon) == 4 and cv2.isContourConvex(polygon) and cv2.contourArea(contour)/(ww*hh) > .7):
+                frames.append((left+xx, top+yy, left+xx+ww, top+yy+hh))
+        dark = (np.max(region, axis=2) < 65).astype(np.uint8)
+        dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN, np.ones((1, max(12, round(size*.7))), np.uint8))
+        _, _, lines, _ = cv2.connectedComponentsWithStats(dark)
+        for xx, yy, ww, hh, _ in lines[1:]:
+            count = round(ww/size)
+            if 1 <= count <= 3 and yy >= size*.8 and hh <= size*.2 and abs(xx+left-start_x) <= size*.3 and abs(ww/count-size) < size*.2:
+                step = ww/count
+                for index in range(count):
+                    frames.append((round(left+xx+index*step), round(top+yy-step+1), round(left+xx+(index+1)*step), top+yy+1))
+        detected_count = 0
+        # Pad both ends of every row so each start has an end on that same row.
+        changes = np.diff(np.pad(dark[round(size*.85):], ((0, 0), (1, 1))), axis=1)
+        for begin, end in zip(np.where(changes == 1)[1], np.where(changes == 255)[1]):
+            count = round((end-begin)/size)
+            if 1 <= count <= 3 and abs(begin+left-start_x) <= size*.3 and abs((end-begin)/count-size) < size*.2:
+                detected_count = max(detected_count, count)
+        # A thin frame separates adjacent icons. A stack counter can break the
+        # bottom edge, so follow a confirmed icon for one more slot at a time.
+        matches = []
+        inset = max(1, round(size*.03))
+        previous_matched = False
+        for index in range(3):
+            if index >= detected_count and not previous_matched:
+                break
+            xx = start_x + index*(size+inset)
+            inner = (xx+inset, start_y+inset, xx+size-inset, start_y+size-inset)
+            match = icons.identify(image, normalized_box(inner, image))
+            previous_matched = (match.get("status") == "matched" and match.get("score", 0) >= .88
+                                and not is_consumable(match["id"]))
+            if previous_matched:
+                matches.append(match)
+                detected_count = max(detected_count, index+1)
+        for index in range(detected_count):
+            frames.append((start_x+index*size, start_y, start_x+(index+1)*size, start_y+size))
+        confirmed_x = [match["bbox"][0]*width/1000 for match in matches]
+        for rect in dict.fromkeys(frames):
+            if any(abs(rect[0] - coord) < size*.5 for coord in confirmed_x):
+                continue
+            match = icons.identify(image, normalized_box(rect, image))
+            if (match.get("status") == "matched" and match.get("score", 0) >= .82
+                    and not is_consumable(match["id"])):
+                matches.append(match)
+        for match in sorted(matches, key=lambda item: -item["score"]):
+            if not any(abs(match["bbox"][0]-old["bbox"][0])*width/1000 < size*.5 for old in equipment):
+                equipment.append(match)
+        equipment.sort(key=lambda item: item["bbox"][0])
+        body = (max(0, x-round(height*.035)), max(0, y-round(height*.035)),
+                min(width, x+max(w, round(height*.064))+round(height*.035)), min(round(height*.82), y+round(height*.13)))
+        output.append({"slot": len(output), "location": "bench" if y > height*.66 else "board", "bbox": normalized_box(body, image),
+                       "healthbar": normalized_box((x, y, x+w, y+h), image), "items": [item["id"] for item in equipment],
+                       "item_count": detected_count or None, "item_evidence": equipment})
+    return output

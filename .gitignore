@@ -1,0 +1,33 @@
+# Python virtual environments & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Build & packaging outputs
+build/
+dist/
+*.spec
+!TDE.spec
+
+# Temporary test & scratch folders
+tmp*/
+ql-test-*/
+.pytest_cache/
+*.log
+
+# Personal configs, API keys, runtime caches, captures & logs (NEVER commit)
+data/config/
+data/captures/
+data/history/
+data/logs/
+data/assets/
+data/research/
+data/tft-debug-*.zip
+data/debug_settings.json
+
+# Keep only the latest active season snapshot for out-of-the-box GitHub clone
+data/packs/*
+!data/packs/s19_2026-12-19T19-29-23+00-00_0af9f1/

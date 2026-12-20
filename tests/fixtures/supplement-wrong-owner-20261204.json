@@ -1,0 +1,74 @@
+{
+  "scene": "board",
+  "view": "self",
+  "recap_side": "self",
+  "hp": 85,
+  "hp_evidence": {
+    "owner_name_bbox": [
+      907,
+      240,
+      987,
+      260
+    ],
+    "local_name_bbox": [
+      187,
+      460,
+      275,
+      485
+    ]
+  },
+  "assignments": [
+    {
+      "slot": 0,
+      "id": "DA_Kayn19",
+      "stars": 6,
+      "confidence": 0.98
+    },
+    {
+      "slot": 1,
+      "id": "DA_Camille19",
+      "stars": 2,
+      "confidence": 0.97
+    },
+    {
+      "slot": 2,
+      "id": "DA_Varus19",
+      "stars": 2,
+      "confidence": 0.96
+    },
+    {
+      "slot": 3,
+      "id": "DA_Olaf19",
+      "stars": 2,
+      "confidence": 0.97
+    },
+    {
+      "slot": 4,
+      "id": "DA_Gnar19",
+      "stars": 2,
+      "confidence": 0.96
+    },
+    {
+      "slot": 5,
+      "id": "DA_Braum19",
+      "stars": 2,
+      "confidence": 0.95
+    },
+    {
+      "slot": 6,
+      "id": null,
+      "stars": null,
+      "confidence": 0.95
+    }
+  ],
+  "choices": null,
+  "augments": null,
+  "carousel": null,
+  "confidence": {
+    "view": 0.95,
+    "hp": 0.95,
+    "choices": 0.95,
+    "augments": 0.95,
+    "carousel": 0.95
+  }
+}
