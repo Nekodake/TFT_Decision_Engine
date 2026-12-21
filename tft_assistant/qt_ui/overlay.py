@@ -1,6 +1,6 @@
 """Scheme B Frosted Glass in-game overlay and non-activating hover/pinned detail popup."""
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
 from .. import diagnostics as debug
 from ..overlay_model import DEFAULT_OVERLAY_PREFS, load_overlay_prefs, save_overlay_prefs
 from .theme import (
-    FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX, MUTED_HEX,
+    BG_HEX, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_DIM_HEX, GOLD_HEX, MUTED_HEX,
     SUCCESS_BG, SUCCESS_HEX, WARN_BG, WARN_HEX,
     brand_pixmap, configure_overlay_win32, qfont, show_overlay_noactivate,
 )
@@ -59,12 +59,89 @@ def _mini_btn(text, callback, active=False, tooltip=None):
     return btn
 
 
+class _ToggleableItemIcon(QLabel):
+    """Clickable 24x24 core item icon supporting 1-click manual owned/unowned correction."""
+
+    def __init__(self, pixmap, item_id, owned=False, on_toggle=None, tooltip="", parent=None):
+        super().__init__(parent)
+        self._item_id = item_id
+        self._on_toggle = on_toggle
+        self.setFixedSize(24, 24)
+        self.setToolTip(tooltip)
+        if on_toggle and item_id:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if owned and pixmap is not None:
+            marked = QPixmap(pixmap)
+            p = QPainter(marked)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.fillRect(0, 0, marked.width(), marked.height(), QColor(6, 12, 16, 125))
+            p.setBrush(QColor(46, 184, 122, 235))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(marked.width() - 12, marked.height() - 12, 11, 11)
+            p.setPen(QColor(255, 255, 255))
+            f = QFont("Microsoft YaHei UI", 7)
+            f.setBold(True)
+            p.setFont(f)
+            p.drawText(QRect(marked.width() - 12, marked.height() - 12, 11, 11), Qt.AlignmentFlag.AlignCenter, "✓")
+            p.end()
+            self.setPixmap(marked)
+        elif pixmap is not None:
+            self.setPixmap(pixmap)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._on_toggle and self._item_id:
+            self._on_toggle(self._item_id)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
+class _BoughtUnitChip(QFrame):
+    """Stage 1 bench-tracked champion chip: left-click +1, right-click -1 (for sold cards)."""
+
+    def __init__(self, unit_id, name, count, pixmap, on_adjust=None, parent=None):
+        super().__init__(parent)
+        self._unit_id = unit_id
+        self._on_adjust = on_adjust
+        self.setStyleSheet(
+            "QFrame { background: rgba(229, 197, 122, 0.12); border: 1px solid rgba(229, 197, 122, 0.38); "
+            "border-radius: 6px; }"
+        )
+        if on_adjust:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(f"{name} ×{count}（左键 +1 · 右键 -1 纠偏卖牌）")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(3, 1, 5, 1)
+        lay.setSpacing(3)
+        if pixmap:
+            ic = QLabel()
+            ic.setPixmap(pixmap)
+            ic.setFixedSize(16, 16)
+            ic.setStyleSheet("border: none; background: transparent;")
+            lay.addWidget(ic)
+        lbl = QLabel(f"{name}×{count}" if not pixmap else f"×{count}")
+        lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;")
+        lay.addWidget(lbl)
+
+    def mousePressEvent(self, event):
+        if self._on_adjust and self._unit_id:
+            if event.button() == Qt.MouseButton.RightButton:
+                self._on_adjust(self._unit_id, -1)
+                event.accept()
+                return
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._on_adjust(self._unit_id, 1)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+
 class QtDetailPopup(QWidget):
     """Frosted-glass non-activating detail popup with 4x7 hex board, early transition & team code."""
 
     def __init__(self, icon_cache, *, on_enter=None, on_leave=None, on_toggle_pin=None,
                  on_lock_comp=None, on_pick_augment=None, on_exclude_comp=None,
-                 on_copy_code=None, opacity=0.94):
+                 on_copy_code=None, on_toggle_owned_item=None, opacity=0.94):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -83,6 +160,7 @@ class QtDetailPopup(QWidget):
         self.on_pick_augment = on_pick_augment
         self.on_exclude_comp = on_exclude_comp
         self.on_copy_code = on_copy_code
+        self.on_toggle_owned_item = on_toggle_owned_item
         self.pinned = False
         self.visible = False
         self.current_key = None
@@ -254,7 +332,8 @@ class QtDetailPopup(QWidget):
         craftable = detail.get("craftable_now") or []
         slams = detail.get("flexible_slams") or []
         carousel = detail.get("carousel_components") or []
-        if craftable or slams or carousel:
+        reforge = detail.get("reforge_line")
+        if craftable or slams or carousel or reforge:
             box = GlassCard(radius=9, clickable=False)
             bl = QVBoxLayout(box)
             bl.setContentsMargins(9, 6, 9, 6)
@@ -277,6 +356,11 @@ class QtDetailPopup(QWidget):
                 lbl.setWordWrap(True)
                 lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
                 bl.addWidget(lbl)
+            if reforge:
+                rf = QLabel("↻ " + reforge)
+                rf.setWordWrap(True)
+                rf.setStyleSheet("color: #5CC8FF; font-size: 10.5px; font-weight: 700;")
+                bl.addWidget(rf)
             self.body_layout.addWidget(box)
 
         # Board view: Early Transition vs Final 4x7 Hex Board switcher!
@@ -305,10 +389,10 @@ class QtDetailPopup(QWidget):
             self.body_layout.addWidget(lbl)
             self.body_layout.addWidget(HexBoardWidget(mini_board["cells"], self.icon_cache, height=150))
 
-        # Core Gear (compact 3-icon rows + alternative substitutes; hover icon for name & recipe)
+        # Core Gear (compact 3-icon rows + alternative substitutes; click icon to toggle owned/unowned)
         gear = detail.get("gear") or []
         if gear:
-            lbl = QLabel("核心三神装（含平替）")
+            lbl = QLabel("核心三神装（含平替 · 点击图标标已有/未有）" if self.on_toggle_owned_item else "核心三神装（含平替）")
             lbl.setStyleSheet(f"color: {GOLD_HEX}; font-size: 11px; font-weight: 700;")
             self.body_layout.addWidget(lbl)
             gear_row = QHBoxLayout()
@@ -325,15 +409,26 @@ class QtDetailPopup(QWidget):
                 cl.addWidget(h)
                 cl.addStretch(1)
                 alts = group.get("alternatives") or []
-                alt_tip = ("\n常用平替：" + " / ".join(a["name"] for a in alts[:3])) if alts else ""
                 for item in group.get("items", [])[:3]:
                     pix = self.icon_cache.get(item.get("id"), 24, item=True, radius=5)
                     if pix:
-                        ic = QLabel()
-                        ic.setPixmap(pix)
-                        ic.setFixedSize(24, 24)
                         recipe = item.get("recipe")
-                        ic.setToolTip(item["name"] + (f"\n合成：{recipe}" if recipe else "") + alt_tip)
+                        core_note = item.get("core_note")
+                        is_owned_it = bool(item.get("owned"))
+                        slot_alts = [
+                            (a["name"] + "(次选)" if a.get("degraded") else a["name"])
+                            for a in alts[:3] if a.get("replaces_id") == item.get("id")
+                        ]
+                        alt_tip = ("\n可平替：" + " / ".join(slot_alts)) if slot_alts else ""
+                        note_tip = f"\n{core_note}" if core_note else ""
+                        status_tip = "\n状态：✓ 已有（点击取消标记）" if is_owned_it else "\n点击手动标记「已有」以扣除选秀缺口"
+                        tip = item["name"] + (f"\n合成：{recipe}" if recipe else "") + note_tip + alt_tip + (
+                            status_tip if self.on_toggle_owned_item else ""
+                        )
+                        ic = _ToggleableItemIcon(
+                            pix, item.get("id"), owned=is_owned_it,
+                            on_toggle=self.on_toggle_owned_item, tooltip=tip,
+                        )
                         cl.addWidget(ic)
                 cv.addLayout(cl)
                 if alts:
@@ -344,13 +439,49 @@ class QtDetailPopup(QWidget):
                     ar.addWidget(al)
                     ar.addStretch(1)
                     for alt in alts[:3]:
-                        pix = self.icon_cache.get(alt.get("id"), 18, item=True, radius=4)
-                        if pix:
+                        pix = self.icon_cache.get(alt.get("id"), 16, item=True, radius=4)
+                        if not pix:
+                            continue
+                        rep_id = alt.get("replaces_id")
+                        rep_name = alt.get("replaces_name") or ""
+                        role_hint = alt.get("role_hint") or ""
+                        recipe = alt.get("recipe") or ""
+                        prefix_lbl = "降级次选" if alt.get("degraded") else "平替"
+                        tip = (
+                            f"{prefix_lbl} · 缺「{rep_name}」→ 换「{alt['name']}」"
+                            + (f"（{role_hint}）" if role_hint else "")
+                            if rep_name else f"平替 · {alt['name']}"
+                        ) + (f"\n合成：{recipe}" if recipe else "")
+                        rep_pix = self.icon_cache.get(rep_id, 14, item=True, radius=3) if rep_id else None
+                        if rep_pix:
+                            pair = QFrame()
+                            pair.setStyleSheet(
+                                "QFrame { background: rgba(255,255,255,0.045); "
+                                "border: 1px solid rgba(229,197,122,0.22); border-radius: 5px; }"
+                            )
+                            pair.setToolTip(tip)
+                            pl = QHBoxLayout(pair)
+                            pl.setContentsMargins(2, 1, 2, 1)
+                            pl.setSpacing(2)
+                            ri = QLabel()
+                            ri.setPixmap(rep_pix)
+                            ri.setFixedSize(14, 14)
+                            ri.setStyleSheet("border: none; background: transparent;")
+                            pl.addWidget(ri)
+                            arr = QLabel("→")
+                            arr.setStyleSheet(f"color: {GOLD_HEX}; font-size: 9px; font-weight: 700; border: none; background: transparent;")
+                            pl.addWidget(arr)
+                            ai = QLabel()
+                            ai.setPixmap(pix)
+                            ai.setFixedSize(16, 16)
+                            ai.setStyleSheet("border: none; background: transparent;")
+                            pl.addWidget(ai)
+                            ar.addWidget(pair)
+                        else:
                             ic = QLabel()
                             ic.setPixmap(pix)
                             ic.setFixedSize(18, 18)
-                            recipe = alt.get("recipe")
-                            ic.setToolTip(f"平替 · {alt['name']}" + (f"\n合成：{recipe}" if recipe else ""))
+                            ic.setToolTip(tip)
                             ar.addWidget(ic)
                     cv.addLayout(ar)
                 gear_row.addWidget(card, 1)
@@ -559,7 +690,9 @@ class QtAdviceOverlay(QWidget):
     def __init__(self, on_close, *, on_lock_comp=None, on_pick_augment=None,
                  on_toggle_list=None, on_exclude_comp=None, on_clear_excluded=None,
                  on_copy_code=None, on_open_s19_tools=None,
-                 on_exit_augment=None, on_reset_initial=None):
+                 on_exit_augment=None, on_reset_initial=None, on_refresh=None,
+                 on_toggle_owned_item=None, on_adjust_stage1_bought=None,
+                 on_switch_auto_augment=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -582,6 +715,10 @@ class QtAdviceOverlay(QWidget):
         self.on_open_s19_tools = on_open_s19_tools
         self.on_exit_augment = on_exit_augment
         self.on_reset_initial = on_reset_initial
+        self.on_refresh = on_refresh
+        self.on_toggle_owned_item = on_toggle_owned_item
+        self.on_adjust_stage1_bought = on_adjust_stage1_bought
+        self.on_switch_auto_augment = on_switch_auto_augment
 
         self.prefs = load_overlay_prefs()
         self.opacity = self.prefs["opacity"]
@@ -629,6 +766,16 @@ class QtAdviceOverlay(QWidget):
         self.hud_label.setStyleSheet(f"color: {FG_HEX};")
         header.addWidget(self.hud_label, 1)
 
+        if self.on_refresh:
+            self.refresh_btn = _mini_btn(
+                "↻ 刷新",
+                self.on_refresh,
+                active=True,
+                tooltip="立即扫描当前盘面、爆出的棋子/装备与商店（不切出游戏）",
+            )
+            header.addWidget(self.refresh_btn)
+        else:
+            self.refresh_btn = None
         if self.on_open_s19_tools:
             self.s19_btn = _mini_btn(
                 "机制",
@@ -688,6 +835,7 @@ class QtAdviceOverlay(QWidget):
             on_pick_augment=self._handle_pick_augment,
             on_exclude_comp=self._handle_exclude_comp,
             on_copy_code=self.on_copy_code,
+            on_toggle_owned_item=self.on_toggle_owned_item,
             opacity=self.opacity,
         )
 
@@ -777,6 +925,12 @@ class QtAdviceOverlay(QWidget):
         self.pin_btn.setProperty("active", "true" if self.detail_pinned else "false")
         self.pin_btn.style().unpolish(self.pin_btn)
         self.pin_btn.style().polish(self.pin_btn)
+
+    def set_refreshing(self, busy: bool):
+        if not self.refresh_btn:
+            return
+        self.refresh_btn.setEnabled(not busy)
+        self.refresh_btn.setText("刷新中" if busy else "↻ 刷新")
 
     def toggle_detail_pin(self):
         self.detail_pinned = not self.detail_pinned
@@ -1036,6 +1190,24 @@ class QtAdviceOverlay(QWidget):
                 )
             cl.addLayout(grid)
 
+        if payload.get("roster_progress_line"):
+            pr = QLabel(payload["roster_progress_line"])
+            pr.setWordWrap(True)
+            pr.setStyleSheet(
+                f"color: {FG_SOFT_HEX}; background: rgba(255, 255, 255, 0.04); "
+                "border-radius: 6px; padding: 3px 7px; font-size: 10.5px; font-weight: 600;"
+            )
+            cl.addWidget(pr)
+        if payload.get("emblem_line"):
+            em = QLabel("✦ " + payload["emblem_line"])
+            em.setWordWrap(True)
+            em.setStyleSheet(
+                f"background: rgba(186, 134, 252, 0.16); color: #E2C6FF; "
+                "border: 1px solid rgba(186, 134, 252, 0.45); border-radius: 7px; "
+                "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+            )
+            cl.addWidget(em)
+
         if payload.get("shop_line"):
             lbl = QLabel("● " + payload["shop_line"])
             lbl.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 7px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
@@ -1054,6 +1226,15 @@ class QtAdviceOverlay(QWidget):
             lbl = QLabel(payload["carousel_line"])
             lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
             cl.addWidget(lbl)
+        if payload.get("reforge_line"):
+            rf = QLabel("↻ " + payload["reforge_line"])
+            rf.setWordWrap(True)
+            rf.setStyleSheet(
+                "background: rgba(92, 200, 255, 0.12); color: #7ED8FF; "
+                "border: 1px solid rgba(92, 200, 255, 0.35); border-radius: 7px; "
+                "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+            )
+            cl.addWidget(rf)
         if payload.get("missing_gear_line"):
             lbl = QLabel(payload["missing_gear_line"])
             lbl.setWordWrap(True)
@@ -1094,6 +1275,7 @@ class QtAdviceOverlay(QWidget):
         self.structured_layout.addWidget(card)
 
     def _add_augment_card(self, item, rank):
+        fit_tone = item.get("fit_tone")
         card = GlassCard(radius=11, active=(rank == 1 or bool(item.get("is_owned"))))
         cl = QVBoxLayout(card)
         cl.setContentsMargins(10, 8, 10, 8)
@@ -1109,8 +1291,21 @@ class QtAdviceOverlay(QWidget):
         nm.setFont(qfont(10, True))
         nm.setStyleSheet(f"color: {FG_HEX};")
         top.addWidget(nm, 1)
-        top.addWidget(pill_badge(item["tags"]))
+        if fit_tone == "good":
+            top.addWidget(pill_badge(item["tags"], color=SUCCESS_HEX, bg="rgba(72,199,142,0.16)", border="rgba(72,199,142,0.42)"))
+        elif fit_tone == "warn":
+            top.addWidget(pill_badge(item["tags"], color="#FF9B8A", bg="rgba(255,107,107,0.16)", border="rgba(255,107,107,0.42)"))
+        elif fit_tone == "gold":
+            top.addWidget(pill_badge(item["tags"], color=GOLD_BRIGHT_HEX, bg="rgba(229,197,122,0.22)", border="rgba(229,197,122,0.55)"))
+        else:
+            top.addWidget(pill_badge(item["tags"]))
         cl.addLayout(top)
+        if item.get("fit_summary"):
+            fs = QLabel(item["fit_summary"])
+            fs.setWordWrap(True)
+            fs_color = "#FF9B8A" if fit_tone == "warn" else (SUCCESS_HEX if fit_tone == "good" else GOLD_BRIGHT_HEX)
+            fs.setStyleSheet(f"color: {fs_color}; font-size: 10px; font-weight: 600;")
+            cl.addWidget(fs)
         if item.get("unlocks"):
             ul = QLabel(item["unlocks"])
             ul.setStyleSheet(f"color: {WARN_HEX}; font-size: 10px; font-weight: 700;")
@@ -1121,6 +1316,46 @@ class QtAdviceOverlay(QWidget):
         if item.get("id") and self.on_pick_augment:
             card.clicked.connect(lambda aid=item["id"], ucid=item.get("unlocks_comp_id"): self._handle_pick_augment(aid, ucid))
         self.structured_layout.addWidget(card)
+
+    def _add_owned_augments_row(self, payload):
+        chips = payload.get("owned_augment_chips") or []
+        if not chips:
+            if payload.get("owned_aug_line"):
+                al = QLabel(payload["owned_aug_line"])
+                al.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                self.structured_layout.addWidget(al)
+            return
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        lbl = QLabel("已选：")
+        lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+        row.addWidget(lbl)
+        for chip in chips[:3]:
+            aid = chip["id"]
+            name = chip["name"]
+            if self.on_pick_augment:
+                btn = _mini_btn(
+                    f"{name} ×",
+                    lambda _=False, x=aid: self._handle_pick_augment(x, None),
+                    tooltip="点击移除该已选海克斯",
+                )
+                row.addWidget(btn)
+            else:
+                row.addWidget(pill_badge(name))
+            sw_list = chip.get("switch_choices") or []
+            if sw_list and self.on_switch_auto_augment:
+                ids = [c["id"] for c in sw_list if c.get("id")]
+                if len(ids) >= 2 and aid in ids:
+                    nxt = ids[(ids.index(aid) + 1) % len(ids)]
+                    nxt_name = next((c["name"] for c in sw_list if c["id"] == nxt), nxt)
+                    row.addWidget(_mini_btn(
+                        "换",
+                        lambda _=False, o=aid, n=nxt: self.on_switch_auto_augment(o, n),
+                        active=True,
+                        tooltip=f"自动记录纠偏：切换为本轮另一个候选「{nxt_name}」",
+                    ))
+        row.addStretch(1)
+        self.structured_layout.addLayout(row)
 
     def _find_updated_detail(self, payload):
         if not self._active_detail:
@@ -1167,10 +1402,7 @@ class QtAdviceOverlay(QWidget):
                     self._add_augment_card(item, idx)
             elif mode == "locked":
                 self._add_locked_card(payload)
-                if payload.get("owned_aug_line"):
-                    al = QLabel(payload["owned_aug_line"])
-                    al.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                    self.structured_layout.addWidget(al)
+                self._add_owned_augments_row(payload)
             else:
                 if payload.get("has_target") and self.on_toggle_list:
                     bar = QHBoxLayout()
@@ -1179,6 +1411,39 @@ class QtAdviceOverlay(QWidget):
                     bar.addWidget(lbl, 1)
                     bar.addWidget(_mini_btn("返回锁阵专注", lambda: self.on_toggle_list(False), active=True))
                     self.structured_layout.addLayout(bar)
+                if payload.get("opener_banner"):
+                    banner = QLabel(payload["opener_banner"])
+                    banner.setWordWrap(True)
+                    banner.setStyleSheet(
+                        f"background: {BG_HEX}; color: {GOLD_BRIGHT_HEX}; "
+                        f"border: 1px solid {GOLD_DIM_HEX}; border-left: 3px solid {GOLD_HEX}; "
+                        "border-radius: 7px; padding: 4px 8px; font-size: 10.5px; font-weight: 700;"
+                    )
+                    self.structured_layout.addWidget(banner)
+                bought_badges = payload.get("opener_bought_badges") or []
+                if bought_badges:
+                    brow = QHBoxLayout()
+                    brow.setSpacing(4)
+                    bl = QLabel("已购：")
+                    bl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                    brow.addWidget(bl)
+                    for b in bought_badges[:5]:
+                        pix = self.icon_cache.get(b["id"], 16, item=False, radius=4)
+                        brow.addWidget(_BoughtUnitChip(
+                            b["id"], b["name"], b["count"], pix,
+                            on_adjust=self.on_adjust_stage1_bought,
+                        ))
+                    brow.addStretch(1)
+                    self.structured_layout.addLayout(brow)
+                if payload.get("emblem_line"):
+                    em = QLabel("✦ " + payload["emblem_line"])
+                    em.setWordWrap(True)
+                    em.setStyleSheet(
+                        "background: rgba(186, 134, 252, 0.16); color: #E2C6FF; "
+                        "border: 1px solid rgba(186, 134, 252, 0.45); border-radius: 7px; "
+                        "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    )
+                    self.structured_layout.addWidget(em)
                 items = payload.get("items", [])
                 if not items:
                     empty = QLabel("等待识别更多盘面线索…")
@@ -1208,14 +1473,21 @@ class QtAdviceOverlay(QWidget):
                     cr = QLabel(payload["carousel_line"])
                     cr.setStyleSheet(f"background: rgba(255, 255, 255, 0.045); color: {GOLD_BRIGHT_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
                     self.structured_layout.addWidget(cr)
+                if payload.get("reforge_line"):
+                    rf = QLabel("↻ " + payload["reforge_line"])
+                    rf.setWordWrap(True)
+                    rf.setStyleSheet(
+                        "background: rgba(92, 200, 255, 0.12); color: #7ED8FF; "
+                        "border: 1px solid rgba(92, 200, 255, 0.35); border-radius: 8px; "
+                        "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    )
+                    self.structured_layout.addWidget(rf)
                 if payload.get("shop_line"):
                     sh = QLabel(payload["shop_line"])
+                    sh.setWordWrap(True)
                     sh.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
                     self.structured_layout.addWidget(sh)
-                if payload.get("owned_aug_line"):
-                    al = QLabel(payload["owned_aug_line"])
-                    al.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                    self.structured_layout.addWidget(al)
+                self._add_owned_augments_row(payload)
             if payload.get("footer"):
                 ft = QLabel(payload["footer"])
                 ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")

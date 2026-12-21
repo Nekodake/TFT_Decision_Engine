@@ -18,6 +18,22 @@ def is_consumable(identifier):
     return any(tag in identifier.casefold() for tag in ("consumable", "reforger", "itemremover", "duplicator"))
 
 
+def base_item_id(identifier):
+    """Map Radiant / PrismaticQuest twin item IDs to their base item family."""
+    text = str(identifier or "")
+    if text.endswith("_PrismaticQuestItem"):
+        return text[:-len("_PrismaticQuestItem")] + "_Emblem"
+    if text.endswith("PrismaticQuestItem"):
+        return text[:-len("PrismaticQuestItem")] + "_Emblem"
+    if text.endswith("_Radiant"):
+        return text[:-len("_Radiant")]
+    if text.endswith("Radiant"):
+        return text[:-len("Radiant")]
+    if "RadiantLuckyItemChest" in text:
+        return text.replace("RadiantLuckyItemChest", "LuckyItemChest")
+    return text
+
+
 def item_directory(catalog, root=DATA / "assets/items"):
     key = json.dumps([catalog.season, catalog.version, catalog.entities["items"]], sort_keys=True)
     return Path(root) / hashlib.sha256(key.encode()).hexdigest()[:20]
@@ -128,22 +144,42 @@ class ItemIcons:
             patch = np.asarray(crop.crop((dx, dy, crop.width-dx, crop.height-dy)).resize((32, 32)))
             patches.append(patch)
         best = np.full(len(self.templates), -1, dtype=np.float32)
+        full_best = np.full(len(self.templates), -1, dtype=np.float32)
         for patch in patches:
             for trim, matrix in self.matrices.items():
                 value = patch[trim:32-trim, trim:32-trim].astype(np.float32).ravel()
                 value -= value.mean()
                 value /= max(float(np.linalg.norm(value)), 1e-5)
-                best = np.maximum(best, np.einsum("ij,j->i", matrix, value, optimize=False))
+                sim = np.einsum("ij,j->i", matrix, value, optimize=False)
+                best = np.maximum(best, sim)
+                if trim == 0:
+                    full_best = np.maximum(full_best, sim)
         if float(best.max()) < .96:
             variants = np.stack([patch[y:y+24, x:x+24].astype(np.float32).ravel()
                                  for patch in patches[:2] for y in range(1, 8) for x in range(1, 8)])
             variants -= variants.mean(axis=1, keepdims=True)
             variants /= np.maximum(np.linalg.norm(variants, axis=1, keepdims=True), 1e-5)
             best = np.maximum(best, (self.matrices[4] @ variants.T).max(axis=1))
-        scores = [(float(score), identifier) for score, (identifier, _) in zip(best, self.templates)]
+        scores = [(float(score), float(fscore), identifier)
+                  for score, fscore, (identifier, _) in zip(best, full_best, self.templates)]
         scores.sort(reverse=True)
-        score, identifier = scores[0]
-        margin = score - (scores[1][0] if len(scores) > 1 else 0)
+        top_score, _, top_id = scores[0]
+        top_family = base_item_id(top_id)
+        # Sibling normal/Radiant/PrismaticQuest icons share the exact same inner artwork;
+        # resolve sibling ties with untrimmed outer-border score and compute margin against distinct item families.
+        siblings = [row for row in scores if base_item_id(row[2]) == top_family and row[0] >= top_score - 0.06]
+        if len(siblings) > 1:
+            siblings.sort(key=lambda row: (
+                row[1] + (0.015 if row[2] == top_family else 0.0),
+                "PrismaticQuest" not in row[2],
+                row[0],
+            ), reverse=True)
+            score, _, identifier = siblings[0]
+            score = max(score, top_score)
+        else:
+            score, identifier = top_score, top_id
+        second_distinct = next((row[0] for row in scores if base_item_id(row[2]) != top_family), 0.0)
+        margin = score - second_distinct
         accepted = score >= .76 and margin >= .055
         return {"status": "matched" if accepted else "unconfirmed", "id": identifier if accepted else None,
                 "name": self.catalog.name(identifier), "score": round(score, 4), "margin": round(margin, 4),

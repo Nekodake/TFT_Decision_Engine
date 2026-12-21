@@ -700,7 +700,14 @@ def build_comp_tactical_tips(
         partner = carry_name if primary_id != "DA_TwistedFate19" else "副C"
         tips.append(f"探戈舞伴：崔斯特紧挨【{partner}】站位，共享攻速并自带灼烧/重伤（可省日炎或鬼书）。")
 
-    # 6. 娑娜（琴女）
+    # 6. 玛尔扎哈自带魔抗击碎 + 纳什男爵解锁上限
+    if "DA_Malzahar19" in unit_set and (primary_id == "DA_Malzahar19" or counts.get("DA_Prodigy19", 0) >= 2):
+        if "DA_BaronNashor19" not in unit_set:
+            tips.append("玛尔扎哈细节：技能自带群体30%魔抗击碎（免做虚空之杖/离子火花）；累计造成60,000伤害可解锁7费【纳什男爵】（占2人口位）。")
+        else:
+            tips.append("玛尔扎哈细节：技能自带群体30%魔抗击碎（免做虚空之杖/离子火花），打满60,000伤害解锁【纳什男爵】后注意预留2人口位。")
+
+    # 7. 娑娜（琴女）
     if SONA_ID in unit_set:
         tips.append("琴女细节：蓝霸符最优、严禁青龙刀（不普攻）；羊刀/物理装全转法强，登场优先客串【K/DA】或补主羁绊。")
 

@@ -315,7 +315,13 @@ class QtSchemeBTests(unittest.TestCase):
         draven_hits = [c for c in rec["candidates"] if "德莱文" in c["name"]]
         self.assertLessEqual(len(draven_hits), 1)
         if draven_hits:
-            self.assertEqual(draven_hits[0]["name"], "花式射手 · 德莱文")
+            self.assertIn("德莱文", draven_hits[0]["name"])
+            all_draven = [v for v in rec["by_id"].values() if v.get("primary") == "DA_Draven19"]
+            if all_draven:
+                best_score = max(v["score"] for v in all_draven)
+                viable = [v for v in all_draven if best_score - v["score"] <= 4.5]
+                expected_best = max(viable, key=lambda c: (c["strength"], c["win_rate"], c["score"]))
+                self.assertEqual(draven_hits[0]["id"], expected_best["id"])
 
         # QtS19ToolsDialog renders all 3 tabs cleanly and wires live board + collab highlight callback
         hl_calls = []
@@ -789,9 +795,724 @@ class QtSchemeBTests(unittest.TestCase):
                 self.qapp.processEvents()
                 prep_portraits = win.overlay.structured_container.findChildren(ChampionPortrait)
                 self.assertTrue(any(cp.dim for cp in prep_portraits))
+
+                # 9) Normal/Radiant sibling item icons never sabotage margin (e.g. Jeweled Gauntlet)
+                from tft_assistant.comp_library import core_gear
+                from tft_assistant.visual_attributes import ItemIcons, base_item_id
+                icons = ItemIcons(cat)
+                jg_id = cat.resolve("珠光护手", "items")
+                jg_rad_id = jg_id + "Radiant"
+                self.assertEqual(base_item_id(jg_rad_id), jg_id)
+                jg_pixels = next(px for iid, px in icons.templates if iid == jg_id)
+                canvas = Image.new("RGB", (600, 400), (20, 24, 30))
+                # Downscale to real in-game 26x26 size and paste with 1px inner crop simulation
+                icon_small = Image.fromarray(jg_pixels).crop((2, 2, 30, 30)).resize((26, 26))
+                canvas.paste(icon_small, (200, 150))
+                jg_res = icons.identify(canvas, [200/600*1000, 150/400*1000, 226/600*1000, 176/400*1000])
+                self.assertEqual(jg_res["status"], "matched")
+                self.assertEqual(base_item_id(jg_res["id"]), jg_id)
+                self.assertGreater(jg_res["margin"], 0.15)
+                # Owning either normal or Radiant Jeweled Gauntlet deducts Jeweled Gauntlet from missing_items
+                jg_cid = next(
+                    (cid for cid in lib_mt.comps
+                     if any(it.get("id") == jg_id for _, g in core_gear(lib_mt.details(cid).get("gear") or []) for it in (g.get("summary") or [])[:3])),
+                    None,
+                )
+                if jg_cid:
+                    jg_det = lib_mt.details(jg_cid)
+                    h_rad = craftable_and_carousel({"equipped_items": [jg_rad_id]}, jg_det, cat)
+                    self.assertNotIn(jg_id, [m["id"] for m in h_rad["missing_items"]])
+
+                # 10) Utility-item deduplication & Malzahar Baron Nashor cap hint
+                if "431017" in lib_mt.comps:
+                    malz_det = lib_mt.details("431017")
+                    alune_g = next((g for g in malz_det["gear"] if g["unit"]["id"] == "DA_Alune19"), None)
+                    ekko_g = next((g for g in malz_det["gear"] if g["unit"]["id"] == "DA_Ekko19"), None)
+                    if alune_g:
+                        self.assertNotIn("DA_VoidStaff", [i["id"] for i in alune_g["summary"]])
+                    if ekko_g:
+                        # Wound already on Alune's Morellonomicon -> Ekko skips duplicate Sunfire Cape;
+                        # Pure magic-damage comp -> Ekko must NEVER recommend Evenshroud (armor Sunder)
+                        self.assertNotIn("DA_SunfireCape", [i["id"] for i in ekko_g["summary"]])
+                        self.assertNotIn("DA_Evenshroud", [i["id"] for i in ekko_g["summary"]])
+                        self.assertNotIn("DA_Evenshroud", [i["id"] for i in ekko_g["choices"]])
+                if "431010" in lib_mt.comps:
+                    # Physical carry comp (Qiyana) keeps Evenshroud on frontline tank Gragas
+                    qiyana_det = lib_mt.details("431010")
+                    gragas_g = next((g for g in qiyana_det["gear"] if g["unit"]["id"] == "DA_Gragas19"), None)
+                    if gragas_g:
+                        self.assertIn("DA_Evenshroud", [i["id"] for i in gragas_g["summary"]])
+                    p_malz = build_overlay_payload({"stage": "3-5"}, cat, target_comp="431017", library=lib_mt)
+                    self.assertIn("纳什男爵", p_malz["detail"]["late_cap"]["cap_line"])
+                    self.assertTrue(any("纳什男爵" in t and "魔抗击碎" in t for t in p_malz["detail"]["tactical_tips"]))
+
+                # 11) Custom recommendation pool: persistence, strict filtering, overlay footer, and QtCompPoolDialog
+                import tempfile
+                from pathlib import Path
+                from tft_assistant.board_directions import recommend_directions
+                from tft_assistant.overlay_model import active_pool_ids, load_comp_pool, save_comp_pool
+                from tft_assistant.qt_ui.dialogs import QtCompPoolDialog
+                mt_ids = [str(e["id"]) for e in lib_mt.entries("win", limit=5)]
+                subset = mt_ids[2:4]
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    pool_file = Path(tmpdir) / "comp_pool.json"
+                    save_comp_pool({"enabled": True, "season": cat.season, "metatft": subset, "academy": []}, path=pool_file)
+                    loaded_pool = load_comp_pool(path=pool_file, season=cat.season)
+                    self.assertTrue(loaded_pool["enabled"])
+                    self.assertEqual(loaded_pool["metatft"], subset)
+                    self.assertEqual(active_pool_ids(loaded_pool, "metatft", cat), subset)
+                    # Different season resets cleanly
+                    self.assertFalse(load_comp_pool(path=pool_file, season=999)["enabled"])
+
+                rec_pool = recommend_directions({"stage": "3-2"}, cat, source="metatft", goal="win", limit=5, allowed_comps=subset)
+                self.assertTrue(rec_pool["candidates"])
+                self.assertTrue(all(str(c["id"]) in set(subset) for c in rec_pool["candidates"]))
+                p_pool = build_overlay_payload({"stage": "3-2"}, cat, source="metatft", allowed_comps=subset, library=lib_mt)
+                self.assertEqual(p_pool["pool_count"], len(subset))
+                self.assertIn(f"自定义池 {len(subset)} 套", p_pool["footer"])
+                self.assertTrue(all(str(it["id"]) in set(subset) for it in p_pool["items"]))
+
+                # Dialog preset & save callback test
+                saved_holder = []
+                dlg = QtCompPoolDialog(cat, {"enabled": False, "season": cat.season, "metatft": [], "academy": []},
+                                       on_save=lambda p: saved_holder.append(p))
+                dlg._apply_preset("win", 10)
+                self.assertTrue(dlg.enabled)
+                self.assertEqual(len(dlg.selected["metatft"]), 10)
+                dlg._save_and_close()
+                self.assertEqual(len(saved_holder), 1)
+                self.assertEqual(len(saved_holder[0]["metatft"]), 10)
+                dlg.close()
+
+                # QtApp quick toggle adds/removes without mutating real config file
+                with patch("tft_assistant.qt_ui.app.save_comp_pool", side_effect=lambda p: p):
+                    win.apply_comp_pool({"enabled": False, "season": cat.season, "metatft": [], "academy": []})
+                    win.toggle_pool_comp(subset[0], "metatft")
+                    self.assertTrue(win.comp_pool["enabled"])
+                    self.assertIn(subset[0], win.comp_pool["metatft"])
+                    self.assertIn("推荐池 (1)", win.pool_button.text())
+                    win.toggle_pool_comp(subset[0], "metatft")
+                    self.assertNotIn(subset[0], win.comp_pool["metatft"])
+
+                # 12) Carry-weighted carousel (2.2x + pair bonus) & Reforger unneeded-component advice
+                if draven_cid:
+                    # With IE + Shojin owned, Draven still needs LW (Bow+Glove) while tank needs 2x ChainVest
+                    # Carry components (2.2 each) must rank ahead of Tank's 2x ChainVest (2.0)!
+                    h_cw = craftable_and_carousel({"stage": "3-5", "equipped_items": [ie_id, shojin_id]}, draven_det, cat)
+                    top2_ids = [c["id"] for c in h_cw["carousel_components"][:2]]
+                    self.assertEqual(set(top2_ids), {"DA_Component_RecurveBow", "DA_Component_SparringGloves"})
+                    # Holding SparringGloves on bench gives RecurveBow the pair-completion boost -> strict #1!
+                    h_pair = craftable_and_carousel(
+                        {"stage": "3-5", "equipped_items": [ie_id, shojin_id],
+                         "inventory_components": {"DA_Component_SparringGloves": 1}},
+                        draven_det, cat,
+                    )
+                    self.assertEqual(h_pair["carousel_components"][0]["id"], "DA_Component_RecurveBow")
+                    # When Draven already finished all 3 core items (IE + Shojin + LW) and bench has RecurveBow + Reforger,
+                    # Reforger advice must flag that secondary carry Kai'Sa still uses RecurveBow for Guinsoo!
+                    lw_id = cat.resolve("最后的轻语", "items")
+                    h_ov_ref = craftable_and_carousel(
+                        {"stage": "4-1", "has_reforger": True,
+                         "equipped_items": [ie_id, shojin_id, lw_id],
+                         "inventory_components": {"DA_Component_RecurveBow": 1}},
+                        draven_det, cat,
+                    )
+                    self.assertIsNotNone(h_ov_ref["reforge_line"])
+                    self.assertIn("反曲之弓", h_ov_ref["reforge_line"])
+                    self.assertIn("副C", h_ov_ref["reforge_line"])
+                    self.assertIn("抢战力可敲", h_ov_ref["reforge_line"])
+
+                if "431017" in lib_mt.comps:
+                    malz_det = lib_mt.details("431017")
+                    # Without Reforger -> no reforge hint
+                    h_noref = craftable_and_carousel(
+                        {"stage": "3-2", "has_reforger": False,
+                         "inventory_components": {"DA_Component_BFSword": 1, "DA_Component_Spatula": 1}},
+                        malz_det, cat,
+                    )
+                    self.assertIsNone(h_noref["reforge_line"])
+                    # With Reforger -> recommends reforging unneeded BFSword, never Spatula
+                    h_ref = craftable_and_carousel(
+                        {"stage": "3-2", "has_reforger": True,
+                         "inventory_components": {"DA_Component_BFSword": 1, "DA_Component_Spatula": 1}},
+                        malz_det, cat,
+                    )
+                    self.assertIsNotNone(h_ref["reforge_line"])
+                    self.assertIn("暴风大剑", h_ref["reforge_line"])
+                    self.assertNotIn("金铲铲", h_ref["reforge_line"])
+                    self.assertIn("%", h_ref["reforge_line"])
+                    # Malzahar bridges Academy Malzahar Prodigy (#1 Gargoyle) -> balanced Frontline+Carry mode
+                    self.assertEqual(h_ref["priority_mode"], "balanced")
+                    self.assertEqual(h_ref["carousel_label"], "选秀抢（前排+主C）")
+
+                if "431004" in lib_mt.comps:
+                    # Classical Thresh: Thresh 95% > Jhin 92% + Academy #1 Gargoyle -> tank_first priority
+                    thresh_det = lib_mt.details("431004")
+                    h_th = craftable_and_carousel({"stage": "2-4"}, thresh_det, cat)
+                    self.assertEqual(h_th["priority_mode"], "tank_first")
+                    self.assertEqual(h_th["carousel_label"], "选秀抢（主坦优先）")
+                    self.assertEqual(h_th["carousel_components"][0]["id"], "DA_Component_ChainVest")
+                    # Paired alternatives explicitly map each substitute to the exact core item it replaces
+                    p_th = build_overlay_payload({"stage": "3-5"}, cat, target_comp="431004")
+                    tank_gear = next(g for g in p_th["detail"]["gear"] if g["role"] == "主坦")
+                    alt_by_id = {a["id"]: a for a in tank_gear["alternatives"]}
+                    self.assertTrue(alt_by_id)
+                    for a in alt_by_id.values():
+                        self.assertTrue(a.get("replaces_id"))
+                        self.assertTrue(a.get("replaces_name"))
+                    if "DA_WarmogsArmor" in alt_by_id:
+                        self.assertEqual(alt_by_id["DA_WarmogsArmor"]["replaces_id"], "DA_SpiritVisage")
+                    if "DA_DragonsClaw" in alt_by_id:
+                        self.assertEqual(alt_by_id["DA_DragonsClaw"]["replaces_id"], "DA_GargoyleStoneplate")
+                    # Unique irreplaceable core protection: IE on Jhin must NOT be replaced by Deathblade/GiantSlayer/Flail
+                    carry_gear = next(g for g in p_th["detail"]["gear"] if g["role"] == "主C")
+                    self.assertTrue(all(a["replaces_id"] != "DA_InfinityEdge" for a in carry_gear["alternatives"]))
+                    ie_item = next((i for i in carry_gear["items"] if i["id"] == "DA_InfinityEdge"), None)
+                    self.assertTrue(ie_item and "技能暴击" in (ie_item.get("core_note") or ""))
+                    # On Malzahar, Sunfire Cape must replace Crownguard/HP slot rather than Gargoyle Stoneplate,
+                    # and Jeweled Gauntlet must never be replaced by Gunblade/Archangel/GiantSlayer
+                    p_mz = build_overlay_payload({"stage": "3-5"}, cat, target_comp="431017")
+                    mz_carry = next(g for g in p_mz["detail"]["gear"] if g["role"] == "主C")
+                    mz_tank = next(g for g in p_mz["detail"]["gear"] if g["role"] == "主坦")
+                    self.assertTrue(all(a["replaces_id"] != "DA_JeweledGauntlet" for a in mz_carry["alternatives"]))
+                    self.assertTrue(all(
+                        a["replaces_id"] != "DA_GargoyleStoneplate"
+                        for a in mz_tank["alternatives"] if a["id"] in ("DA_SunfireCape", "DA_WarmogsArmor")
+                    ))
+
+                # 13) Custom composition editor: hex board placement/swap, equipment, notes, persistence & locked overlay
+                from tft_assistant.custom_comps import (
+                    clone_from_existing_comp, delete_custom_comp, load_custom_comps, upsert_custom_comp,
+                )
+                from tft_assistant.qt_ui.custom_comp_editor import QtCustomCompEditorDialog
+                sample_draft = clone_from_existing_comp(cat, draven_cid or mt_ids[0], source="metatft")
+                self.assertTrue(sample_draft["position_units"])
+                self.assertTrue(sample_draft["id"].startswith("custom:"))
+
+                ed = QtCustomCompEditorDialog(cat)
+                u_ids = list(cat.entities["champions"].keys())[:3]
+                idx0 = ed.board.place_champion(u_ids[0], preferred_index=21)
+                idx1 = ed.board.place_champion(u_ids[1], preferred_index=3)
+                self.assertEqual((idx0, idx1), (21, 3))
+                # Swap/move unit on hex board
+                ed.board._move_or_swap(21, 25)
+                self.assertIn(25, ed.board.cells)
+                self.assertNotIn(21, ed.board.cells)
+                # Star toggle & item equip/remove on selected unit
+                ed._toggle_selected_star(True)
+                self.assertEqual(ed.board.cells[25]["stars"], 3)
+                ed._equip_item_on_selected(ie_id)
+                ed._equip_item_on_selected(shojin_id)
+                self.assertEqual(ed.board.cells[25]["items"], [ie_id, shojin_id])
+                ed._remove_item_from_selected(1)
+                self.assertEqual(ed.board.cells[25]["items"], [ie_id])
+                ed._toggle_early_unit(u_ids[2])
+                ed.name_input.setText("测试自建阵容")
+                ed.pace_combo.setCurrentText("6级赌狗")
+                ed.tempo_input.setText("3-2拉6慢D追三星")
+                ed.notes_edit.setPlainText("前期连胜过渡，装备优先给主C。")
+                built = ed.build_payload()
+                ed.close()
+                self.assertEqual(built["name"], "测试自建阵容")
+                self.assertEqual(built["pace_badge"], "6级赌狗")
+                self.assertEqual(built["tempo_note"], "3-2拉6慢D追三星")
+                self.assertEqual(built["builds"][0]["items"], [ie_id])
+
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    cpath = Path(tmpdir) / "custom_comps.json"
+                    saved = upsert_custom_comp(built, catalog=cat, path=cpath)
+                    loaded = load_custom_comps(path=cpath, season=cat.season)
+                    self.assertEqual(len(loaded), 1)
+                    self.assertEqual(loaded[0]["id"], saved["id"])
+                    # Patch custom comp loader so lookup/CompLibrary/overlay_model read our temp custom comp
+                    with patch("tft_assistant.lookup.load_custom_comps", return_value=loaded), \
+                         patch("tft_assistant.comp_library.load_custom_comps", return_value=loaded):
+                        p_cust = build_overlay_payload(
+                            {"stage": "2-2", "shop_units": [u_ids[0], u_ids[2], None, None, None]},
+                            cat, target_comp=saved["id"],
+                        )
+                        self.assertEqual(p_cust["mode"], "locked")
+                        self.assertEqual(p_cust["name"], "测试自建阵容")
+                        self.assertEqual(p_cust["tempo_compact"], "3-2拉6慢D追三星")
+                        self.assertIsNotNone(p_cust["detail"]["mini_board"])
+                        styles = {s["slot"]: s["style"] for s in p_cust["shop_highlight_slots"]}
+                        self.assertEqual(styles[0], "priority")
+                        self.assertEqual(styles[1], "early")
+                    self.assertTrue(delete_custom_comp(saved["id"], path=cpath))
+                    self.assertEqual(load_custom_comps(path=cpath), [])
+
+                # 14) Comp-aware dynamic augment recommendations (trait, AD/AP, pace, stage/owned balance & live re-rank)
+                from tft_assistant.lookup import compare_augments as _cmp_augs
+                ahri_cid = next((c["id"] for c in cat.pack["comps"] if "阿狸" in c["name"] and "编舞师" in c["name"]), None)
+                if draven_cid and ahri_cid:
+                    aug_trio = ["DA_19_ChoreographerCrown", "DA_19_IllBeatsCrown", "DA_SwordOverflow"]
+                    r_draven = _cmp_augs(cat, aug_trio, "3-2", draven_cid, bridge_academy=True)
+                    r_ahri = _cmp_augs(cat, aug_trio, "3-2", ahri_cid, bridge_academy=True)
+                    self.assertEqual(r_draven["ranked"][0]["id"], "DA_19_IllBeatsCrown")
+                    self.assertEqual(r_draven["ranked"][-1]["id"], "DA_19_ChoreographerCrown")
+                    self.assertEqual(r_draven["ranked"][-1]["fit_tag"], "与阵不搭")
+                    self.assertEqual(r_ahri["ranked"][0]["id"], "DA_19_ChoreographerCrown")
+                    self.assertEqual(r_ahri["ranked"][0]["fit_tag"], "极配阵容")
+                    self.assertEqual(r_ahri["ranked"][-1]["id"], "DA_19_IllBeatsCrown")
+                    self.assertEqual(r_ahri["ranked"][-1]["fit_tag"], "与阵不搭")
+
+                    # build_overlay_payload dynamically re-ranks the same augment_choices when target_comp switches
+                    aug_scan = {"stage": "3-2", "augment_choices": aug_trio}
+                    ov_d = build_overlay_payload(aug_scan, cat, target_comp=draven_cid)
+                    ov_a = build_overlay_payload(aug_scan, cat, target_comp=ahri_cid)
+                    self.assertEqual(ov_d["mode"], "augments")
+                    self.assertEqual(ov_d["items"][0]["id"], "DA_19_IllBeatsCrown")
+                    self.assertIn("已锁阵适配", ov_d["target_line"])
+                    self.assertEqual(ov_a["items"][0]["id"], "DA_19_ChoreographerCrown")
+                    self.assertNotEqual(ov_d["signature"], ov_a["signature"])
+
+                    # Unlocked board scan infers active comp target automatically for augment adaptation
+                    inferred_scan = {
+                        "stage": "3-2",
+                        "augment_choices": aug_trio,
+                        "traits": [{"id": "DA_Trickshot19", "name": "花式射手", "count": 4, "active": True}],
+                        "recap_units": [{"id": "DA_Draven19", "name": "德莱文"}],
+                    }
+                    ov_inf = build_overlay_payload(inferred_scan, cat, target_comp=None)
+                    self.assertEqual(ov_inf["mode"], "augments")
+                    self.assertIn("按当前首选适配", ov_inf["target_line"])
+                    self.assertEqual(ov_inf["items"][0]["id"], "DA_19_IllBeatsCrown")
+
+                # 15) Overlay header instant refresh button triggers silent in-game board scan
+                self.assertIsNotNone(win.overlay.refresh_btn)
+                self.assertEqual(win.overlay.refresh_btn.text(), "↻ 刷新")
+                win.overlay.set_refreshing(True)
+                self.assertFalse(win.overlay.refresh_btn.isEnabled())
+                self.assertEqual(win.overlay.refresh_btn.text(), "刷新中")
+                win.overlay.set_refreshing(False)
+                self.assertTrue(win.overlay.refresh_btn.isEnabled())
+                self.assertEqual(win.overlay.refresh_btn.text(), "↻ 刷新")
+                with patch.object(win, "scan_current_board") as mock_scan:
+                    win.overlay.refresh_btn.click()
+                    mock_scan.assert_called_once_with(trigger="overlay")
             finally:
                 win.close()
                 self.qapp.processEvents()
+
+    # 16) Main-carry crafts, component bias and unlocked Stage 1 opener guidance
+    def test_stage1_carry_craft_and_component_skew(self):
+        from tft_assistant.board_directions import recommend_directions
+        from tft_assistant.data import DataStore
+
+        cat = DataStore().load()
+        # The two builds have identical rosters, item demand and strength. Only the main carry changes.
+        guinsoo = "DA_GuinsoosRageblade"
+        ad = {"unit": "DA_Ashe19", "items": [guinsoo, "DA_InfinityEdge"]}
+        ap = {"unit": "DA_Ziggs19", "items": ["DA_NashorsTooth", "DA_HextechGunblade"]}
+        comps = [
+            {"id": key, "name": key, "units": [ad["unit"], ap["unit"]], "traits": ["DA_Trickshot19"],
+             "builds": builds}
+            for key, builds in (("ad", [ad, ap]), ("ap", [ap, ad]))
+        ]
+
+        def rank(parts):
+            scan = {"stage": "1-3", "recap_units": [{"id": "DA_Kennen19"}], "inventory_components": parts}
+            return recommend_directions(scan, cat, source="custom")["by_id"]
+
+        bow, rod = "DA_Component_RecurveBow", "DA_Component_NeedlesslyLargeRod"
+        sword, tear = "DA_Component_BFSword", "DA_Component_TearOfTheGoddess"
+        with patch("tft_assistant.comp_library.load_custom_comps", return_value=comps):
+            craft = rank({bow: 1, rod: 1})
+            self.assertEqual(craft["ad"]["carry_craftable"], [guinsoo])
+            self.assertIn("可直合主C核心装 " + cat.name(guinsoo), craft["ad"]["reasons"])
+            self.assertEqual(craft["ap"]["carry_craftable"], [])
+            self.assertGreater(craft["ad"]["score"], craft["ap"]["score"])
+            self.assertEqual(craft["ad"]["fit_pct"], round(100 * .30 * (.45 + 2 * .26) / 3.2))
+            self.assertEqual(craft["ap"]["fit_pct"], round(100 * .30 * (.18 + 2 * .26) / 3.2))
+
+            # Each carry needs only one sword, so the second sword receives the lower weight.
+            physical = rank({sword: 2, bow: 1})
+            base_pct = 100 * .30 * (2 * .26 + .18) / 3.2
+            self.assertEqual(physical["ad"]["fit_pct"], round(base_pct))
+            self.assertEqual(physical["ap"]["fit_pct"], round(base_pct * .78))
+            magic = rank({rod: 2, tear: 1})
+            self.assertLess(magic["ad"]["fit_pct"], magic["ap"]["fit_pct"])
+            # Bow + Belt makes Nashor's Tooth, so the AD skew cannot penalize Ziggs.
+            nashor = rank({sword: 1, bow: 1, "DA_Component_GiantsBelt": 1})
+            self.assertEqual(nashor["ap"]["fit_pct"], round(100 * .30 * (.45 + 3 * .26) / 3.2))
+
+        # Zero-card & reroll guard: components alone must not push a 0-card reroll comp into Top 3
+        # or outrank a comp where the player actually has board units + active trait.
+        zero_board = recommend_directions(
+            {"stage": "1-3", "inventory_components": {bow: 1, rod: 1}},
+            cat, source="metatft", goal="win", limit=3,
+        )
+        self.assertTrue(all("赌狗" not in (c.get("name") or "") for c in zero_board["candidates"]))
+        from tft_assistant.comp_library import CompLibrary
+        lib_mt = CompLibrary(cat, "metatft")
+        for c in zero_board["candidates"]:
+            self.assertNotIn(lib_mt._entries[c["id"]]["pace_badge"], ("5级赌狗", "6级赌狗", "7级赌狗"))
+
+        with_board = recommend_directions(
+            {
+                "stage": "2-1",
+                "inventory_components": {bow: 1, rod: 1},
+                "recap_units": [{"id": "DA_Draven19"}, {"id": "DA_Gnar19"}],
+                "traits": [{"id": "DA_Trickshot19", "name": "花式射手", "count": 2, "active": True}],
+            },
+            cat, source="metatft", goal="win", limit=3,
+        )
+        self.assertIn("德莱文", with_board["candidates"][0]["name"])
+
+    def test_stage1_opener_payload_and_shop_priority(self):
+        from tft_assistant.data import DataStore
+        from tft_assistant.overlay_model import build_overlay_payload, build_stage1_opener_guide
+
+        cat = DataStore().load()
+        scan = {
+            "stage": "1-3",
+            "inventory_components": {"DA_Component_RecurveBow": 1, "DA_Component_NeedlesslyLargeRod": 1},
+            "shop_units": ["DA_Kennen19", "DA_Kennen19", "DA_Qiyana19", "DA_Illaoi19", "DA_Ashe19"],
+        }
+        opened = build_overlay_payload(scan, cat)
+        self.assertEqual(opened["mode"], "comps")
+        self.assertIn("2-1", opened["opener_banner"])
+        self.assertIn(cat.name("DA_GuinsoosRageblade"), opened["opener_banner"])
+        self.assertIn(opened["items"][0]["name"], opened["opener_banner"])
+        self.assertIn("真伤收菜", opened["shop_line"])
+        slots = {s["slot"]: s for s in opened["shop_highlight_slots"]}
+        self.assertEqual(set(slots), set(range(5)))
+        for i, (style, tag, priority) in enumerate([
+            ("pair", "★ 对子", True), ("pair", "★ 对子", True), ("econ", "真伤收菜", True),
+            ("econ", "大触掉钱", True), ("holder", "带物装打工", False),
+        ]):
+            uid = scan["shop_units"][i]
+            self.assertEqual((slots[i]["id"], slots[i]["name"]), (uid, cat.name(uid)))
+            self.assertEqual((slots[i]["style"], slots[i]["tag"], slots[i]["priority"]), (style, tag, priority))
+
+        later = build_overlay_payload({**scan, "stage": "2-1"}, cat)
+        self.assertIsNone(later.get("opener_banner"))
+        self.assertEqual(later["shop_highlight_slots"], [])
+        self.assertIsNone(build_stage1_opener_guide({}, cat))
+
+        # Stage 1 centered top-bar fallback & auto-new-match reset surviving lobby blank scans
+        from tft_assistant.board_scanner import FastBoardScanner
+        from PIL import Image
+        class _FakeBatch:
+            def __init__(self, txts, scores):
+                self.txts = txts
+                self.scores = scores
+        class _FakeStage1OCR:
+            def __call__(self, inp):
+                # Emulate Stage 1 PvP HUD where main stage box only catches "1" while level reads "2级"
+                n = len(inp.img)
+                return _FakeBatch(["1", "2级", "0"] + [""] * max(0, n - 3), [0.992, 0.99, 0.9] + [0.0] * max(0, n - 3))
+        scanner = FastBoardScanner(cat, ocr=_FakeStage1OCR())
+        img = Image.new("RGB", (1920, 1080), (18, 20, 26))
+        res_s1 = scanner._read_text(img)
+        self.assertEqual(res_s1["stage"], "1-2")
+        self.assertEqual(res_s1["level"], 2)
+
+        # Auto-new-match must still fire after loading-screen blank scans wipe last_board_scan
+        with patch("tft_assistant.qt_ui.app.QtApp.save_strategy"), \
+             patch("tft_assistant.qt_ui.app.QtApp.update_overlay"):
+            win = QtApp(start_hotkeys=False)
+            try:
+                win.set_target_comp(cat.pack["comps"][0]["id"])
+                self.assertIsNotNone(win.state.target_comp)
+                win._apply_board_scan({"stage": "6-3", "level": 7, "shop_units": [None]*5}, cat, False, "auto")
+                # Simulate post-game lobby / loading screen empty scans
+                win._apply_board_scan({"stage": None, "level": None, "shop_units": [None]*5}, cat, False, "auto")
+                win._apply_board_scan({"stage": None, "level": None, "shop_units": [None]*5}, cat, False, "auto")
+                # New match starts at Stage 1-2 -> must auto-unlock previous match target_comp!
+                win._apply_board_scan(
+                    {"stage": "1-2", "level": 2, "shop_units": ["DA_Kennen19", "DA_Kennen19", None, None, None]},
+                    cat, False, "auto",
+                )
+                self.assertIsNone(win.state.target_comp)
+
+                # 17) Granular shop highlight & helper toggle preferences (persistence + payload filtering + Settings UI)
+                import tempfile
+                from pathlib import Path
+                from tft_assistant.overlay_model import load_overlay_prefs, save_overlay_prefs
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    ppath = Path(tmpdir) / "overlay.json"
+                    saved = save_overlay_prefs({"opener_econ": False, "shop_hl_early": False, "show_reforge_hint": False}, path=ppath)
+                    reloaded = load_overlay_prefs(path=ppath)
+                    self.assertFalse(reloaded["opener_econ"])
+                    self.assertFalse(reloaded["shop_hl_early"])
+                    self.assertFalse(reloaded["show_reforge_hint"])
+                    self.assertTrue(reloaded["opener_pair"])
+
+                # Disabling opener_econ hides Qiyana/Illaoi econ tags while keeping shop pairs & holders
+                s1_no_econ = build_stage1_opener_guide(
+                    {"stage": "1-3", "inventory_components": {"DA_Component_RecurveBow": 1, "DA_Component_NeedlesslyLargeRod": 1},
+                     "shop_units": ["DA_Kennen19", "DA_Kennen19", "DA_Qiyana19", "DA_Illaoi19", "DA_Ashe19"]},
+                    cat, prefs={"opener_econ": False},
+                )
+                self.assertEqual([s["style"] for s in s1_no_econ["shop_slots"]], ["pair", "pair", "holder"])
+                # Disabling opener_enabled turns off Stage 1 opener guide completely
+                self.assertIsNone(build_stage1_opener_guide({"stage": "1-3", "shop_units": ["DA_Kennen19"]*2}, cat, prefs={"opener_enabled": False}))
+                # Disabling show_reforge_hint & show_seraphine_alert & show_pacing_hint suppresses them in overlay payload
+                p_quiet = build_overlay_payload(
+                    {"stage": "2-3", "has_reforger": True,
+                     "inventory_components": {"DA_Component_BFSword": 1, "DA_Component_ChainVest": 1}},
+                    cat, target_comp="431005",
+                    prefs={"show_seraphine_alert": False, "show_reforge_hint": False, "show_pacing_hint": False},
+                )
+                self.assertIsNone(p_quiet["seraphine_highlight"])
+                self.assertIsNone(p_quiet["reforge_line"])
+                self.assertIsNone(p_quiet["pacing_hint"])
+                self.assertIsNone(p_quiet["tempo_compact"])
+
+                # Settings dialog renders Tab 2 granular toggle controls and syncs parent/child toggles
+                with patch("tft_assistant.qt_ui.app.save_overlay_prefs", side_effect=lambda p: p):
+                    sdlg = QtSettingsDialog(win)
+                    self.assertEqual(sdlg.tabs.count(), 2)
+                    self.assertNotIn("视觉模型", " ".join(sdlg.tabs.tabText(i) for i in range(sdlg.tabs.count())))
+                    self.assertIn("opener_econ", sdlg.pref_toggles)
+                    sdlg.pref_toggles["opener_enabled"].setChecked(False)
+                    self.assertFalse(sdlg.pref_toggles["opener_econ"].isEnabled())
+                    sdlg.pref_toggles["opener_enabled"].setChecked(True)
+                    self.assertTrue(sdlg.pref_toggles["opener_econ"].isEnabled())
+                    sdlg.close()
+
+                # 18) Stage 1 bench purchase diff tracking (★ 对子 / ★ 合二星) + 3s Stage 1 scan interval
+                win._reset_match_progress()
+                win._track_stage1_shop_purchases("1-2", ["DA_Elise19", "DA_Elise19", "DA_Lillia19", "DA_Olaf19", "DA_Taric19"])
+                # Buy 1 Lillia while other 4 cards stay unchanged -> bench Lillia tracked
+                win._track_stage1_shop_purchases("1-2", ["DA_Elise19", "DA_Elise19", None, "DA_Olaf19", "DA_Taric19"])
+                # Buy 2 Elise while Olaf & Taric stay unchanged -> 2x Elise tracked
+                win._track_stage1_shop_purchases("1-2", [None, None, None, "DA_Olaf19", "DA_Taric19"])
+                self.assertEqual(win.stage1_bought_counts.get("DA_Lillia19"), 1)
+                self.assertEqual(win.stage1_bought_counts.get("DA_Elise19"), 2)
+                # Next round (1-3) refreshes shop -> Lillia highlights as ★ 对子, Elise highlights as ★ 合二星!
+                g_bench = build_stage1_opener_guide(
+                    {"stage": "1-3", "shop_units": ["DA_Lillia19", "DA_Elise19", "DA_Gnar19", "DA_Zoe19", "DA_Sett19"],
+                     "stage1_owned_counts": dict(win.stage1_bought_counts)},
+                    cat,
+                )
+                tags_by_uid = {s["id"]: s["tag"] for s in g_bench["shop_slots"]}
+                self.assertEqual(tags_by_uid.get("DA_Lillia19"), "★ 对子")
+                self.assertEqual(tags_by_uid.get("DA_Elise19"), "★ 合二星")
+                # Entering Stage 2-1 automatically clears Stage 1 bought-card tracker
+                win._track_stage1_shop_purchases("2-1", ["DA_Gnar19", None, None, None, None])
+                self.assertEqual(win.stage1_bought_counts, {})
+
+                # Stage 1 auto_tick fires at 3.0s interval instead of 5.0s
+                import time as _t
+                win.auto_board_scan = True
+                win.last_board_scan = {"stage": "1-2"}
+                win.last_auto_board_attempt = _t.monotonic() - 3.2
+                with patch.object(win, "scan_current_board") as mock_scan:
+                    win.auto_tick()
+                    mock_scan.assert_called_once_with(trigger="auto")
+                win.last_board_scan = {"stage": "2-2"}
+                win.last_auto_board_attempt = _t.monotonic() - 3.2
+                with patch.object(win, "scan_current_board") as mock_scan2:
+                    win.auto_tick()
+                    mock_scan2.assert_not_called()
+
+                # 19) Non-augment round OCR skip + idle lobby 12s backoff + Scout 2-frame anti-pollution
+                from tft_assistant.board_scanner import _text_crops
+                from tft_assistant.board_directions import detect_held_emblems
+                from tft_assistant.qt_ui.app import _is_empty_lobby_frame, _is_suspected_scout_frame
+
+                win._reset_match_progress()
+                win.last_board_scan = {"stage": "2-5"}
+                self.assertFalse(win._should_scan_augments("auto"))
+                self.assertTrue(win._should_scan_augments("hotkey"))
+                win.last_board_scan = {"stage": "3-2"}
+                self.assertTrue(win._should_scan_augments("auto"))
+                blank_rgb = Image.new("RGB", (640, 360), (255, 255, 255))
+                crops_no_aug = _text_crops(blank_rgb, scan_augments=False)
+                self.assertFalse(any(k.startswith("choice_") for k in crops_no_aug))
+
+                # Idle lobby empty-frame backoff (3 consecutive empty scans -> 12s interval)
+                empty_scan = {
+                    "stage": None, "level": None, "gold": None, "shop_units": [None] * 5,
+                    "traits": [], "equipped_items": [], "inventory_items": [],
+                    "recap_units": [], "augment_choices": [],
+                }
+                self.assertTrue(_is_empty_lobby_frame(empty_scan))
+                win._empty_scan_streak = 3
+                win.last_board_scan = {"stage": "1-2"}
+                win.last_auto_board_attempt = _t.monotonic() - 6.0
+                with patch.object(win, "scan_current_board") as mock_idle:
+                    win.auto_tick()
+                    mock_idle.assert_not_called()
+                win.last_auto_board_attempt = _t.monotonic() - 12.5
+                with patch.object(win, "scan_current_board") as mock_idle2:
+                    win.auto_tick()
+                    mock_idle2.assert_called_once_with(trigger="auto")
+                win._empty_scan_streak = 0
+
+                # Scout frame anti-pollution guard: disjoint opponent traits on same stage ignored on 1st frame
+                home_scan = {
+                    "stage": "3-5", "level": 7, "gold": 40,
+                    "traits": [{"id": "DA_DemonVision19", "name": "摇滚恶魔", "count": 3, "active": True},
+                               {"id": "DA_Juggernaut19", "name": "主宰", "count": 2, "active": True}],
+                    "equipped_items": ["DA_InfinityEdge", "DA_GuinsoosRageblade"],
+                    "inventory_items": [], "inventory_components": {}, "recap_units": [], "shop_units": [None] * 5,
+                }
+                opp_scan = {
+                    "stage": "3-5", "level": 7, "gold": 40,
+                    "traits": [{"id": "DA_KDA19", "name": "K/DA", "count": 5, "active": True},
+                               {"id": "DA_Arcanist19", "name": "法师", "count": 4, "active": True}],
+                    "equipped_items": ["DA_JeweledGauntlet", "DA_SpearOfShojin"],
+                    "inventory_items": [], "inventory_components": {}, "recap_units": [], "shop_units": [None] * 5,
+                }
+                self.assertTrue(_is_suspected_scout_frame(home_scan, opp_scan))
+                win._reset_match_progress()
+                win._apply_board_scan(home_scan, cat, False, "auto")
+                win._apply_board_scan(opp_scan, cat, False, "auto")
+                # 1st opponent scout frame must NOT pollute equipped_items or traits
+                self.assertNotIn("DA_JeweledGauntlet", win.last_board_scan.get("equipped_items", []))
+                self.assertEqual(
+                    {t["id"] for t in win.last_board_scan.get("traits", [])},
+                    {"DA_DemonVision19", "DA_Juggernaut19"},
+                )
+
+                # 20) Auto-capture hovered augment on modal close + 1-click switch + emblem boost + roster progress + manual item toggle + Stage 1 badge adjust
+                all_augs = list(cat.entities["augments"].keys())[:3]
+                win._reset_match_progress()
+                aug_open_scan = {**home_scan, "stage": "2-1", "augment_choices": list(all_augs)}
+                win._apply_board_scan(aug_open_scan, cat, False, "auto")
+                self.assertIsNotNone(win._active_aug_session)
+                win._active_aug_session["last_hover_slot"] = 1
+                win._active_aug_session["last_hover_ts"] = _t.monotonic()
+                aug_closed_scan = {**home_scan, "stage": "2-1", "augment_choices": []}
+                win._apply_board_scan(aug_closed_scan, cat, False, "auto")
+                self.assertIn(all_augs[1], win.owned_augments)
+                win.switch_auto_augment(all_augs[1], all_augs[2])
+                self.assertIn(all_augs[2], win.owned_augments)
+                self.assertNotIn(all_augs[1], win.owned_augments)
+
+                # Held emblem detection & overlay emblem_line
+                emb_scan = {**home_scan, "inventory_items": ["DA_DemonVision19_Emblem"]}
+                embs = detect_held_emblems(emb_scan, cat)
+                self.assertTrue(any(e["trait_id"] == "DA_DemonVision19" for e in embs))
+                p_emb = build_overlay_payload(emb_scan, cat, source="metatft", goal="win")
+                self.assertIn("摇滚恶魔纹章", p_emb.get("emblem_line") or "")
+
+                # Locked-comp roster_progress_line + 1-click manual owned item override
+                win._reset_match_progress()
+                draven_id = "431015"
+                win.set_target_comp(draven_id)
+                lock_scan = {
+                    "stage": "3-5", "level": 6, "gold": 40,
+                    "traits": [{"id": "DA_DemonVision19", "name": "摇滚恶魔", "count": 3, "active": True}],
+                    "equipped_items": [], "inventory_items": [], "inventory_components": {},
+                    "recap_units": [{"id": "DA_Draven19", "name": "德莱文", "stars": 2, "stars_known": True}],
+                    "shop_units": [None] * 5,
+                }
+                win.last_board_scan = dict(lock_scan)
+                p_lock_before = win._build_board_overlay_payload()
+                self.assertIn("成型", p_lock_before.get("roster_progress_line") or "")
+                self.assertIn("缺：", p_lock_before.get("roster_progress_line") or "")
+                first_core_id = p_lock_before["detail"]["gear"][0]["items"][0]["id"]
+                self.assertFalse(p_lock_before["detail"]["gear"][0]["items"][0]["owned"])
+                win.toggle_manual_item(first_core_id)
+                p_lock_after = win._build_board_overlay_payload()
+                self.assertTrue(p_lock_after["detail"]["gear"][0]["items"][0]["owned"])
+                # Toggle again removes the manual owned mark cleanly
+                win.toggle_manual_item(first_core_id)
+                p_lock_reset = win._build_board_overlay_payload()
+                self.assertFalse(p_lock_reset["detail"]["gear"][0]["items"][0]["owned"])
+
+                # Stage 1 bench badge manual adjustment (+1 / -1)
+                win._reset_match_progress()
+                win.last_board_scan = {"stage": "1-2", "shop_units": ["DA_Lillia19", None, None, None, None], "recap_units": [], "inventory_components": {}}
+                win.adjust_stage1_bought("DA_Lillia19", 2)
+                self.assertEqual(win.stage1_bought_counts.get("DA_Lillia19"), 2)
+                g_s1 = build_stage1_opener_guide(win.last_board_scan, cat)
+                self.assertTrue(any(b["id"] == "DA_Lillia19" and b["count"] == 2 for b in g_s1.get("bought_badges") or ()))
+                win.adjust_stage1_bought("DA_Lillia19", -2)
+                self.assertNotIn("DA_Lillia19", win.stage1_bought_counts)
+
+                # Recording / Demo mode live toggle updates Win32 display affinity flag cleanly
+                from tft_assistant.qt_ui.theme import overlay_allow_capture
+                with patch("tft_assistant.qt_ui.app.save_overlay_prefs", side_effect=lambda p: p):
+                    win.set_recording_mode(True)
+                    self.assertTrue(win.recording_mode)
+                    self.assertTrue(overlay_allow_capture())
+                    win.set_recording_mode(False)
+                    self.assertFalse(win.recording_mode)
+                    self.assertFalse(overlay_allow_capture())
+
+                # 21) Already 2-star non-3-star core cards (and 3-star priority cards) stop highlighting in shop
+                from tft_assistant.board_directions import BoardScanStabilizer
+                from tft_assistant.comp_library import CompLibrary
+                from tft_assistant.overlay_model import _shop_highlight_slots
+
+                draven_det = CompLibrary(cat, "metatft").details("431015")
+                draven_roster = [u["id"] for u in draven_det["units"] if u.get("id")]
+                draven_3s = [u["id"] for u in (draven_det.get("three_star_targets") or []) if u.get("id")]
+                prio_uid = draven_3s[0] if draven_3s else draven_roster[0]
+                non3_uid = next(u for u in draven_roster if u not in set(draven_3s))
+                # 1-star non-3-star core -> highlighted; 2-star prio -> highlighted
+                s_need = _shop_highlight_slots(
+                    {
+                        "shop_units": [non3_uid, prio_uid, None, None, None],
+                        "recap_units": [
+                            {"id": non3_uid, "stars": 1, "stars_known": True},
+                            {"id": prio_uid, "stars": 2, "stars_known": True},
+                        ],
+                    },
+                    draven_roster, draven_3s, cat,
+                )
+                self.assertEqual([s["id"] for s in s_need], [non3_uid, prio_uid])
+                # 2-star non-3-star core -> suppressed! 2-star prio -> STILL highlighted!
+                stab = BoardScanStabilizer()
+                f1 = stab.stabilize({
+                    "stage": "3-5", "shop_units": [non3_uid, prio_uid, None, None, None],
+                    "recap_units": [
+                        {"id": non3_uid, "stars": 2, "stars_known": True},
+                        {"id": prio_uid, "stars": 2, "stars_known": True},
+                    ],
+                })
+                s_2star = _shop_highlight_slots(f1, draven_roster, draven_3s, cat)
+                self.assertEqual([s["id"] for s in s_2star], [prio_uid])
+                # Even if a later frame briefly loses star OCR on non3_uid, stabilizer keeps it latched at 2★
+                f2 = stab.stabilize({
+                    "stage": "3-5", "shop_units": [non3_uid, prio_uid, None, None, None],
+                    "recap_units": [
+                        {"id": non3_uid, "stars": None, "stars_known": False},
+                        {"id": prio_uid, "stars": 3, "stars_known": True},
+                    ],
+                })
+                # Now prio_uid is 3★ and non3_uid is latched 2★ -> BOTH stop highlighting!
+                s_done = _shop_highlight_slots(f2, draven_roster, draven_3s, cat)
+                self.assertEqual(s_done, [])
+            finally:
+                win.close()
+                self.qapp.processEvents()
+
+        # A recipe can point to an item holder even if the active comp pool has no flexible slams.
+        for item, holder, components in [
+            ("DA_GuinsoosRageblade", "DA_Ashe19", scan["inventory_components"]),
+            ("DA_SpearOfShojin", "DA_Ziggs19", {"DA_Component_BFSword": 1, "DA_Component_TearOfTheGoddess": 1}),
+        ]:
+            with self.subTest(item=item):
+                guide = build_stage1_opener_guide({
+                    "stage": "1-4", "inventory_components": components,
+                    "shop_units": ["DA_Ashe19", "DA_Ziggs19"],
+                }, cat, slams=[])
+                self.assertIn(cat.name(item), guide["banner_line"])
+                self.assertEqual([s["id"] for s in guide["shop_slots"]], [holder])
+
+        # Moving a highlight changes the signature even when the shop text stays the same.
+        left = build_overlay_payload({**scan, "shop_units": ["DA_Kennen19", None]}, cat)
+        right = build_overlay_payload({**scan, "shop_units": [None, "DA_Kennen19"]}, cat)
+        self.assertEqual(left["shop_line"], right["shop_line"])
+        self.assertNotEqual(left["signature"], right["signature"])
+
+        guide = build_stage1_opener_guide({
+            "stage": "1-2", "recap_units": [{"id": "DA_Qiyana19"}],
+            "shop_units": ["DA_Qiyana19", "DA_Annie19", "DA_Taric19", "DA_Draven19", "DA_Draven19"],
+            "inventory_components": {"DA_Component_NeedlesslyLargeRod": 1, "DA_Component_TearOfTheGoddess": 1},
+        }, cat)
+        self.assertEqual({s["slot"]: s["tag"] for s in guide["shop_slots"]}, {0: "★ 对子", 1: "带法装打工"})
+        for parts, tag in [({}, "优质前排"), ({"DA_Component_ChainVest": 2}, "带肉装前排")]:
+            front = build_stage1_opener_guide({
+                "stage": "1-1", "inventory_components": parts, "shop_units": ["DA_Taric19"],
+            }, cat)
+            self.assertEqual(front["shop_slots"][0]["tag"], tag)
 
 
 if __name__ == "__main__":

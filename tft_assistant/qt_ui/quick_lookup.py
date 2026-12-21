@@ -8,10 +8,11 @@ from PySide6.QtWidgets import (
 
 from ..board_directions import recommend_directions
 from ..comp_library import CompLibrary, core_gear, secondary_gear
+from ..custom_comps import CUSTOM_PROVIDER
 from ..hotkeys import CAPTURE_HOTKEY, QUICK_LOOKUP_HOTKEY
 from ..overlay_model import (
     build_comp_tempo_plan, build_late_cap_and_emblem_hint, gear_alternatives,
-    resolve_early_board, resolve_positioning,
+    item_irreplaceable_note, resolve_early_board, resolve_positioning,
 )
 from ..s19_mechanics import build_comp_tactical_tips
 from ..team_planner import encode_team_code
@@ -27,7 +28,7 @@ from .widgets import (
 
 
 QUICK_LOOKUP_TITLE = "云顶高胜率快查"
-SOURCES = {"metatft": "MetaTFT 胜率榜", "academy": "TFT Academy 专家榜"}
+SOURCES = {"metatft": "MetaTFT 胜率榜", "academy": "TFT Academy 专家榜", "custom": "我的阵容"}
 GOALS = {"win": "吃鸡率", "top4": "前四率", "placement": "稳上分"}
 
 
@@ -44,6 +45,9 @@ def _clear_layout(layout):
 
 
 def _metrics(entry):
+    if entry["provider"] == CUSTOM_PROVIDER:
+        return [("来源", "我的阵容"), ("节奏", entry["pace_badge"]),
+                ("棋子", f"{len(entry.get('units') or [])} 名"), ("配装", f"{len(entry.get('gear') or [])} 位")]
     if entry["provider"] == "TFT Academy":
         difficulty = str(entry["difficulty"] or "")
         difficulty = {"EASY": "简单", "MEDIUM": "中等", "HARD": "困难"}.get(difficulty.upper(), difficulty)
@@ -76,6 +80,9 @@ class QtQuickLookupPanel(QWidget):
                  on_toggle_auto_scan=None, on_clear_scan=None, get_owned_augments=None,
                  on_pick_augment=None, on_clear_augments=None, get_excluded_comps=None,
                  on_exclude_comp=None, on_clear_excluded=None, on_copy_code=None,
+                 get_allowed_comps=None, get_comp_pool=None, on_toggle_pool_comp=None,
+                 on_open_pool=None, on_new_custom_comp=None, on_edit_custom_comp=None,
+                 on_clone_to_custom=None, on_delete_custom_comp=None,
                  on_before_action=None, parent=None):
         super().__init__(parent)
         self.request_update = request_update
@@ -95,6 +102,14 @@ class QtQuickLookupPanel(QWidget):
         self.on_exclude_comp = on_exclude_comp
         self.on_clear_excluded = on_clear_excluded
         self.on_copy_code = on_copy_code
+        self.get_allowed_comps = get_allowed_comps
+        self.get_comp_pool = get_comp_pool
+        self.on_toggle_pool_comp = on_toggle_pool_comp
+        self.on_open_pool = on_open_pool
+        self.on_new_custom_comp = on_new_custom_comp
+        self.on_edit_custom_comp = on_edit_custom_comp
+        self.on_clone_to_custom = on_clone_to_custom
+        self.on_delete_custom_comp = on_delete_custom_comp
         self.on_before_action = on_before_action
 
         self.catalog = None
@@ -290,7 +305,7 @@ class QtQuickLookupPanel(QWidget):
         self.icon_cache.sync(catalog)
         self.library = CompLibrary(catalog, preferred) if catalog else None
         if catalog:
-            available = self.library.available_sources
+            available = tuple(self.library.available_sources) + ("custom",)
             if preferred not in available and available:
                 self.library = CompLibrary(catalog, available[0])
             self.source_switch.set_enabled_keys(available)
@@ -463,7 +478,8 @@ class QtQuickLookupPanel(QWidget):
 
         owned_augs = list(self.get_owned_augments() or []) if self.get_owned_augments else []
         excluded = list(self.get_excluded_comps() or []) if self.get_excluded_comps else []
-        if (owned_augs and self.catalog) or excluded:
+        allowed_now = list(self.get_allowed_comps(self.source()) or []) if self.get_allowed_comps else []
+        if (owned_augs and self.catalog) or excluded or allowed_now:
             ab = QHBoxLayout()
             if owned_augs and self.catalog:
                 names = " / ".join(self.catalog.name(a) for a in owned_augs)
@@ -478,6 +494,12 @@ class QtQuickLookupPanel(QWidget):
                 ab.addWidget(el)
                 if self.on_clear_excluded:
                     ab.addWidget(_styled_btn("恢复全部", self.on_clear_excluded, variant="ghost"))
+            if allowed_now:
+                pl = QLabel(f"自定义推荐池 {len(allowed_now)} 套")
+                pl.setStyleSheet("color: #5CC8FF; font-size: 11px; font-weight: 700;")
+                ab.addWidget(pl)
+                if self.on_open_pool:
+                    ab.addWidget(_styled_btn("调整池", self.on_open_pool, variant="ghost"))
             ab.addStretch(1)
             self.board_banner_layout.addLayout(ab)
         self.board_banner.show()
@@ -489,20 +511,22 @@ class QtQuickLookupPanel(QWidget):
     def render_list(self, keep_selection=False):
         self._search_timer.stop()
         academy = self.source() == "academy"
-        self.goal_switch.set_all_enabled(bool(self.library and self.library.has_metatft and not academy))
+        custom = self.source() == "custom"
+        self.goal_switch.set_all_enabled(bool(self.library and self.library.has_metatft and not academy and not custom))
         owned_augs = list(self.get_owned_augments() or []) if self.get_owned_augments else None
         excluded = list(self.get_excluded_comps() or []) if self.get_excluded_comps else None
+        allowed = list(self.get_allowed_comps(self.source()) or []) if (self.get_allowed_comps and not custom) else None
         self.direction_result = (
             recommend_directions(self.board_scan, self.catalog, source=self.source(),
                                  goal=self.goal(), limit=5, owned_augments=owned_augs,
-                                 excluded_comps=excluded)
-            if self.board_scan and self.catalog and self.library else None
+                                 excluded_comps=excluded, allowed_comps=allowed or None)
+            if self.board_scan and self.catalog and self.library and not custom else None
         )
         self._render_board_banner()
 
         query = self.search_entry.text()
         show_all = self.all_toggle.isChecked()
-        goal_title = "专家榜前15" if academy else f"{GOALS.get(self.goal(), '吃鸡率')}前15"
+        goal_title = "我的自建阵容" if custom else ("专家榜前15" if academy else f"{GOALS.get(self.goal(), '吃鸡率')}前15")
         self.top15_label.setText(goal_title)
         self.top15_label.setStyleSheet(
             f"QPushButton {{ background: transparent; border: none; padding: 1px 4px; "
@@ -526,12 +550,12 @@ class QtQuickLookupPanel(QWidget):
 
         if self.library:
             scope = self.library.scope
-            mode = "按专家评级" if academy else "平滑排序 · 显示原始统计"
+            mode = "个人自建站位与笔记" if custom else ("按专家评级" if academy else "平滑排序 · 显示原始统计")
             if use_board_rank:
                 mode = "当前盘面适配优先 · " + mode
             elif self.owned_components:
                 mode = "散件匹配优先 · " + mode
-            age = "快照待更新" if scope["stale"] else "本地快照"
+            age = "本地保存" if custom else ("快照待更新" if scope["stale"] else "本地快照")
             self.count_label.setText(f"{len(self.visible_entries)} 套  ·  S{self.catalog.season}  {scope['patch']}  ·  {age}  ·  {mode}")
         else:
             self.count_label.setText("请在「数据设置」中加载赛季数据")
@@ -539,12 +563,22 @@ class QtQuickLookupPanel(QWidget):
         _clear_layout(self.list_layout)
         self.card_widgets = []
         if not self.visible_entries:
-            msg = ("本地资料未就绪，请点击顶部「数据设置」加载资料。" if not self.library else
-                   "没有匹配结果，试试清空搜索词或打开「全部」。")
-            empty = QLabel(msg)
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setStyleSheet(f"color: {MUTED_HEX}; padding: 48px 12px; font-size: 13px;")
-            self.list_layout.addWidget(empty)
+            if custom:
+                empty = QLabel("你还没有自建阵容。点击下方按钮，像金铲铲一样自由摆站位、配三神装并写运营笔记！")
+                empty.setWordWrap(True)
+                empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                empty.setStyleSheet(f"color: {FG_SOFT_HEX}; padding: 36px 18px 14px 18px; font-size: 12.5px;")
+                self.list_layout.addWidget(empty)
+                if self.on_new_custom_comp:
+                    new_btn = _styled_btn("+ 新建自定义阵容", self.on_new_custom_comp, variant="primary")
+                    self.list_layout.addWidget(new_btn, 0, Qt.AlignmentFlag.AlignCenter)
+            else:
+                msg = ("本地资料未就绪，请点击顶部「数据设置」加载资料。" if not self.library else
+                       "没有匹配结果，试试清空搜索词或打开「全部」。")
+                empty = QLabel(msg)
+                empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                empty.setStyleSheet(f"color: {MUTED_HEX}; padding: 48px 12px; font-size: 13px;")
+                self.list_layout.addWidget(empty)
             self.list_layout.addStretch(1)
             _clear_layout(self.detail_layout)
             self.selected_id = self.detail_data = None
@@ -584,6 +618,11 @@ class QtQuickLookupPanel(QWidget):
         special = entry.get("special_condition")
         if special:
             top.addWidget(pill_badge(special["badge"], color=WARN_HEX, bg=WARN_BG, border="rgba(244,184,96,0.42)"))
+        pool_state = self.get_comp_pool() if self.get_comp_pool else None
+        if isinstance(pool_state, dict) and pool_state.get("enabled"):
+            src_key = "academy" if academy else "metatft"
+            if str(entry["id"]) in set(pool_state.get(src_key) or ()):
+                top.addWidget(pill_badge("池内", color="#5CC8FF", bg="rgba(92,200,255,0.14)", border="rgba(92,200,255,0.42)"))
         cmatch = entry.get("component_match")
         if cmatch:
             top.addWidget(pill_badge(f"可合 {cmatch['craftable_count']} · 命中 {cmatch['component_hits']}"))
@@ -678,6 +717,7 @@ class QtQuickLookupPanel(QWidget):
     def _render_detail(self, details, match, board_match=None):
         _clear_layout(self.detail_layout)
         academy = details["provider"] == "TFT Academy"
+        custom_comp = details["provider"] == CUSTOM_PROVIDER
         ref = details["reference"]
 
         heading = details["name"] + ("    ·    " + details["chinese_subtitle"] if details.get("chinese_subtitle") else "")
@@ -719,6 +759,36 @@ class QtQuickLookupPanel(QWidget):
         self.target_button = _styled_btn("设为目标阵容", self.pin_target if self.select_target else None, variant="primary")
         actions.addWidget(self.target_button)
         self.refresh_target()
+        if custom_comp:
+            if self.on_edit_custom_comp:
+                actions.addWidget(_styled_btn(
+                    "编辑阵容",
+                    lambda _=False, c=ref: self.on_edit_custom_comp(c),
+                    variant="gold",
+                ))
+            if self.on_delete_custom_comp:
+                actions.addWidget(_styled_btn(
+                    "删除",
+                    lambda _=False, cid=details["id"]: self.on_delete_custom_comp(cid),
+                    variant="ghost",
+                ))
+        elif self.on_toggle_pool_comp:
+            pool_state = self.get_comp_pool() if self.get_comp_pool else {}
+            src_key = "academy" if academy else "metatft"
+            in_pool = str(details["id"]) in set((pool_state or {}).get(src_key) or ())
+            pool_btn = _styled_btn(
+                "✓ 已在推荐池" if in_pool else "+ 加入推荐池",
+                lambda _=False, cid=details["id"], sk=src_key: self.on_toggle_pool_comp(cid, sk),
+                variant="gold" if in_pool else None,
+            )
+            pool_btn.setToolTip("加入或移出你的自定义推荐池（点击顶部「推荐池」可批量调整）")
+            actions.addWidget(pool_btn)
+        if not custom_comp and self.on_clone_to_custom:
+            actions.addWidget(_styled_btn(
+                "克隆微调",
+                lambda _=False, cid=details["id"], s=self.source(): self.on_clone_to_custom(cid, s),
+                variant="ghost",
+            ))
         team_code = encode_team_code(details["units"], self.catalog.season, catalog=self.catalog) if self.catalog else None
         if team_code:
             copy_btn = _styled_btn("复制阵容码", None, variant="gold")
@@ -911,7 +981,7 @@ class QtQuickLookupPanel(QWidget):
             ng.setStyleSheet(f"color: {MUTED_HEX}; font-size: 12px;")
             gear_sec.addWidget(ng)
         else:
-            builds = {b["unit"]["id"]: b["items"] for b in details["source_builds"]} if academy else {}
+            builds = {b["unit"]["id"]: b["items"] for b in details["source_builds"]} if (academy or custom_comp) else {}
             overflow_list = secondary_gear(details["gear"])
 
             def _add_gear_row(section_title, labeled_groups, is_primary_row):
@@ -945,7 +1015,6 @@ class QtQuickLookupPanel(QWidget):
                     ul.addWidget(uh)
                     ul.addStretch(1)
                     alts = gear_alternatives(group, items[:3], limit=3) if is_primary_row else []
-                    alt_tip = ("\n常用平替：" + " / ".join(a["name"] for a in alts)) if alts else ""
                     for item in items[:3]:
                         pix = self.icon_cache.get(item["id"], 28, item=True, radius=6)
                         if pix:
@@ -956,7 +1025,15 @@ class QtQuickLookupPanel(QWidget):
                             tip = item["name"] + (f"\n合成：{recipe}" if recipe else "")
                             if item["condition"]:
                                 tip += f"\n条件：{item['condition']}"
-                            tip += alt_tip
+                            core_note = item_irreplaceable_note(item["id"])
+                            if core_note:
+                                tip += f"\n{core_note}"
+                            slot_alts = [
+                                (a["name"] + "(次选)" if a.get("degraded") else a["name"])
+                                for a in alts if a.get("replaces_id") == item["id"]
+                            ]
+                            if slot_alts:
+                                tip += "\n可平替：" + " / ".join(slot_alts)
                             ic.setToolTip(tip)
                             craft_hit = bool(match and item["name"] in match["craftable_names"])
                             if craft_hit:
@@ -966,17 +1043,54 @@ class QtQuickLookupPanel(QWidget):
                     if alts:
                         ar = QHBoxLayout()
                         ar.setSpacing(5)
-                        al = QLabel("常用平替")
-                        al.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10.5px;")
+                        al = QLabel("平替（缺→换）")
+                        al.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
                         ar.addWidget(al)
                         ar.addStretch(1)
                         for alt in alts[:3]:
-                            pix = self.icon_cache.get(alt["id"], 21, item=True, radius=5)
-                            if pix:
+                            pix = self.icon_cache.get(alt["id"], 20, item=True, radius=4)
+                            if not pix:
+                                continue
+                            rep_id = alt.get("replaces_id")
+                            rep_name = alt.get("replaces_name") or ""
+                            role_hint = alt.get("role_hint") or ""
+                            recipe = alt.get("recipe") or ""
+                            prefix_lbl = "降级次选" if alt.get("degraded") else "平替"
+                            tip = (
+                                f"{prefix_lbl} · 缺「{rep_name}」→ 换「{alt['name']}」"
+                                + (f"（{role_hint}）" if role_hint else "")
+                                if rep_name else f"平替 · {alt['name']}"
+                            ) + (f"\n合成：{recipe}" if recipe else "")
+                            rep_pix = self.icon_cache.get(rep_id, 17, item=True, radius=4) if rep_id else None
+                            if rep_pix:
+                                pair = QFrame()
+                                pair.setStyleSheet(
+                                    "QFrame { background: rgba(255,255,255,0.045); "
+                                    "border: 1px solid rgba(229,197,122,0.24); border-radius: 6px; }"
+                                )
+                                pair.setToolTip(tip)
+                                pl = QHBoxLayout(pair)
+                                pl.setContentsMargins(3, 2, 3, 2)
+                                pl.setSpacing(3)
+                                ri = QLabel()
+                                ri.setPixmap(rep_pix)
+                                ri.setFixedSize(17, 17)
+                                ri.setStyleSheet("border: none; background: transparent;")
+                                pl.addWidget(ri)
+                                arr = QLabel("→")
+                                arr.setStyleSheet(f"color: {GOLD_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;")
+                                pl.addWidget(arr)
+                                ai = QLabel()
+                                ai.setPixmap(pix)
+                                ai.setFixedSize(20, 20)
+                                ai.setStyleSheet("border: none; background: transparent;")
+                                pl.addWidget(ai)
+                                ar.addWidget(pair)
+                            else:
                                 ic = QLabel()
                                 ic.setPixmap(pix)
                                 ic.setFixedSize(21, 21)
-                                ic.setToolTip(f"平替 · {alt['name']}" + (f"\n合成：{alt['recipe']}" if alt.get("recipe") else ""))
+                                ic.setToolTip(tip)
                                 ar.addWidget(ic)
                         uv.addLayout(ar)
                     ggrid.addWidget(ucard, idx // 2, idx % 2)

@@ -13,6 +13,17 @@ from ..calibration import shop_strip_rect
 from .theme import GOLD_BRIGHT_HEX, SUCCESS_HEX, configure_overlay_win32, qfont, show_overlay_noactivate
 
 
+_LOW_KEY_STYLES = ("early", "holder")
+_HIGHLIGHT_STYLES = {
+    "priority": (GOLD_BRIGHT_HEX, "★ 追三"),
+    "pair": (GOLD_BRIGHT_HEX, "★ 对子"),
+    "econ": ("#F7B955", "经济"),
+    "early": ("#5CC8FF", "打工"),
+    "holder": ("#5CC8FF", "打工"),
+    "core": (SUCCESS_HEX, "核心"),
+}
+
+
 def _make_click_through(widget):
     """Apply WS_EX_TRANSPARENT so all mouse clicks pass directly through to the TFT game."""
     try:
@@ -138,7 +149,7 @@ class QtShopHighlightOverlay(QWidget):
         lx, ly, lw, lh, dpr = self._physical_to_logical(strip_x, strip_y, strip_w, strip_h)
         geom = (lx, ly, lw, lh)
         slots_sig = tuple(
-            (s.get("slot"), s.get("id"), bool(s.get("priority")), s.get("style") or "")
+            (s.get("slot"), s.get("id"), bool(s.get("priority")), s.get("style") or "", s.get("tag") or "")
             for s in slots
         )
         changed = (not self.visible) or (not self.isVisible()) or (geom != self._last_geom) or (slots_sig != self._last_slots_sig)
@@ -157,7 +168,7 @@ class QtShopHighlightOverlay(QWidget):
                          rect=list(geom), dpr=dpr)
 
         if sound:
-            core_slots = [s for s in slots if (s.get("style") or "core") != "early"]
+            core_slots = [s for s in slots if s.get("style") not in _LOW_KEY_STYLES]
             sig = tuple((s["slot"], s["id"]) for s in core_slots)
             now_ts = time.monotonic()
             if sig and sig != self._last_sound_sig and now_ts - self._last_sound_ts >= 1.5:
@@ -170,6 +181,7 @@ class QtShopHighlightOverlay(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setFont(qfont(8, True))
         w, h = self.width(), self.height()
         # Strip holds 5 equal slots (step = w / 5.0); each card fills 95.3% of slot width.
         card_step = w / 5.0
@@ -183,34 +195,29 @@ class QtShopHighlightOverlay(QWidget):
             x0 = idx * card_step + (card_step - card_w) / 2.0
             rect = QRectF(x0, 2.5, card_w, card_h)
             style = entry.get("style") or ("priority" if entry.get("priority") else "core")
-            if style == "priority":
-                color = QColor(GOLD_BRIGHT_HEX)
-                tag = "★ 追三"
-            elif style == "early":
-                color = QColor("#5CC8FF")
-                tag = "打工"
-            else:
-                color = QColor(SUCCESS_HEX)
-                tag = "核心"
+            color_hex, default_tag = _HIGHLIGHT_STYLES.get(style, _HIGHLIGHT_STYLES["core"])
+            color = QColor(color_hex)
+            tag = entry.get("tag") or default_tag
+            low_key = style in _LOW_KEY_STYLES
 
             # Soft outer glow + crisp 2.4px rounded frame
             glow = QColor(color)
-            glow.setAlpha(44 if style == "early" else 52)
+            glow.setAlpha(44 if low_key else 52)
             path = QPainterPath()
             path.addRoundedRect(rect, 9, 9)
-            painter.setPen(QPen(glow, 5.2 if style == "early" else 6.0))
+            painter.setPen(QPen(glow, 5.2 if low_key else 6.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)
 
-            painter.setPen(QPen(color, 2.0 if style == "early" else 2.4))
+            painter.setPen(QPen(color, 2.0 if low_key else 2.4))
             painter.drawPath(path)
 
-            # Top tag pill ("★ 追三" / "核心" / "打工")
-            pill = QRectF(rect.center().x() - 28, rect.top() + 3, 56, 17)
+            # Leave room for longer opener tags without spilling into the next card.
+            pill_w = min(card_w - 6, max(56, painter.fontMetrics().horizontalAdvance(tag) + 12))
+            pill = QRectF(rect.center().x() - pill_w / 2, rect.top() + 3, pill_w, 17)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(12, 14, 20, 225))
             painter.drawRoundedRect(pill, 7, 7)
             painter.setPen(color)
-            painter.setFont(qfont(8, True))
             painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, tag)
         painter.end()

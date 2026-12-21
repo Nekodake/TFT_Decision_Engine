@@ -1,14 +1,484 @@
-"""Local, inspectable composition plans and augment comparisons. No model calls."""
+"""Local, inspectable composition plans and comp-aware augment comparisons. No model calls."""
 from collections import Counter
 import re
 
 from .academy import augment_rating, reference, translate_academy_name
+from .custom_comps import load_custom_comps
 from .data import normalized
+from .s19_mechanics import evaluate_board_traits
+from .visual_attributes import base_item_id
+
+
+_AD_ITEM_KEYWORDS = (
+    "无尽之刃", "死亡之刃", "最后的轻语", "鬼索的狂暴之刃",
+    "海妖之怒", "卢安娜的飓风", "红霸符", "夜之锋刃",
+)
+_AP_ITEM_KEYWORDS = (
+    "珠光护手", "蓝霸符", "灭世者的死亡之帽", "大天使之杖",
+    "纳什之牙", "莫雷洛秘典", "海克斯科技枪刃", "拉露恩的虚空之杖",
+    "虚空之杖", "适应性头盔",
+)
+_TANK_ITEM_KEYWORDS = (
+    "石像鬼石板甲", "狂徒铠甲", "棘刺背心", "巨龙之爪", "日炎斗篷",
+    "振奋盔甲", "坚定之心", "圣盾使的誓约", "冰霜之心", "冕卫",
+    "离子火花", "薄暮法袍", "斯特拉克的挑战护手",
+)
+_AD_AUG_WORDS = (
+    "攻击力", "物理伤害", "暴风大剑", "反曲之弓", "无尽之刃", "死亡之刃",
+    "最后的轻语", "鬼索", "射手学徒", "剑匠", "大剑溢流", "备用长弓",
+)
+_AP_AUG_WORDS = (
+    "法术强度", "魔法伤害", "法力值", "法力回复", "无用大棒", "女神之泪",
+    "珠光护手", "灭世者的死亡之帽", "大天使", "法师学徒", "法杖", "法杖溢流",
+)
+_REROLL_AUG_WORDS = (
+    "免费刷新", "刷新商店", "商店刷新", "棱彩门票", "黄金门票", "次级英雄复制器",
+    "微型英雄复制器", "1费", "2费", "升至3星", "三星", "等待得值", "英勇福袋",
+    "滚雪球", "贸易", "D个痛快",
+)
+_FAST_LEVEL_AUG_WORDS = (
+    "经验值", "购买经验", "升至8级", "升至9级", "4费", "5费", "后期专家",
+    "耐心学习", "清晰头脑", "纷乱头脑", "漫游", "纪元", "时间跳跃", "升级咯",
+    "志存高远", "四之力",
+)
+
+
+def _augment_tags(catalog, augment_id):
+    raw_tiers = ((catalog.pack.get("raw") or {}).get("tiers") or {})
+    inner = (raw_tiers.get("content") or {}).get("content") or {}
+    tag_map = inner.get("tags") or raw_tiers.get("tags") or {}
+    raw = tag_map.get(augment_id)
+    if not isinstance(raw, str) or not raw.strip():
+        return set()
+    return {tok.strip().casefold() for tok in raw.split(",") if tok.strip()}
+
+
+def _strip_html(text):
+    return re.sub(r"<[^>]+>", " ", str(text or "")).strip()
+
+
+def _infer_comp_pace(catalog, comp):
+    text = " ".join(str(comp.get(k) or "") for k in ("pace_badge", "style", "guide_title", "tempo_note"))
+    if any(k in text for k in ("5级", "6级", "1费", "2费", "1-Cost", "2-Cost", "低费")):
+        return "low_reroll"
+    if any(k in text for k in ("7级", "3费", "3-Cost")):
+        return "mid_reroll"
+    if any(k in text for k in ("速9", "升9", "9级", "Fast 9", "5-Cost")):
+        return "fast9"
+    if any(k in text for k in ("速8", "升8", "8级", "Fast 8", "4-Cost")):
+        return "fast8"
+    # Fallback: infer from primary carry cost & 3-star targets
+    builds = comp.get("builds") or []
+    primary = builds[0].get("unit") if builds else None
+    stars3 = [u for u in (comp.get("position_units") or comp.get("final_units") or []) if u.get("stars") == 3]
+    if primary and primary in catalog.entities.get("champions", {}):
+        cost = int(catalog.entities["champions"][primary].get("cost") or 3)
+        if cost <= 2 or len(stars3) >= 2:
+            return "low_reroll"
+        if cost == 3 and (stars3 or len(comp.get("units") or []) <= 8):
+            return "mid_reroll"
+        if cost >= 5:
+            return "fast9"
+        if cost == 4:
+            return "fast8"
+    return "flex"
+
+
+def _infer_damage_profile(catalog, comp):
+    builds = comp.get("builds") or []
+    if not builds:
+        return "hybrid"
+    ad_score = 0
+    ap_score = 0
+    for b_idx, b in enumerate(builds[:3]):
+        items = [catalog.name(iid) for iid in (b.get("items") or [])[:4] if iid]
+        if not items:
+            continue
+        tank_hits = sum(1 for nm in items if any(k in nm for k in _TANK_ITEM_KEYWORDS))
+        # Skip frontline tanks when inferring carry damage type
+        if b_idx > 0 and tank_hits >= 2:
+            continue
+        weight = 2 if b_idx == 0 else 1
+        for nm in items:
+            if any(k in nm for k in _AD_ITEM_KEYWORDS):
+                ad_score += 2 * weight
+            elif any(k in nm for k in _AP_ITEM_KEYWORDS):
+                ap_score += 2 * weight
+    if ad_score >= ap_score + 2 and ad_score >= 4:
+        return "ad"
+    if ap_score >= ad_score + 2 and ap_score >= 4:
+        return "ap"
+    return "hybrid"
+
+
+def _extract_comp_profile(catalog, comp, *, scan=None, bridge_academy=False):
+    if not comp:
+        return None
+    preferred, required, bridged = _target_augment_sets(catalog, comp, bridge_academy=bridge_academy)
+    unit_ids = list(dict.fromkeys(
+        [u for u in (comp.get("units") or []) if u]
+        + [u.get("id") for u in (comp.get("position_units") or comp.get("final_units") or []) if isinstance(u, dict) and u.get("id")]
+    ))
+    unit_names = {catalog.name(u) for u in unit_ids if u in catalog.entities.get("champions", {})}
+    builds = comp.get("builds") or []
+    primary_id = builds[0].get("unit") if builds else (unit_ids[0] if unit_ids else None)
+    tank_id = builds[1].get("unit") if len(builds) > 1 else None
+
+    trait_counts = {}
+    core_traits = set()
+    all_traits = set()
+    try:
+        ev = evaluate_board_traits(unit_ids)
+        for row in (list(ev.get("non_unique_active") or []) + list(ev.get("unique_active") or [])):
+            nm = row.get("name")
+            if nm:
+                trait_counts[nm] = max(trait_counts.get(nm, 0), int(row.get("count") or 1))
+                core_traits.add(nm)
+                all_traits.add(nm)
+        for row in (ev.get("non_unique_pending") or []):
+            nm = row.get("name")
+            if nm:
+                trait_counts[nm] = max(trait_counts.get(nm, 0), int(row.get("count") or 1))
+                all_traits.add(nm)
+    except Exception:
+        pass
+    for t in (comp.get("traits") or []):
+        tname = t.get("name") if isinstance(t, dict) else str(t or "")
+        if tname:
+            trait_counts.setdefault(tname, 2)
+            core_traits.add(tname)
+            all_traits.add(tname)
+
+    # Missing core items & components (deducting already-owned items/components from live scan when provided)
+    recipes = reference(catalog).get("recipes") or catalog.pack.get("recipes", {})
+    held_finished = Counter()
+    for iid in ((scan or {}).get("inventory_finished_items") or []):
+        if iid:
+            held_finished[base_item_id(iid)] += 1
+    held_parts = Counter({
+        k: v for k, v in ((scan or {}).get("inventory_components") or {}).items()
+        if isinstance(v, int) and v > 0
+    })
+    wanted_items = set()
+    wanted_parts = Counter()
+    rem_finished = Counter(held_finished)
+    for b in builds[:2]:
+        for iid in (b.get("items") or [])[:3]:
+            if not iid or "Component_" in iid:
+                continue
+            bid = base_item_id(iid)
+            if rem_finished[bid] > 0:
+                rem_finished[bid] -= 1
+                continue
+            wanted_items.add(bid)
+            rec = recipes.get(bid) or []
+            if len(rec) == 2:
+                wanted_parts.update(rec)
+    missing_parts = {p for p, c in (wanted_parts - held_parts).items() if c > 0}
+
+    return {
+        "id": str(comp.get("id") or ""),
+        "name": comp.get("name") or "",
+        "unit_ids": set(unit_ids),
+        "unit_names": unit_names,
+        "primary_id": primary_id,
+        "tank_id": tank_id,
+        "trait_counts": trait_counts,
+        "core_traits": core_traits,
+        "all_traits": all_traits,
+        "pace": _infer_comp_pace(catalog, comp),
+        "damage_profile": _infer_damage_profile(catalog, comp),
+        "wanted_items": wanted_items,
+        "missing_parts": missing_parts,
+        "preferred": preferred,
+        "required": required,
+        "bridged": bridged,
+    }
+
+
+def _analyze_augment(catalog, augment_id):
+    entry = catalog.entities.get("augments", {}).get(augment_id) or {}
+    name = entry.get("name") or catalog.name(augment_id)
+    desc = _strip_html(entry.get("description") or "")
+    tags = _augment_tags(catalog, augment_id)
+    brackets = [b.strip() for b in re.findall(r"【([^】]+)】", desc) if b.strip()]
+
+    # 1. Detect linked S19 traits from brackets + title
+    trait_names = [
+        info["name"] for info in catalog.entities.get("traits", {}).values()
+        if info.get("name")
+    ]
+    trait_names.sort(key=len, reverse=True)
+    linked_traits = []
+
+    def _add_trait(tn):
+        if tn and tn not in linked_traits:
+            linked_traits.append(tn)
+
+    for tok in brackets:
+        cleaned = re.sub(r"^\(\d+\)", "", tok).strip()
+        cleaned_no_emb = re.sub(r"(纹章|转职)$", "", cleaned).strip()
+        for tn in trait_names:
+            if cleaned == tn or cleaned_no_emb == tn:
+                _add_trait(tn)
+                break
+    # Check title patterns like 「法师之环」「K/DA之冕」「棱彩巡演：心之钢」
+    if any(k in name for k in ("之环", "之冕", "纹章", "转职", "棱彩巡演")):
+        for tn in trait_names:
+            if tn in name:
+                _add_trait(tn)
+                break
+    # Fallback for trait-tagged augments whose description mentions a trait name inside 【...】 or text
+    if "trait" in tags and not linked_traits:
+        for tn in trait_names:
+            if len(tn) >= 2 and tn in desc:
+                _add_trait(tn)
+
+    is_emblem_or_tour = any(k in name for k in ("之环", "之冕", "纹章", "转职", "棱彩巡演")) or any(
+        b.endswith(("纹章", "转职")) for b in brackets
+    )
+    is_trait_specific = bool(linked_traits) and ("trait" in tags or is_emblem_or_tour)
+
+    # 2. Detect granted non-emblem items & components & units from 【...】
+    granted_items = []
+    granted_parts = []
+    granted_units = []
+    for tok in brackets:
+        if tok.endswith(("纹章", "转职")):
+            continue
+        iid = catalog.resolve(tok, "items")
+        if iid:
+            if "Component_" in iid:
+                if iid not in granted_parts:
+                    granted_parts.append(iid)
+            else:
+                bid = base_item_id(iid)
+                if bid not in granted_items:
+                    granted_items.append(bid)
+            continue
+        uid = catalog.resolve(tok, "champions")
+        if uid and uid not in granted_units:
+            granted_units.append(uid)
+
+    # 3. Damage bias (AD vs AP) — only when clearly one-sided
+    combined = f"{name} {desc}"
+    has_ad = any(w in combined for w in _AD_AUG_WORDS)
+    has_ap = any(w in combined for w in _AP_AUG_WORDS)
+    if has_ad and not has_ap:
+        damage_bias = "ad"
+    elif has_ap and not has_ad:
+        damage_bias = "ap"
+    else:
+        damage_bias = "neutral"
+
+    # 4. Pace bias (low-cost reroll vs fast 8/9 leveling)
+    has_reroll = any(w in combined for w in _REROLL_AUG_WORDS)
+    has_fast = any(w in combined for w in _FAST_LEVEL_AUG_WORDS)
+    if has_reroll and not has_fast:
+        pace_bias = "reroll"
+    elif has_fast and not has_reroll:
+        pace_bias = "fast_level"
+    else:
+        pace_bias = "neutral"
+
+    return {
+        "name": name,
+        "desc": desc,
+        "tags": tags,
+        "linked_traits": linked_traits,
+        "is_trait_specific": is_trait_specific,
+        "is_emblem_or_tour": is_emblem_or_tour,
+        "granted_items": granted_items,
+        "granted_parts": granted_parts,
+        "granted_units": granted_units,
+        "damage_bias": damage_bias,
+        "pace_bias": pace_bias,
+    }
+
+
+def score_augment_for_comp(catalog, augment_id, profile, *, stage=None, owned_augments=None, unlocks=None):
+    """Compute transparent comp-aware score adjustment, fit tag, and concise Chinese reasons."""
+    feat = _analyze_augment(catalog, augment_id)
+    delta = 0.0
+    reasons = []
+    short_notes = []
+    tags = feat["tags"]
+    pure_econ = ("econ" in tags) and not (tags & {"combat", "items", "trait"})
+
+    if profile:
+        related = augment_id in profile["preferred"]
+        essential = augment_id in profile["required"]
+        if essential:
+            delta += 1.6
+            reasons.append("目标阵容标注的特殊强化条件；拿到后才支持该条路线")
+            short_notes.append("目标必拿条件")
+        elif related:
+            delta += 0.85
+            reasons.append(
+                f"相近 Academy 攻略（{profile['bridged']}）推荐强化"
+                if profile["bridged"]
+                else "TFT Academy 将其列入目标阵容的相关强化"
+            )
+            short_notes.append("攻略推荐")
+
+        # 1. Trait & emblem alignment / mismatch
+        if feat["is_trait_specific"]:
+            matched_core = [t for t in feat["linked_traits"] if t in profile["core_traits"]]
+            matched_splash = [t for t in feat["linked_traits"] if t in profile["all_traits"] and t not in matched_core]
+            if matched_core:
+                bonus = 0.45 if (related or essential) else 1.15
+                delta += bonus
+                t_lbl = "、".join(matched_core[:2])
+                reasons.append(f"契合目标阵容核心羁绊「{t_lbl}」")
+                short_notes.append(f"契合「{t_lbl}」")
+            elif matched_splash:
+                bonus = 0.2 if (related or essential) else 0.45
+                delta += bonus
+                t_lbl = "、".join(matched_splash[:2])
+                reasons.append(f"可补足目标阵容外挂羁绊「{t_lbl}」")
+                short_notes.append(f"可补「{t_lbl}」")
+            elif not essential and not related:
+                # Off-trait emblem / trait-exclusive augment does NOT fit the active comp!
+                delta -= 1.60
+                t_lbl = "、".join(feat["linked_traits"][:2])
+                reasons.append(f"⚠ 羁绊不符：属于「{t_lbl}」体系，与当前「{profile['name']}」不搭")
+                short_notes.append(f"⚠「{t_lbl}」与当前阵不搭")
+
+        # 2. Hero augment unlock conflict when already locked into a different comp
+        if unlocks and not essential:
+            if str(unlocks.get("id")) != profile["id"]:
+                delta -= 0.75
+                label = f"「{unlocks['unit']}」专属" if unlocks.get("unit") else unlocks["name"]
+                reasons.append(f"⚠ 英雄专属强化与当前方向冲突（仅在准备换阵走{label}时选）")
+                short_notes.append(f"换阵走{label}才拿")
+
+        # 3. Pace / archetype synergy (Reroll vs Fast 8/9)
+        pace = profile["pace"]
+        if pace in ("low_reroll", "mid_reroll"):
+            if feat["pace_bias"] == "reroll":
+                delta += 0.55
+                reasons.append("契合赌狗节奏：加速追出三星核心")
+                short_notes.append("契合赌狗追三")
+            elif feat["pace_bias"] == "fast_level" and pace == "low_reroll":
+                delta -= 0.55
+                reasons.append("偏高费速人口收益，与低费赌狗节奏偏离")
+                short_notes.append("偏速人口·与赌狗不搭")
+        elif pace in ("fast8", "fast9"):
+            if feat["pace_bias"] == "fast_level" or (pure_econ and stage in ("2-1", "3-2", None)):
+                delta += 0.45
+                reasons.append("契合速8/速9运营：提速升人口找高费核心")
+                short_notes.append("契合速人口运营")
+            elif feat["pace_bias"] == "reroll" and any(w in feat["desc"] for w in ("1费", "2费", "3星")):
+                delta -= 0.60
+                reasons.append("偏低费赌狗追三，与高费运营节奏不符")
+                short_notes.append("偏低费赌狗·不搭")
+
+        # 4. Damage profile alignment (AD vs AP)
+        dmg = profile["damage_profile"]
+        dmg_conflict = False
+        if dmg == "ad" and feat["damage_bias"] == "ad":
+            delta += 0.40
+            reasons.append("契合物理/攻速主C输出曲线")
+            short_notes.append("契合物理主C")
+        elif dmg == "ad" and feat["damage_bias"] == "ap" and not (related or essential):
+            delta -= 0.65
+            dmg_conflict = True
+            reasons.append("偏法强/法力增益，与物理主C契合度较低")
+            short_notes.append("偏法系·与物理主C不搭")
+        elif dmg == "ap" and feat["damage_bias"] == "ap":
+            delta += 0.40
+            reasons.append("契合法系/回蓝主C输出曲线")
+            short_notes.append("契合法系主C")
+        elif dmg == "ap" and feat["damage_bias"] == "ad" and not (related or essential):
+            delta -= 0.65
+            dmg_conflict = True
+            reasons.append("偏物理/攻速增益，与法系主C契合度较低")
+            short_notes.append("偏物理·与法系主C不搭")
+
+        # 5. Direct core item / component / champion grants
+        if not dmg_conflict:
+            hit_items = [iid for iid in feat["granted_items"] if iid in profile["wanted_items"]]
+            if hit_items:
+                delta += 0.50
+                inm = catalog.name(hit_items[0])
+                reasons.append(f"直接赠送核心需求成装「{inm}」")
+                short_notes.append(f"送核心装「{inm}」")
+            else:
+                hit_parts = [pid for pid in feat["granted_parts"] if pid in profile["missing_parts"]]
+                if hit_parts:
+                    delta += 0.25
+                    pnm = catalog.name(hit_parts[0])
+                    reasons.append(f"直接补齐核心散件「{pnm}」")
+                    short_notes.append(f"补散件「{pnm}」")
+        hit_units = [uid for uid in feat["granted_units"] if uid in profile["unit_ids"]]
+        if hit_units and not feat["is_trait_specific"]:
+            delta += 0.20
+            unm = catalog.name(hit_units[0])
+            reasons.append(f"附赠体系棋子「{unm}」")
+
+    # 6. Stage & owned-augment Econ vs Combat balance (applies even with active comp)
+    if profile or owned_augments:
+        owned_econ = 0
+        owned_combat = 0
+        for aid in (owned_augments or ()):
+            otags = _augment_tags(catalog, aid)
+            if "econ" in otags and not (otags & {"combat", "items", "trait"}):
+                owned_econ += 1
+            elif "combat" in otags:
+                owned_combat += 1
+        if stage == "4-2":
+            if "combat" in tags:
+                delta += 0.30
+                reasons.append("4-2 决战阶段优先补即战力")
+                if not short_notes:
+                    short_notes.append("4-2 战力补强")
+            elif pure_econ:
+                delta -= 0.45
+                reasons.append("4-2 阶段纯经济类收益偏晚")
+                short_notes.append("4-2 纯经济偏晚")
+        if owned_econ >= 1:
+            if pure_econ:
+                delta -= 0.45
+                reasons.append("已拿过经济海克斯，避免连续经济导致中后期战力不足")
+                short_notes.append("已有经济·慎叠")
+            elif "combat" in tags:
+                delta += 0.25
+                reasons.append("已有经济海克斯，本轮补战力更均衡")
+                if not short_notes:
+                    short_notes.append("补足战力")
+        elif owned_combat >= 1 and stage in ("3-2", None):
+            if pure_econ or ("econ" in tags and "items" in tags):
+                delta += 0.20
+                reasons.append("已有战力海克斯，本轮补经济/节奏更均衡")
+                if not short_notes:
+                    short_notes.append("补足经济")
+
+    delta = round(max(-2.2, min(2.2, delta)), 2)
+    fit_tag, fit_tone = None, None
+    if profile:
+        if augment_id in profile["required"]:
+            fit_tag, fit_tone = "核心必拿", "gold"
+        elif delta >= 0.80:
+            fit_tag, fit_tone = "极配阵容", "good"
+        elif delta >= 0.25:
+            fit_tag, fit_tone = "适配阵容", "good"
+        elif delta <= -0.50:
+            fit_tag, fit_tone = "与阵不搭", "warn"
+
+    return {
+        "delta": delta,
+        "reasons": reasons,
+        "fit_tag": fit_tag,
+        "fit_tone": fit_tone,
+        "fit_summary": " · ".join(short_notes[:2]) if short_notes else None,
+        "features": feat,
+    }
 
 
 def _target_comps(catalog):
     # Explicit targets retain their source ID, even when the default rankings
     # use Academy. Never substitute a similar guide for a MetaTFT target.
+    yield from load_custom_comps(season=catalog.season if catalog else None)
     yield from reference(catalog).get("comps", [])
     yield from catalog.pack.get("comps", [])
 
@@ -76,10 +546,13 @@ def positioning(catalog, identifier):
             "source_url": comp.get("source_url"), "notice": "上方朝向敌方；按原站格号展示我方4行×7列示例，临场需根据对手调整。"}
 
 
-def augment_search(catalog, query="", stage=None, target=None, limit=120):
+def augment_search(catalog, query="", stage=None, target=None, limit=120, *,
+                   bridge_academy=True, scan=None, owned_augments=None):
     comp = find_comp(catalog, target)
-    preferred = set((comp or {}).get("recommended_augments", [])) | set((comp or {}).get("required_augments", []))
+    direct_preferred = set((comp or {}).get("recommended_augments", [])) | set((comp or {}).get("required_augments", []))
+    profile = _extract_comp_profile(catalog, comp, scan=scan, bridge_academy=bridge_academy) if comp else None
     terms = [normalized(term) for term in query.split() if normalized(term)]
+    tier_map = {"S": 4.0, "A": 3.0, "B": 2.0, "C": 1.0, "D": 0.0}
     rows = []
     for identifier, entry in catalog.entities["augments"].items():
         description = re.sub(r"<[^>]+>", "", entry.get("description", ""))
@@ -87,9 +560,39 @@ def augment_search(catalog, query="", stage=None, target=None, limit=120):
         if not all(term in haystack for term in terms):
             continue
         rating = augment_rating(catalog, identifier, stage)
-        rows.append({"id": identifier, "name": entry["name"], "description": description,
-                     "rating": rating, "related": identifier in preferred})
-    return sorted(rows, key=lambda row: (not row["related"], -{"S": 4, "A": 3, "B": 2, "C": 1}.get(row["rating"].get("tier"), 0), row["name"]))[:limit]
+        base = tier_map.get(rating.get("tier"), 0.0)
+        adj = score_augment_for_comp(
+            catalog, identifier, profile, stage=stage, owned_augments=owned_augments,
+        ) if (profile or owned_augments) else {"delta": 0.0, "fit_tag": None, "fit_tone": None, "fit_summary": None, "reasons": []}
+        rows.append({
+            "id": identifier,
+            "name": entry["name"],
+            "description": description,
+            "rating": rating,
+            "related": identifier in direct_preferred,
+            "comp_delta": adj["delta"],
+            "fit_tag": adj["fit_tag"],
+            "fit_tone": adj["fit_tone"],
+            "fit_summary": adj["fit_summary"],
+            "score": round(base + adj["delta"], 2) if rating else None,
+        })
+    if profile:
+        return sorted(
+            rows,
+            key=lambda row: (
+                -(row["score"] if row["score"] is not None else -9.0),
+                not row["related"],
+                row["name"],
+            ),
+        )[:limit]
+    return sorted(
+        rows,
+        key=lambda row: (
+            not row["related"],
+            -{"S": 4, "A": 3, "B": 2, "C": 1}.get(row["rating"].get("tier"), 0),
+            row["name"],
+        ),
+    )[:limit]
 
 
 def hero_augment_unlock(catalog, augment_id):
@@ -125,10 +628,13 @@ def _target_augment_sets(catalog, comp, *, bridge_academy=False):
     return preferred, required, bridged
 
 
-def compare_augments(catalog, choices, stage=None, target=None, *, bridge_academy=False):
-    """Only observed/user-entered choices compete; no fuzzy auto-correction."""
+def compare_augments(catalog, choices, stage=None, target=None, *,
+                     bridge_academy=False, scan=None, owned_augments=None):
+    """Compare observed/user-entered augment choices with full comp-aware dynamic adjustments."""
     comp = find_comp(catalog, target)
-    preferred, required, bridged = _target_augment_sets(catalog, comp, bridge_academy=bridge_academy)
+    profile = _extract_comp_profile(catalog, comp, scan=scan, bridge_academy=bridge_academy) if comp else None
+    preferred = profile["preferred"] if profile else set()
+    required = profile["required"] if profile else set()
     rows, seen = [], set()
     for index, value in enumerate(choices[:3]):
         identifier = catalog.resolve(value, "augments") if isinstance(value, str) and value.strip() else None
@@ -138,22 +644,40 @@ def compare_augments(catalog, choices, stage=None, target=None, *, bridge_academ
             continue
         seen.add(identifier)
         rating = augment_rating(catalog, identifier, stage)
-        tier_score = {"S": 4, "A": 3, "B": 2, "C": 1, "D": 0}.get(rating.get("tier"))
+        tier_score = {"S": 4.0, "A": 3.0, "B": 2.0, "C": 1.0, "D": 0.0}.get(rating.get("tier"))
         related, essential = identifier in preferred, identifier in required
         unlocks = hero_augment_unlock(catalog, identifier)
-        reasons = [f"{rating['provider']} {rating['tier']}级（{rating.get('stage') or '通用'}）" if rating else "本阶段暂无来源评级，保留为待比较选项"]
-        if essential:
-            reasons.append("目标阵容标注的特殊强化条件；拿到后才支持该条路线")
-        elif related:
-            reasons.append(f"相近 Academy 攻略（{bridged}）推荐强化" if bridged else "TFT Academy 将其列入目标阵容的相关强化")
-        if unlocks:
+        adj = score_augment_for_comp(
+            catalog, identifier, profile,
+            stage=stage, owned_augments=owned_augments, unlocks=unlocks,
+        )
+        reasons = [
+            f"{rating['provider']} {rating['tier']}级（{rating.get('stage') or '通用'}）"
+            if rating else "本阶段暂无来源评级，保留为待比较选项"
+        ]
+        reasons.extend(adj["reasons"])
+        if unlocks and (not profile or str(unlocks.get("id")) == profile["id"]):
             label = f"「{unlocks['unit']}」专属阵容" if unlocks["unit"] else unlocks["name"]
             reasons.append(f"★ 英雄专属强化：拿到可直接走{label}")
-        if comp and not related and not essential:
-            reasons.append("原站未将其列为该阵容相关项；这不表示它不适用")
-        rows.append({"slot": index+1, "id": identifier, "name": catalog.name(identifier), "status": "matched", "rating": rating,
-                     "related": related, "required": essential, "unlocks_comp": unlocks, "reasons": reasons,
-                     "score": tier_score + (1 if essential else .5 if related else 0) if tier_score is not None else None})
+        if comp and not adj["reasons"]:
+            reasons.append("与当前阵容偏中性百搭，可按基础评级与血量抉择")
+        score = round(tier_score + adj["delta"], 2) if tier_score is not None else None
+        rows.append({
+            "slot": index + 1,
+            "id": identifier,
+            "name": catalog.name(identifier),
+            "status": "matched",
+            "rating": rating,
+            "related": related,
+            "required": essential,
+            "unlocks_comp": unlocks,
+            "comp_delta": adj["delta"],
+            "fit_tag": adj["fit_tag"],
+            "fit_tone": adj["fit_tone"],
+            "fit_summary": adj["fit_summary"],
+            "reasons": reasons,
+            "score": score,
+        })
     eligible = [row for row in rows if row.get("score") is not None]
     ranked = sorted(eligible, key=lambda row: (-row["score"], row["slot"]))
     complete = len(rows) == 3 and all(row.get("id") for row in rows)
@@ -164,8 +688,16 @@ def compare_augments(catalog, choices, stage=None, target=None, *, bridge_academ
               "优先比较「" + best["name"] + "」") if best else "先核对选项与来源评级"
     if best and not fully_rated:
         action = "已评级选项中" + action
-    return {"choices": rows, "ranked": ranked, "best": best, "complete": complete, "fully_rated": fully_rated,
-            "ties": [row["id"] for row in ties],
-            "stage": stage, "target": comp["name"] if comp else None,
-            "action": action,
-            "notice": "本地排序：来源等级分，加目标相关0.5分／特殊条件1分；属于可解释的比较规则，不是条件胜率，也未判断当前血量与战力需求。"}
+    return {
+        "choices": rows,
+        "ranked": ranked,
+        "best": best,
+        "complete": complete,
+        "fully_rated": fully_rated,
+        "ties": [row["id"] for row in ties],
+        "stage": stage,
+        "target": comp["name"] if comp else None,
+        "target_id": str(comp["id"]) if comp else None,
+        "action": action,
+        "notice": "已按当前阵容羁绊、主C伤害类型、节奏与装备缺口动态调权（并参考已选海克斯与阶段战力需求）。",
+    }

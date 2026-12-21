@@ -247,7 +247,7 @@ def _enhance_shop_label(bgr):
     return bgr
 
 
-def _text_crops(image, calibration=None):
+def _text_crops(image, calibration=None, scan_augments=True):
     """Use relative HUD slots (optionally shifted by user calibration). All crops go through one BGR batch."""
     w, h = image.size
     cal = calibration if calibration is not None else load_calibration()
@@ -273,6 +273,10 @@ def _text_crops(image, calibration=None):
     stage_alt_raw = crop(.358, .008, .405, .038)
     if _has_bright_text(stage_alt_raw):
         crops["stage_alt"] = _trim_title_crop(stage_alt_raw)
+    # Stage 1 (1-1~1-4) top bar only has 4 round pips and is center-aligned, shifting "1-2"/"1-3" rightward.
+    stage_s1_raw = crop(.426, .008, .490, .038)
+    if _has_bright_text(stage_s1_raw):
+        crops["stage_s1"] = _trim_title_crop(stage_s1_raw)
     level_alt_raw = hcrop(-.650 + hud_dx, .802 + hud_dy, -.525 + hud_dx, .854 + hud_dy)
     if _has_bright_text(level_alt_raw):
         crops["level_alt"] = _trim_hud_text(level_alt_raw, gold=False)
@@ -309,21 +313,22 @@ def _text_crops(image, calibration=None):
         if np.mean(left.min(axis=2) > 110) >= .04:
             crops[f"trait_{i}"] = label
 
-    # Include augment title slots (standard/calibrated + height-scaled bands for wide/windowed/PvE layouts).
-    aug_regions = load_augment_regions(image.size)
-    aug_centers = (-0.385, 0.0, 0.385)
-    for idx, field in enumerate(("choice_1", "choice_2", "choice_3")):
-        rx, ry, rw, rh = aug_regions[field]
-        patch = crop(rx, ry + aug_dy, rx + rw, ry + rh + aug_dy)
-        if _has_bright_text(patch):
-            crops[field] = _extract_title_line(patch)
-        cx = aug_centers[idx]
-        p_up = hcrop(cx - 0.155, 0.422 + aug_dy, cx + 0.155, 0.484 + aug_dy)
-        if _has_bright_text(p_up):
-            crops[f"{field}_u"] = _extract_title_line(p_up)
-        p_lo = hcrop(cx - 0.155, 0.472 + aug_dy, cx + 0.155, 0.532 + aug_dy)
-        if _has_bright_text(p_lo):
-            crops[f"{field}_l"] = _extract_title_line(p_lo)
+    # Include augment title slots only when needed (skipping ~9 OCR crops on non-augment rounds saves ~40% OCR time).
+    if scan_augments:
+        aug_regions = load_augment_regions(image.size)
+        aug_centers = (-0.385, 0.0, 0.385)
+        for idx, field in enumerate(("choice_1", "choice_2", "choice_3")):
+            rx, ry, rw, rh = aug_regions[field]
+            patch = crop(rx, ry + aug_dy, rx + rw, ry + rh + aug_dy)
+            if _has_bright_text(patch):
+                crops[field] = _extract_title_line(patch)
+            cx = aug_centers[idx]
+            p_up = hcrop(cx - 0.155, 0.422 + aug_dy, cx + 0.155, 0.484 + aug_dy)
+            if _has_bright_text(p_up):
+                crops[f"{field}_u"] = _extract_title_line(p_up)
+            p_lo = hcrop(cx - 0.155, 0.472 + aug_dy, cx + 0.155, 0.532 + aug_dy)
+            if _has_bright_text(p_lo):
+                crops[f"{field}_l"] = _extract_title_line(p_lo)
     return crops
 
 
@@ -357,11 +362,12 @@ class FastBoardScanner:
         """Load and prime only the recognition session, returning milliseconds."""
         return _timed(self._recognize, [np.zeros((32, 72, 3), np.uint8)])[1]
 
-    def _read_text(self, image, calibration=None):
-        crops = _text_crops(image, calibration=calibration)
+    def _read_text(self, image, calibration=None, scan_augments=True):
+        crops = _text_crops(image, calibration=calibration, scan_augments=scan_augments)
         batch = self._recognize(list(crops.values()))
         values = {"stage": None, "level": None, "gold": None}
         stage_alt_val = None
+        stage_s1_val = None
         level_alt_val = None
         fight_btn_txt = ""
         hud_raw = {}
@@ -369,7 +375,7 @@ class FastBoardScanner:
         tshop, tshop_raw = [None] * 5, [""] * 5
         raw_choices = {}
         for field, text, score in zip(crops, batch.txts, batch.scores):
-            if field in values or field in ("level_alt", "stage_alt"):
+            if field in values or field in ("level_alt", "stage_alt", "stage_s1"):
                 hud_raw[field] = {"text": text or "", "score": round(float(score or 0), 3)}
             if field.startswith("shop_"):
                 shop_raw[int(field[-1]) - 1] = text or ""
@@ -396,6 +402,8 @@ class FastBoardScanner:
                     raw_choices[slot] = cand
             elif field == "stage_alt" and text and score >= 0.85:
                 stage_alt_val = _parse_hud_number(text, "stage")
+            elif field == "stage_s1" and text and score >= 0.82:
+                stage_s1_val = _parse_hud_number(text, "stage")
             elif field == "level_alt" and text and score >= 0.72:
                 level_alt_val = _parse_hud_number(text, "level")
             elif field in ("level", "gold") and text and score >= .78:
@@ -406,10 +414,21 @@ class FastBoardScanner:
                 tshop[int(field[-1])-1] = _resolve_shop_champion(text, self.catalog)
             elif field == "stage" and text and score >= .88:
                 values[field] = _parse_hud_number(text, field)
+        if values["stage"] is None and stage_s1_val is not None:
+            values["stage"] = stage_s1_val
         if values["stage"] is None and stage_alt_val is not None:
             values["stage"] = stage_alt_val
         if values["level"] is None and level_alt_val is not None:
             values["level"] = level_alt_val
+        # Fallback for Stage 1 centered top-bar clipping: if stage box caught lone "1" at high confidence
+        # while player is Level 1-3, infer 1-1 / 1-2 / 1-3 so Stage 1 opener & auto-new-match never miss.
+        if values["stage"] is None and values["level"] in (1, 2, 3):
+            st_raw = str((hud_raw.get("stage") or {}).get("text") or "").strip()
+            st_sc = float((hud_raw.get("stage") or {}).get("score") or 0.0)
+            s1_raw = str((hud_raw.get("stage_s1") or {}).get("text") or "").strip()
+            s1_sc = float((hud_raw.get("stage_s1") or {}).get("score") or 0.0)
+            if (st_raw == "1" and st_sc >= 0.88) or (s1_raw.startswith("1-") and s1_sc >= 0.75):
+                values["stage"] = {1: "1-1", 2: "1-2", 3: "1-3"}.get(values["level"], "1-2")
 
         pvp_hits = sum(1 for u in shop if u)
         tocker_hits = sum(1 for u in tshop if u)
@@ -538,7 +557,7 @@ class FastBoardScanner:
         crop_box = (round(rel_box[0] * w), round(rel_box[1] * h), round(rel_box[2] * w), round(rel_box[3] * h))
         return self.scan_shop_strip(image.crop(crop_box), (w, h), rel_box, calibration=cal)
 
-    def scan(self, image, calibration=None):
+    def scan(self, image, calibration=None, scan_augments=True):
         """Scan a PIL client-area screenshot without assigning recap units to current slots."""
         start = perf_counter()
         # Decode lazy images before sharing the read-only pixels between workers.
@@ -550,12 +569,14 @@ class FastBoardScanner:
             inventory_job = workers.submit(_timed, scan_inventory, image, self.icons)
             slots_job = workers.submit(_timed, scan_unit_slots, image, self.icons)
             recap_job = workers.submit(_timed, self.recap.read, image)
-            result, timings["ocr_ms"] = _timed(self._read_text, image, calibration)
+            result, timings["ocr_ms"] = _timed(self._read_text, image, calibration, scan_augments)
             inventory, timings["inventory_ms"] = inventory_job.result()
             slots, timings["slots_ms"] = slots_job.result()
             recap, timings["recap_ms"] = recap_job.result()
 
-        items = [item for item in inventory["items"] if not is_consumable(item)]
+        raw_inv = list(inventory.get("items") or [])
+        has_reforger = any("reforger" in str(item).casefold() for item in raw_inv)
+        items = [item for item in raw_inv if not is_consumable(item)]
         equipped = [item for slot in slots if slot["location"] == "board"
                     for item in slot["items"] if not is_consumable(item)]
         bench_equipped = [item for slot in slots if slot["location"] == "bench"
@@ -573,6 +594,7 @@ class FastBoardScanner:
         )
         result.update(inventory_items=items,
                       inventory_components=dict(Counter(item for item in items if "Component_" in item)),
+                      has_reforger=has_reforger,
                       equipped_items=equipped, bench_equipped_items=bench_equipped,
                       in_combat=bool(in_combat),
                       recap_units=units, recap_specials=specials,

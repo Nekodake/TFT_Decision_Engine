@@ -17,13 +17,15 @@ from ..hotkeys import (
     parse_hotkey, save_hotkey_config, vk_to_key_name,
 )
 from ..lookup import augment_search, comp_choices, compare_augments, component_plan, find_comp
-from ..model_api import PRESETS
 from ..overlay_model import resolve_positioning
 from .theme import (
     BG_HEX, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX, MUTED_HEX,
     SUCCESS_HEX, WARN_HEX, apply_dark_titlebar, qfont,
 )
-from .widgets import ComponentTile, GlassCard, HexBoardWidget, PillToggle, QtIconCache, pill_badge
+from .widgets import (
+    ChampionPortrait, ComponentTile, GlassCard, HexBoardWidget,
+    PillToggle, QtIconCache, SegmentedSwitch, pill_badge,
+)
 
 
 def _clear_layout(layout):
@@ -185,12 +187,15 @@ class QtCompDetailDialog(QDialog):
 class QtAugmentHelperDialog(QDialog):
     """Offline Augment Tier Lookup & 3-choice comparator."""
 
-    def __init__(self, catalog, target_comp=None, *, on_target=None, on_capture=None, on_pick_augment=None, parent=None):
+    def __init__(self, catalog, target_comp=None, *, on_target=None, on_capture=None, on_pick_augment=None,
+                 get_scan=None, get_owned_augments=None, parent=None):
         super().__init__(parent)
         self.catalog = catalog
         self.on_target = on_target
         self.on_capture = on_capture
         self.on_pick_augment = on_pick_augment
+        self.get_scan = get_scan
+        self.get_owned_augments = get_owned_augments
         self.setWindowTitle("海克斯自查与三选一对比")
         self.resize(900, 680)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
@@ -261,7 +266,6 @@ class QtAugmentHelperDialog(QDialog):
         self.results_layout.setSpacing(6)
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
-
         self.compare()
         self.search()
 
@@ -271,6 +275,15 @@ class QtAugmentHelperDialog(QDialog):
     def _current_stage(self):
         val = self.stage_box.currentText()
         return None if val == "自动" else val
+
+    def set_target(self, target_comp):
+        idx = next((i for i, (cid, _) in enumerate(self.target_pairs) if cid == target_comp), 0)
+        if idx != self.target_box.currentIndex():
+            self.target_box.blockSignals(True)
+            self.target_box.setCurrentIndex(idx)
+            self.target_box.blockSignals(False)
+        self.compare()
+        self.search()
 
     def _target_changed(self):
         if self.on_target:
@@ -288,35 +301,56 @@ class QtAugmentHelperDialog(QDialog):
     def compare(self):
         raws = [e.text().strip() for e in self.slot_edits]
         if not any(raws):
-            self.compare_label.setText("输入当轮三张海克斯名称（或游戏内按 F8 扫描海克斯画面），自动按评级与目标阵容排序。")
+            self.compare_label.setText("输入当轮三张海克斯名称（或游戏内按 F8 扫描海克斯画面），自动按评级与目标阵容动态调权排序。")
             return
         ids = [self.catalog.resolve(t, "augments") or "" if t else "" for t in raws]
-        comp = compare_augments(self.catalog, ids, self._current_stage(), self._current_target(), bridge_academy=True)
-        lines = [f"◆ {comp['action']}"]
+        scan = self.get_scan() if self.get_scan else None
+        owned = self.get_owned_augments() if self.get_owned_augments else None
+        comp = compare_augments(
+            self.catalog, ids, self._current_stage(), self._current_target(),
+            bridge_academy=True, scan=scan, owned_augments=owned,
+        )
+        lines = [f"◆ {comp['action']}" + (f"（已按「{comp['target']}」调权）" if comp.get("target") else "")]
         ordered = list(comp.get("ranked", [])) + [r for r in comp.get("choices", []) if r.get("score") is None]
         for idx, row in enumerate(ordered[:3], 1):
             name = row.get("name") or "未匹配"
             tier = (row.get("rating") or {}).get("tier") or "无评级"
+            fit_tag = f" · {row['fit_tag']}" if row.get("fit_tag") else ""
             unlocks = f" · ★{row['unlocks_comp']['unit'] or row['unlocks_comp']['name']}专属" if row.get("unlocks_comp") else ""
             reasons = "；".join(row.get("reasons") or [])
-            lines.append(f"#{idx} {name}（{tier}级{unlocks}）— {reasons}")
+            lines.append(f"#{idx} {name}（{tier}级{fit_tag}{unlocks}）— {reasons}")
         self.compare_label.setText("\n".join(lines))
 
     def search(self):
         _clear_layout(self.results_layout)
-        rows = augment_search(self.catalog, self.query_edit.text(), self._current_stage(), self._current_target(), limit=50)
+        scan = self.get_scan() if self.get_scan else None
+        owned = self.get_owned_augments() if self.get_owned_augments else None
+        rows = augment_search(
+            self.catalog, self.query_edit.text(), self._current_stage(), self._current_target(),
+            limit=50, scan=scan, owned_augments=owned,
+        )
         for row in rows:
-            card = GlassCard(radius=10, active=bool(row.get("related")), clickable=False)
+            fit_tag = row.get("fit_tag")
+            fit_tone = row.get("fit_tone")
+            is_good = bool(row.get("related") or fit_tone in ("good", "gold"))
+            card = GlassCard(radius=10, active=is_good, clickable=False)
             cl = QVBoxLayout(card)
             cl.setContentsMargins(11, 8, 11, 8)
             cl.setSpacing(3)
             top = QHBoxLayout()
             nm = QLabel(row["name"])
             nm.setFont(qfont(10, True))
-            nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX if row.get('related') else FG_HEX};")
+            nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX if is_good else FG_HEX};")
             top.addWidget(nm, 1)
             tier = (row.get("rating") or {}).get("tier") or "无评级"
-            if row.get("related"):
+            if fit_tag:
+                if fit_tone == "warn":
+                    top.addWidget(pill_badge(fit_tag, color="#FF9B8A", bg="rgba(255,107,107,0.16)", border="rgba(255,107,107,0.42)"))
+                elif fit_tone == "gold":
+                    top.addWidget(pill_badge(fit_tag, color=GOLD_BRIGHT_HEX, bg="rgba(229,197,122,0.20)", border="rgba(229,197,122,0.52)"))
+                else:
+                    top.addWidget(pill_badge(fit_tag, color=SUCCESS_HEX, bg="rgba(72,199,142,0.16)", border="rgba(72,199,142,0.42)"))
+            elif row.get("related"):
                 top.addWidget(pill_badge("适配目标", color=SUCCESS_HEX, bg="rgba(72,199,142,0.16)", border="rgba(72,199,142,0.4)"))
             top.addWidget(pill_badge(f"{tier}级"))
             if self.on_pick_augment:
@@ -325,6 +359,10 @@ class QtAugmentHelperDialog(QDialog):
                 pb.clicked.connect(lambda _=False, aid=row["id"]: self.on_pick_augment(aid, None))
                 top.addWidget(pb)
             cl.addLayout(top)
+            if row.get("fit_summary"):
+                fs = QLabel(row["fit_summary"])
+                fs.setStyleSheet(f"color: {'#FF9B8A' if fit_tone == 'warn' else SUCCESS_HEX}; font-size: 10.5px; font-weight: 600;")
+                cl.addWidget(fs)
             desc = QLabel(row.get("description") or "")
             desc.setWordWrap(True)
             desc.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
@@ -483,20 +521,20 @@ class HotkeyRecorderEdit(QLineEdit):
 
 
 class QtSettingsDialog(QDialog):
-    """Season Data, Overlay Opacity, and Optional Vision Model Settings."""
+    """Season Data, Hotkeys, Overlay Opacity, and Shop Highlight / Reminder Toggle Settings."""
 
     def __init__(self, app_ref, parent=None):
         super().__init__(parent)
         self.app_ref = app_ref
         self.setWindowTitle("数据、热键与悬浮窗设置")
-        self.resize(720, 620)
+        self.resize(760, 650)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
         apply_dark_titlebar(self)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
-        tabs = QTabWidget()
-        lay.addWidget(tabs, 1)
+        self.tabs = QTabWidget()
+        lay.addWidget(self.tabs, 1)
 
         # Tab 1: Data, Overlay & Hotkeys
         data_tab = QWidget()
@@ -528,11 +566,11 @@ class QtSettingsDialog(QDialog):
         shop_row.setSpacing(14)
         self.shop_hl_toggle = PillToggle("商店底部核心卡穿透高亮框")
         self.shop_hl_toggle.setChecked(bool(app_ref.shop_highlight_enabled))
-        self.shop_hl_toggle.toggled.connect(app_ref.set_shop_highlight)
+        self.shop_hl_toggle.toggled.connect(lambda c: self._on_tab1_shop_toggle("shop_highlight", c))
         shop_row.addWidget(self.shop_hl_toggle)
         self.shop_snd_toggle = PillToggle("刷到核心卡轻提示音")
         self.shop_snd_toggle.setChecked(bool(app_ref.shop_sound_enabled))
-        self.shop_snd_toggle.toggled.connect(app_ref.set_shop_sound)
+        self.shop_snd_toggle.toggled.connect(lambda c: self._on_tab1_shop_toggle("shop_sound", c))
         shop_row.addWidget(self.shop_snd_toggle)
         shop_row.addStretch(1)
         reset_pos = QPushButton("重置悬浮窗位置")
@@ -544,6 +582,17 @@ class QtSettingsDialog(QDialog):
         calib_btn.clicked.connect(app_ref.show_calibration)
         shop_row.addWidget(calib_btn)
         ol.addLayout(shop_row)
+
+        rec_row = QHBoxLayout()
+        rec_row.setSpacing(10)
+        self.rec_mode_toggle = PillToggle("录屏演示模式（允许 OBS / 录屏与截图捕获悬浮窗）")
+        self.rec_mode_toggle.setChecked(bool(getattr(app_ref, "recording_mode", False)))
+        self.rec_mode_toggle.toggled.connect(lambda c: self._on_tab1_shop_toggle("recording_mode", c))
+        rec_row.addWidget(self.rec_mode_toggle)
+        rec_hint = QLabel("录演示视频时开启；默认关闭以防遮挡识别")
+        rec_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        rec_row.addWidget(rec_hint, 1)
+        ol.addLayout(rec_row)
         dl.addWidget(ocard)
 
         # Custom Hotkeys Card
@@ -613,40 +662,154 @@ class QtSettingsDialog(QDialog):
         sl.addLayout(brow)
         dl.addWidget(scard)
         dl.addStretch(1)
-        tabs.addTab(data_tab, "悬浮窗 · 热键 · 赛季数据")
+        self.tabs.addTab(data_tab, "悬浮窗 · 热键 · 赛季数据")
 
-        # Tab 2: Optional Vision Model API
-        model_tab = QWidget()
-        ml = QVBoxLayout(model_tab)
-        ml.setSpacing(8)
-        note = QLabel("日常快查与盘面/海克斯识别均在本地完成，仅在需要额外视觉模型分析时配置下方密钥。")
-        note.setWordWrap(True)
-        note.setStyleSheet(f"color: {MUTED_HEX}; font-size: 12px;")
-        ml.addWidget(note)
+        # Tab 2: Granular Shop Highlight & Helper Toggle Switches
+        toggles_tab = QWidget()
+        tl_outer = QVBoxLayout(toggles_tab)
+        tl_outer.setContentsMargins(0, 6, 0, 4)
+        tl_outer.setSpacing(8)
 
-        self.preset_box = QComboBox()
-        self.preset_box.addItems([*PRESETS.keys(), "自定义兼容接口"])
-        self.url_edit = QLineEdit(app_ref.settings.base_url)
-        self.model_edit = QLineEdit(app_ref.settings.model)
-        self.key_edit = QLineEdit()
-        self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key_edit.setPlaceholderText("已配置，留空保持不变" if app_ref.settings.api_key else "输入 API Key")
-        self.consent_toggle = PillToggle("同意仅在我主动触发模型分析时发送截图")
-        self.consent_toggle.setChecked(bool(app_ref.settings.consent))
+        tscroll = QScrollArea()
+        tscroll.setWidgetResizable(True)
+        thost = QWidget()
+        thost.setObjectName("settingsTogglesHost")
+        thost.setStyleSheet("#settingsTogglesHost { background: transparent; }")
+        tl = QVBoxLayout(thost)
+        tl.setContentsMargins(2, 2, 8, 6)
+        tl.setSpacing(10)
 
-        self.preset_box.currentTextChanged.connect(
-            lambda p: (self.url_edit.setText(PRESETS[p]), self.model_edit.setText("qwen3-vl-plus")) if p in PRESETS else None
+        prefs = dict(getattr(app_ref, "overlay_prefs", None) or {})
+        self.pref_toggles = {}
+
+        def _add_toggle_card(title, subtitle, items):
+            card = GlassCard(radius=11, clickable=False)
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(14, 10, 14, 10)
+            cl.setSpacing(7)
+            hdr = QLabel(title)
+            hdr.setFont(qfont(10, True))
+            hdr.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+            cl.addWidget(hdr)
+            if subtitle:
+                sub = QLabel(subtitle)
+                sub.setWordWrap(True)
+                sub.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+                cl.addWidget(sub)
+            for key, label, desc in items:
+                row = QHBoxLayout()
+                row.setSpacing(10)
+                tog = PillToggle(label)
+                tog.setChecked(bool(prefs.get(key, False if key in ("shop_sound", "recording_mode") else True)))
+                tog.toggled.connect(lambda checked, k=key: self._on_pref_toggled(k, checked))
+                self.pref_toggles[key] = tog
+                row.addWidget(tog)
+                if desc:
+                    dlbl = QLabel(desc)
+                    dlbl.setWordWrap(True)
+                    dlbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+                    row.addWidget(dlbl, 1)
+                else:
+                    row.addStretch(1)
+                cl.addLayout(row)
+            tl.addWidget(card)
+
+        _add_toggle_card(
+            "1-1 ~ 1-3 野怪期开局留牌与商店高亮（未锁阵）",
+            "仅在 1 阶段未锁阵时生效，进入 2-1 自动退出；每一项均可单独开关，避免干扰判断。",
+            [
+                ("opener_enabled", "1 阶段开局定调横条与留牌提示（总开关）", "关闭后 1 阶段不显示开局定调条与开局商店框"),
+                ("opener_pair", "★ 对子 / 合二星（亮金框）", "商店同刷多张，或与场上/已买备战席 1–2 费凑对、合二星"),
+                ("opener_econ", "S19 经济卡：真伤收菜 / 大触掉钱（琥珀金框）", "凯南、奇亚娜（真伤收菜）与俄洛伊（大触掉钱）"),
+                ("opener_holder", "散件联动带装打工卡（冰蓝框）", "按已爆散件偏向标出带物装 / 法装 / 肉装打工卡"),
+                ("opener_frontline", "优质前排兜底（冰蓝框）", "上述命中不足 2 张时，兜底提示护卫 / 主宰前排"),
+            ],
         )
-        for label, widget in (("预设接口", self.preset_box), ("Base URL", self.url_edit), ("模型名称", self.model_edit), ("API Key", self.key_edit)):
-            ml.addWidget(QLabel(label))
-            ml.addWidget(widget)
-        ml.addWidget(self.consent_toggle)
-        save_btn = QPushButton("保存模型配置")
-        save_btn.setProperty("variant", "primary")
-        save_btn.clicked.connect(self._save_model)
-        ml.addWidget(save_btn, 0, Qt.AlignmentFlag.AlignLeft)
-        ml.addStretch(1)
-        tabs.addTab(model_tab, "视觉模型（可选）")
+
+        _add_toggle_card(
+            "锁阵商店穿透高亮与提示音（锁阵专注模式）",
+            "锁定目标阵容后，在底部商店 5 格上绘制不拦截鼠标点击的穿透高亮框。",
+            [
+                ("shop_highlight", "商店底部穿透高亮框（总开关）", "控制所有底部商店穿透高亮框显示"),
+                ("shop_hl_priority", "★ 追三核心卡（亮金框）", "标记需要优先 D 三星的主C / 主坦卡（已三星自动停亮）"),
+                ("shop_hl_core", "阵容核心卡（翠绿框）", "标记目标阵容中尚未二星的核心棋子（已二星且无需追三自动停亮）"),
+                ("shop_hl_early", "1–3 阶段打工过渡卡（冰蓝框）", "阵容未成型前提示过渡打工卡，成型后自动隐藏"),
+                ("shop_sound", "刷到核心卡轻提示音", "刷出追三或核心卡时播放轻柔提示音（打工卡不响）"),
+            ],
+        )
+
+        _add_toggle_card(
+            "悬浮窗辅助提示与自动化",
+            "按个人习惯自由开关悬浮窗内的额外提醒模块与自动巡检功能（即时生效并自动保存）。",
+            [
+                ("auto_board_scan", "自动静默巡检盘面（1 阶段 3 秒 / 2 阶段起 5 秒）", "关闭后仅在按扫描快捷键或点悬浮窗「刷新」时扫描"),
+                ("auto_new_match", "新对局自动重置状态", "切到下一局 1 阶段时自动解开旧锁阵、清空旧海克斯与装备"),
+                ("show_seraphine_alert", "2-1 ~ 2-3 萨勒芬妮解锁高亮提醒", "含萨勒芬妮阵容在 2-1~2-2 金标、2-3 首选红标提醒 D 4 次"),
+                ("show_reforge_hint", "重铸器多余散件重铸建议", "检测到备战席有重铸器时，计算重铸命中率并注明副C用途"),
+                ("show_slam_hint", "万能抢血成装合成提示", "未锁阵时提示当前散件最百搭的通用抢血大件"),
+                ("show_pacing_hint", "锁阵节奏与升人口/D牌提示", "在锁阵专注卡片底部展示升人口节点与经济节奏建议"),
+                ("recording_mode", "录屏演示模式（允许录屏/截图捕获悬浮窗）", "开启后 OBS / 录屏软件 / 截图工具可录到悬浮窗、详情弹窗与商店高亮框"),
+            ],
+        )
+        tl.addStretch(1)
+        tscroll.setWidget(thost)
+        tl_outer.addWidget(tscroll, 1)
+
+        tfoot = QHBoxLayout()
+        tfoot.addWidget(QLabel("所有开关改动均即时生效并自动保存。"))
+        tfoot.addStretch(1)
+        reset_toggles_btn = QPushButton("恢复全部默认开关")
+        reset_toggles_btn.setProperty("variant", "ghost")
+        reset_toggles_btn.clicked.connect(self._reset_pref_toggles)
+        tfoot.addWidget(reset_toggles_btn)
+        tl_outer.addLayout(tfoot)
+
+        self._sync_toggle_dependencies()
+        self.tabs.addTab(toggles_tab, "商店高亮与提醒开关")
+
+    def _sync_toggle_dependencies(self):
+        hl_on = bool(self.pref_toggles["shop_highlight"].isChecked())
+        for k in ("shop_hl_priority", "shop_hl_core", "shop_hl_early"):
+            self.pref_toggles[k].setEnabled(hl_on)
+        op_on = bool(self.pref_toggles["opener_enabled"].isChecked())
+        for k in ("opener_pair", "opener_econ", "opener_holder", "opener_frontline"):
+            self.pref_toggles[k].setEnabled(op_on)
+        # Keep Tab 1 quick switches in sync with Tab 2
+        if self.shop_hl_toggle.isChecked() != hl_on:
+            self.shop_hl_toggle.blockSignals(True)
+            self.shop_hl_toggle.setChecked(hl_on)
+            self.shop_hl_toggle.blockSignals(False)
+        snd_on = bool(self.pref_toggles["shop_sound"].isChecked())
+        if self.shop_snd_toggle.isChecked() != snd_on:
+            self.shop_snd_toggle.blockSignals(True)
+            self.shop_snd_toggle.setChecked(snd_on)
+            self.shop_snd_toggle.blockSignals(False)
+        rec_on = bool(self.pref_toggles["recording_mode"].isChecked())
+        if self.rec_mode_toggle.isChecked() != rec_on:
+            self.rec_mode_toggle.blockSignals(True)
+            self.rec_mode_toggle.setChecked(rec_on)
+            self.rec_mode_toggle.blockSignals(False)
+
+    def _on_tab1_shop_toggle(self, key, checked):
+        tog = getattr(self, "pref_toggles", {}).get(key)
+        if tog is not None and tog.isChecked() != bool(checked):
+            tog.blockSignals(True)
+            tog.setChecked(bool(checked))
+            tog.blockSignals(False)
+        self._on_pref_toggled(key, checked)
+
+    def _on_pref_toggled(self, key, checked):
+        self.app_ref.set_overlay_pref(key, checked)
+        self._sync_toggle_dependencies()
+
+    def _reset_pref_toggles(self):
+        self.app_ref.reset_overlay_prefs()
+        prefs = getattr(self.app_ref, "overlay_prefs", None) or {}
+        for k, tog in self.pref_toggles.items():
+            tog.blockSignals(True)
+            tog.setChecked(bool(prefs.get(k, False if k in ("shop_sound", "recording_mode") else True)))
+            tog.blockSignals(False)
+        self._sync_toggle_dependencies()
 
     def _opacity_changed(self, value):
         self.op_val.setText(f"透明度 {value}%")
@@ -693,17 +856,6 @@ class QtSettingsDialog(QDialog):
                 self.accept()
             except Exception as err:
                 self.app_ref.set_status("数据包无法读取：" + str(err))
-
-    def _save_model(self):
-        s = self.app_ref.settings
-        s.base_url = self.url_edit.text().strip()
-        s.model = self.model_edit.text().strip()
-        if self.key_edit.text().strip():
-            s.api_key = self.key_edit.text().strip()
-        s.consent = self.consent_toggle.isChecked()
-        s.save(remember_key=True)
-        self.app_ref.set_status("模型配置已保存。")
-        self.accept()
 
 
 class QtDiagnosticsDialog(QDialog):
@@ -960,3 +1112,342 @@ class QtTimelineDialog(QDialog):
         sl.addStretch(1)
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
+
+
+class QtCompPoolDialog(QDialog):
+    """Curate the user's personal recommendation pool (MetaTFT & TFT Academy) with one-click presets."""
+
+    def __init__(self, catalog, pool_state, *, initial_source="metatft", on_save=None, parent=None):
+        super().__init__(parent)
+        self.catalog = catalog
+        self.on_save = on_save
+        self.icon_cache = QtIconCache()
+        self.icon_cache.sync(catalog)
+
+        self.enabled = bool((pool_state or {}).get("enabled", False))
+        self.selected = {
+            "metatft": set(str(x) for x in ((pool_state or {}).get("metatft") or []) if x),
+            "academy": set(str(x) for x in ((pool_state or {}).get("academy") or []) if x),
+        }
+        self.libraries = {}
+        for src in ("metatft", "academy"):
+            try:
+                lib = CompLibrary(catalog, src)
+                if lib.comps:
+                    self.libraries[src] = lib
+            except Exception:
+                pass
+        self.current_source = initial_source if initial_source in self.libraries else next(iter(self.libraries), "metatft")
+        self.only_selected = False
+        self._row_widgets = {}
+
+        self.setWindowTitle("自定义推荐池 · TDE")
+        self.resize(780, 660)
+        self.setMinimumSize(640, 520)
+        self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
+        apply_dark_titlebar(self)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        # Header + master switch
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        title = QLabel("自定义推荐池（自由调整盘面推荐范围）")
+        title.setFont(qfont(13, True))
+        title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        top.addWidget(title)
+        top.addStretch(1)
+        self.enable_toggle = PillToggle("仅从我的推荐池推荐")
+        self.enable_toggle.setChecked(self.enabled)
+        self.enable_toggle.toggled.connect(self._on_enable_toggled)
+        top.addWidget(self.enable_toggle)
+        lay.addLayout(top)
+
+        hint = QLabel("开启后，盘面自动推荐、悬浮窗 Top 3 与万能抢血装均只从你勾选的阵容池里计算；设置跨对局自动保存，不影响快查浏览。")
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        lay.addWidget(hint)
+
+        # Source switcher + search + only-selected filter
+        ctrl = QHBoxLayout()
+        ctrl.setSpacing(8)
+        self.source_switch = SegmentedSwitch({"metatft": "MetaTFT 统计", "academy": "TFT Academy 专家"}, self.current_source)
+        self.source_switch.set_enabled_keys(list(self.libraries.keys()))
+        self.source_switch.changed.connect(self._on_source_changed)
+        ctrl.addWidget(self.source_switch)
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("搜索阵容名、英雄或羁绊…")
+        self.search_input.textChanged.connect(lambda _: self._render_rows())
+        ctrl.addWidget(self.search_input, 1)
+
+        self.only_sel_toggle = PillToggle("仅看已选")
+        self.only_sel_toggle.toggled.connect(self._on_only_selected)
+        ctrl.addWidget(self.only_sel_toggle)
+        lay.addLayout(ctrl)
+
+        # One-click presets row
+        self.preset_row = QHBoxLayout()
+        self.preset_row.setSpacing(6)
+        lay.addLayout(self.preset_row)
+
+        # Scrollable comp checklist
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.list_host = QWidget()
+        self.list_host.setObjectName("poolListHost")
+        self.list_host.setStyleSheet("#poolListHost { background: transparent; }")
+        self.list_layout = QVBoxLayout(self.list_host)
+        self.list_layout.setContentsMargins(0, 0, 6, 0)
+        self.list_layout.setSpacing(6)
+        self.scroll.setWidget(self.list_host)
+        lay.addWidget(self.scroll, 1)
+
+        # Footer summary + Save/Cancel
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        self.summary_label = QLabel("")
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
+        foot.addWidget(self.summary_label, 1)
+
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setProperty("variant", "ghost")
+        cancel_btn.clicked.connect(self.reject)
+        foot.addWidget(cancel_btn)
+
+        save_btn = QPushButton("保存并生效")
+        save_btn.setProperty("variant", "primary")
+        save_btn.clicked.connect(self._save_and_close)
+        foot.addWidget(save_btn)
+        lay.addLayout(foot)
+
+        self._rebuild_presets()
+        self._render_rows()
+        self._refresh_summary()
+
+    def _on_enable_toggled(self, checked):
+        self.enabled = bool(checked)
+        self._refresh_summary()
+
+    def _on_source_changed(self, src):
+        if src in self.libraries:
+            self.current_source = src
+            self._rebuild_presets()
+            self._render_rows()
+            self._refresh_summary()
+
+    def _on_only_selected(self, checked):
+        self.only_selected = bool(checked)
+        self._render_rows()
+
+    def _rebuild_presets(self):
+        _clear_layout(self.preset_row)
+        lbl = QLabel("快捷建池：")
+        lbl.setStyleSheet(f"color: {GOLD_HEX}; font-size: 11px; font-weight: 700;")
+        self.preset_row.addWidget(lbl)
+        if self.current_source == "metatft":
+            presets = [
+                ("吃鸡前 10", lambda: self._apply_preset("win", 10)),
+                ("前四前 10", lambda: self._apply_preset("top4", 10)),
+                ("稳上分前 10", lambda: self._apply_preset("placement", 10)),
+                ("全选当前", self._select_all_visible),
+                ("清空当前", self._clear_current_source),
+            ]
+        else:
+            presets = [
+                ("专家 S / A 级", self._apply_academy_sa),
+                ("全选当前", self._select_all_visible),
+                ("清空当前", self._clear_current_source),
+            ]
+        for text, cb in presets:
+            b = QPushButton(text)
+            b.setProperty("variant", "ghost" if "清空" in text else "gold")
+            b.clicked.connect(cb)
+            self.preset_row.addWidget(b)
+        self.preset_row.addStretch(1)
+
+    def _apply_preset(self, goal, limit):
+        lib = self.libraries.get("metatft")
+        if not lib:
+            return
+        rows = lib.entries(goal, "", False, limit=limit)
+        self.selected["metatft"] = {str(e["id"]) for e in rows}
+        self._auto_enable()
+        self._render_rows()
+        self._refresh_summary()
+
+    def _apply_academy_sa(self):
+        lib = self.libraries.get("academy")
+        if not lib:
+            return
+        rows = lib.entries("win", "", True, limit=None)
+        self.selected["academy"] = {str(e["id"]) for e in rows if str(e.get("tier") or "").upper() in ("S", "A")}
+        self._auto_enable()
+        self._render_rows()
+        self._refresh_summary()
+
+    def _select_all_visible(self):
+        lib = self.libraries.get(self.current_source)
+        if not lib:
+            return
+        query = self.search_input.text().strip()
+        rows = lib.entries("win", query, True, limit=None)
+        self.selected[self.current_source].update(str(e["id"]) for e in rows)
+        self._auto_enable()
+        self._render_rows()
+        self._refresh_summary()
+
+    def _clear_current_source(self):
+        self.selected[self.current_source].clear()
+        self._render_rows()
+        self._refresh_summary()
+
+    def _auto_enable(self):
+        if not self.enabled and (self.selected["metatft"] or self.selected["academy"]):
+            self.enabled = True
+            self.enable_toggle.blockSignals(True)
+            self.enable_toggle.setChecked(True)
+            self.enable_toggle.blockSignals(False)
+
+    def _toggle_comp(self, cid):
+        bucket = self.selected[self.current_source]
+        if cid in bucket:
+            bucket.remove(cid)
+            checked = False
+        else:
+            bucket.add(cid)
+            checked = True
+            self._auto_enable()
+        if self.only_selected and not checked:
+            self._render_rows()
+        else:
+            pair = self._row_widgets.get(cid)
+            if pair:
+                card, mark = pair
+                card.set_active(checked)
+                self._style_mark(mark, checked)
+        self._refresh_summary()
+
+    @staticmethod
+    def _style_mark(mark_lbl, checked):
+        mark_lbl.setText("✓" if checked else "")
+        if checked:
+            mark_lbl.setStyleSheet(
+                f"background: {GOLD_BRIGHT_HEX}; color: #101218; border: 1px solid {GOLD_BRIGHT_HEX}; "
+                "border-radius: 5px; font-size: 12px; font-weight: 800;"
+            )
+        else:
+            mark_lbl.setStyleSheet(
+                "background: rgba(255,255,255,0.05); color: transparent; "
+                "border: 1px solid rgba(229,197,122,0.32); border-radius: 5px;"
+            )
+
+    def _render_rows(self):
+        _clear_layout(self.list_layout)
+        self._row_widgets = {}
+        lib = self.libraries.get(self.current_source)
+        if not lib:
+            empty = QLabel("当前数据源暂无可用阵容。")
+            empty.setStyleSheet(f"color: {MUTED_HEX}; padding: 32px; font-size: 12px;")
+            self.list_layout.addWidget(empty)
+            self.list_layout.addStretch(1)
+            return
+
+        query = self.search_input.text().strip()
+        rows = lib.entries("win", query, True, limit=None)
+        bucket = self.selected[self.current_source]
+        if self.only_selected:
+            rows = [e for e in rows if str(e["id"]) in bucket]
+
+        if not rows:
+            msg = "当前筛选下暂无已选阵容，可取消「仅看已选」或点击上方快捷建池。" if self.only_selected else "没有匹配的阵容。"
+            empty = QLabel(msg)
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setStyleSheet(f"color: {MUTED_HEX}; padding: 36px; font-size: 12px;")
+            self.list_layout.addWidget(empty)
+            self.list_layout.addStretch(1)
+            return
+
+        is_academy = self.current_source == "academy"
+        for entry in rows:
+            cid = str(entry["id"])
+            checked = cid in bucket
+            card = GlassCard(radius=10, active=checked, clickable=True)
+            rl = QHBoxLayout(card)
+            rl.setContentsMargins(10, 7, 10, 7)
+            rl.setSpacing(8)
+
+            mark = QLabel()
+            mark.setFixedSize(20, 20)
+            mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._style_mark(mark, checked)
+            rl.addWidget(mark)
+
+            info_col = QVBoxLayout()
+            info_col.setSpacing(2)
+            trow = QHBoxLayout()
+            trow.setSpacing(6)
+            nm = QLabel(entry["name"])
+            nm.setFont(qfont(10, True))
+            nm.setStyleSheet(f"color: {FG_HEX};")
+            trow.addWidget(nm)
+            if entry.get("pace_badge"):
+                trow.addWidget(pill_badge(entry["pace_badge"]))
+            spec = entry.get("special_condition")
+            if spec:
+                trow.addWidget(pill_badge(spec["badge"], color=WARN_HEX, bg="rgba(244,184,96,0.14)", border="rgba(244,184,96,0.40)"))
+            trow.addStretch(1)
+            info_col.addLayout(trow)
+
+            if is_academy:
+                tier = entry.get("tier") or "?"
+                meta_txt = f"专家评级 {tier}级" + (f" · {entry['chinese_subtitle']}" if entry.get("chinese_subtitle") else "")
+            else:
+                st = entry.get("stats") or {}
+                win = f"{st['win']:.1%}" if isinstance(st.get("win"), (int, float)) else "—"
+                top4 = f"{st['top4']:.1%}" if isinstance(st.get("top4"), (int, float)) else "—"
+                avg = f"{st['avg']:.2f}" if isinstance(st.get("avg"), (int, float)) else "—"
+                meta_txt = f"吃鸡 {win}  ·  前四 {top4}  ·  均名 {avg}"
+            ml = QLabel(meta_txt)
+            ml.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+            info_col.addWidget(ml)
+            rl.addLayout(info_col, 1)
+
+            # Compact key portraits (4 units)
+            for u in (entry.get("units") or [])[:4]:
+                rl.addWidget(ChampionPortrait(u, self.icon_cache, size=30, show_name=False))
+
+            card.clicked.connect(lambda c=cid: self._toggle_comp(c))
+            self._row_widgets[cid] = (card, mark)
+            self.list_layout.addWidget(card)
+        self.list_layout.addStretch(1)
+
+    def _refresh_summary(self):
+        mt_cnt = len(self.selected["metatft"])
+        ac_cnt = len(self.selected["academy"])
+        cur_cnt = len(self.selected[self.current_source])
+        if not self.enabled:
+            self.summary_label.setText(f"当前模式：全量推荐池（已暂存 MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套，开启右上开关即生效）")
+            self.summary_label.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px;")
+        elif cur_cnt == 0:
+            self.summary_label.setText(f"已开启自定义池（MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套）· 当前数据源未勾选，将暂时回退全量池")
+            self.summary_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11.5px; font-weight: 600;")
+        else:
+            self.summary_label.setText(f"◆ 自定义推荐池生效中：MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套")
+            self.summary_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px; font-weight: 700;")
+
+    def result_pool(self):
+        return {
+            "enabled": bool(self.enabled),
+            "season": self.catalog.season if self.catalog else None,
+            "metatft": sorted(self.selected["metatft"]),
+            "academy": sorted(self.selected["academy"]),
+        }
+
+    def _save_and_close(self):
+        if self.on_save:
+            self.on_save(self.result_pool())
+        self.accept()

@@ -5,6 +5,7 @@ import math
 import re
 
 from .composition import data_scope, strength_table
+from .custom_comps import CUSTOM_PROVIDER, load_custom_comps
 from .data import normalized
 from .academy import reference, translate_academy_name
 
@@ -84,13 +85,148 @@ def secondary_gear(groups):
     return result
 
 
+_UTILITY_EFFECTS = {
+    "DA_VoidStaff": "shred",
+    "DA_IonicSpark": "shred",
+    "DA_LastWhisper": "sunder",
+    "DA_Evenshroud": "sunder",
+    "DA_Morellonomicon": "wound",
+    "DA_RedBuff": "wound",
+    "DA_SunfireCape": "wound",
+}
+_INNATE_UTILITY_UNITS = {
+    "DA_Malzahar19": ("shred",),
+    "DA_TwistedFate19": ("wound",),
+}
+_AD_CARRY_ITEM_KEYWORDS = (
+    "无尽之刃", "死亡之刃", "最后的轻语", "鬼索的狂暴之刃",
+    "海妖之怒", "卢安娜的飓风", "红霸符", "夜之锋刃",
+)
+_AP_CARRY_ITEM_KEYWORDS = (
+    "珠光护手", "蓝霸符", "灭世者的死亡之帽", "大天使之杖",
+    "纳什之牙", "莫雷洛秘典", "海克斯科技枪刃", "拉露恩的虚空之杖",
+    "虚空之杖", "适应性头盔",
+)
+
+
+def _group_damage_type(group):
+    """Classify an offensive gear group as 'ad', 'ap', or 'hybrid' from its top items."""
+    items = list(group.get("summary") or group.get("choices") or [])[:4]
+    ad_hits, ap_hits = 0, 0
+    for it in items:
+        nm = str(it.get("name") or "")
+        iid = str(it.get("id") or "")
+        if iid in ("DA_InfinityEdge", "DA_Deathblade", "DA_LastWhisper", "DA_GuinsoosRageblade",
+                   "DA_KrakensFury", "DA_RunaansHurricane", "DA_RedBuff", "DA_EdgeOfNight") or any(
+            k in nm for k in _AD_CARRY_ITEM_KEYWORDS
+        ):
+            ad_hits += 1
+        elif iid in ("DA_JeweledGauntlet", "DA_BlueBuff", "DA_RabadonsDeathcap", "DA_ArchangelsStaff",
+                     "DA_NashorsTooth", "DA_Morellonomicon", "DA_HextechGunblade", "DA_VoidStaff",
+                     "DA_AdaptiveHelm") or any(k in nm for k in _AP_CARRY_ITEM_KEYWORDS):
+            ap_hits += 1
+    if ad_hits >= 1 and ad_hits > ap_hits:
+        return "ad"
+    if ap_hits >= 1 and ap_hits > ad_hits:
+        return "ap"
+    return "hybrid"
+
+
+def _deduplicate_utility_gear(groups, comp_units):
+    """Avoid redundant non-stacking Shred/Sunder/Wound items AND mismatched AD/AP penetration items.
+
+    - Never recommend Sunder (薄暮法袍 / 最后的轻语) in pure Magic-damage comps (e.g. Malzahar's Ekko).
+    - Never recommend Shred (离子火花 / 虚空之杖) in pure Physical-damage comps.
+    - Deduplicate Shred / Sunder / Wound across units (and respect innate Shred/Wound units).
+    """
+    if not groups:
+        return groups
+    covered = set()
+    for uid in (comp_units or ()):
+        for eff in _INNATE_UTILITY_UNITS.get(uid, ()):
+            covered.add(eff)
+
+    # Determine comp carry damage profile from prioritized offensive groups (主C / 副C)
+    prioritized_roles = list(core_gear(groups)) + list(secondary_gear(groups))
+    carry_types = []
+    for role, grp in prioritized_roles:
+        if role in ("主C", "副C", "核心") and not _is_defensive_group(grp):
+            carry_types.append(_group_damage_type(grp))
+    has_ad_carry = any(t == "ad" for t in carry_types)
+    has_ap_carry = any(t == "ap" for t in carry_types)
+    forbidden_effects = set()
+    if has_ap_carry and not has_ad_carry:
+        forbidden_effects.add("sunder")
+    elif has_ad_carry and not has_ap_carry:
+        forbidden_effects.add("shred")
+
+    # Process in display priority: 主C -> 主坦 -> 副C -> 副坦 -> remaining units
+    ordered = []
+    seen_ids = set()
+    for _, grp in prioritized_roles:
+        uid = (grp.get("unit") or {}).get("id")
+        if uid and uid not in seen_ids:
+            seen_ids.add(uid)
+            ordered.append(grp)
+    for grp in groups:
+        uid = (grp.get("unit") or {}).get("id")
+        if uid and uid not in seen_ids:
+            seen_ids.add(uid)
+            ordered.append(grp)
+
+    for grp in ordered:
+        ordinary = list(grp.get("choices") or [])
+        if not ordinary:
+            continue
+        is_tank = _is_defensive_group(grp)
+        # Also guard mixed-carry tanks: if 主C is pure AP, tank shouldn't prioritize Sunder unless AD carry exists
+        # (already handled by forbidden_effects), and if 主C is pure AD, tank shouldn't prioritize Shred.
+        unit_forbidden = set(forbidden_effects)
+        if is_tank and carry_types:
+            if carry_types[0] == "ap" and not has_ad_carry:
+                unit_forbidden.add("sunder")
+            elif carry_types[0] == "ad" and not has_ap_carry:
+                unit_forbidden.add("shred")
+
+        picked = []
+        skipped_dup = []
+        skipped_forbidden = []
+        local_effects = set()
+        for item in ordinary:
+            eff = _UTILITY_EFFECTS.get(item.get("id"))
+            if eff and eff in unit_forbidden:
+                skipped_forbidden.append(item)
+                continue
+            if eff and (eff in covered or eff in local_effects):
+                skipped_dup.append(item)
+                continue
+            picked.append(item)
+            if eff and len(picked) <= 3:
+                local_effects.add(eff)
+        # Drop forbidden penetration items completely whenever enough valid choices exist (so they don't leak into 平替)
+        valid_pool = picked + skipped_dup
+        reordered = valid_pool if len(valid_pool) >= 3 else (valid_pool + skipped_forbidden)
+        grp["choices"] = reordered[:6]
+        grp["summary"] = (reordered or grp.get("conditional") or [])[:3]
+        for item in grp["summary"]:
+            eff = _UTILITY_EFFECTS.get(item.get("id"))
+            if eff:
+                covered.add(eff)
+    return groups
+
+
 class CompLibrary:
     def __init__(self, catalog, source="auto"):
         self.catalog = catalog
-        self.scope = data_scope(catalog, source)
-        self.source = "academy" if self.scope["provider"] == "TFT Academy" else "metatft"
         self.academy = reference(catalog)
-        comps = (self.academy if self.source == "academy" else catalog.pack).get("comps", [])
+        if source == "custom":
+            self.source = "custom"
+            self.scope = {"provider": CUSTOM_PROVIDER, "patch": catalog.patch, "stale": False}
+            comps = load_custom_comps(season=catalog.season)
+        else:
+            self.scope = data_scope(catalog, source)
+            self.source = "academy" if self.scope["provider"] == "TFT Academy" else "metatft"
+            comps = (self.academy if self.source == "academy" else catalog.pack).get("comps", [])
         self.comps = {str(comp["id"]): comp for comp in comps}
         # A guide must never inherit raw cluster stats or equipment, even for matching IDs.
         raw = catalog.pack.get("raw", {}) if self.source == "metatft" else {}
@@ -101,20 +237,29 @@ class CompLibrary:
         self._search = {key: self._search_text(entry) for key, entry in self._entries.items()}
         self.rankings = {}
         self._all_entries = {}
-        for goal in ("win", "top4", "placement"):
-            rows = sorted(strength_table(catalog, goal, self.source),
-                          key=lambda row: (-row["strength"], row["comp"].get("display_order", 0),
-                                           -(row["count"] or 0), str(row["comp"]["id"])))
-            self.rankings[goal] = [row for row in rows if row["qualified"] and self._entries[str(row["comp"]["id"])]["units"]]
-            # Insert ranked IDs first, then append the remaining references in source order.
-            order = dict.fromkeys(str(row["comp"]["id"]) for row in rows)
-            order.update(self._entries)
-            self._all_entries[goal] = list(order.values())
+        if self.source == "custom":
+            for goal in ("win", "top4", "placement"):
+                self.rankings[goal] = [
+                    {"comp": comp, "strength": 0.72, "count": None, "qualified": True}
+                    for comp in comps if self._entries[str(comp["id"])]["units"]
+                ]
+                self._all_entries[goal] = list(self._entries.values())
+        else:
+            for goal in ("win", "top4", "placement"):
+                rows = sorted(strength_table(catalog, goal, self.source),
+                              key=lambda row: (-row["strength"], row["comp"].get("display_order", 0),
+                                               -(row["count"] or 0), str(row["comp"]["id"])))
+                self.rankings[goal] = [row for row in rows if row["qualified"] and self._entries[str(row["comp"]["id"])]["units"]]
+                # Insert ranked IDs first, then append the remaining references in source order.
+                order = dict.fromkeys(str(row["comp"]["id"]) for row in rows)
+                order.update(self._entries)
+                self._all_entries[goal] = list(order.values())
 
         self.has_academy = bool(self.academy)
         self.has_metatft = bool(self.rankings["win"]) if self.source == "metatft" else any(
             row["qualified"] and any(unit in catalog.entities["champions"] for unit in row["comp"].get("units", []))
             for row in strength_table(catalog, "win", "metatft"))
+        self.has_custom = bool(load_custom_comps(season=catalog.season))
         self.available_sources = tuple(key for key, available in (("metatft", self.has_metatft),
                                                                  ("academy", self.has_academy)) if available)
 
@@ -150,17 +295,21 @@ class CompLibrary:
                 continue
             seen.add(unit)
             global_ids = [row.get("itemName") for row in self.unit_items.get(unit, {}).get("items", [])]
-            academy = self.source == "academy"
-            choices = self._known_items(build.get("items", []) if academy else global_ids)
-            source = "TFT Academy 该阵容示例配装" if academy else "该英雄跨阵容装备清单"
+            hand_authored = self.source in ("academy", "custom")
+            choices = self._known_items(build.get("items", []) if hand_authored else global_ids)
+            source = ("玩家自建配装" if self.source == "custom"
+                      else ("TFT Academy 该阵容示例配装" if self.source == "academy" else "该英雄跨阵容装备清单"))
             if not choices:
                 choices = self._known_items(build.get("items", []))
                 source = "该阵容来源配装"
             ordinary = [item for item in choices if not item["condition"]]
             conditional = [item for item in choices if item["condition"]]
-            result.append({"unit": self.unit(unit), "primary": academy and not result,
-                           "choices": ordinary[:6], "conditional": conditional[:4],
+            result.append({"unit": self.unit(unit), "primary": hand_authored and not result,
+                           "choices": ordinary[:10] if self.source == "metatft" else ordinary[:6],
+                           "conditional": conditional[:4],
                            "summary": (ordinary or conditional)[:3], "source": source})
+        if self.source == "metatft":
+            _deduplicate_utility_gear(result, comp.get("units", []))
         return result
 
     def _subtitle(self, comp, primary, display_name=None):
@@ -241,30 +390,40 @@ class CompLibrary:
         units.sort(key=lambda unit: (priority.get(unit["id"], 100), -(unit["cost"] or 0), unit["name"]))
         raw = self.raw_details.get(str(comp["id"]), {})
         academy = self.source == "academy"
-        if academy:
+        custom = self.source == "custom"
+        if custom:
+            levelling = comp.get("pace_badge") or "灵活运营"
+            stars = [row["id"] for row in comp.get("position_units", []) if row.get("stars") == 3]
+            title = comp.get("tempo_note") or comp.get("pace_badge") or "自定义运营"
+            guide = comp.get("guide") or comp.get("notes") or "玩家自建阵容：可在编辑器中随时微调站位、装备与运营笔记。"
+            pace_badge = comp.get("pace_badge") or "灵活运营"
+        elif academy:
             style = comp.get("style") or ""
             levelling = next((value for value in ("Fast 8", "Fast 9") if value in style), "Standard")
             if "Reroll" in style and gear:
                 levelling = {1: "lvl 5", 2: "lvl 6", 3: "lvl 7"}.get(gear[0]["unit"]["cost"], "Standard")
             stars = [row["id"] for row in comp.get("final_units", []) if row.get("stars") == 3]
+            title, guide = LEVEL_GUIDES.get(levelling, ("运营路线未提供", "先核对核心来牌与装备，再结合血量、经济决定升级或补质量。"))
+            pace_badge = PACE_BADGES.get(levelling, "常规运营")
         else:
             levelling = raw.get("levelling") or ""
             candidates = (self.catalog.resolve(unit, "champions") for unit in raw.get("stars") or []
                           if isinstance(unit, str))
             stars = [unit for unit in dict.fromkeys(candidates) if unit in priority][:3]
-        title, guide = LEVEL_GUIDES.get(levelling, ("运营路线未提供", "先核对核心来牌与装备，再结合血量、经济决定升级或补质量。"))
+            title, guide = LEVEL_GUIDES.get(levelling, ("运营路线未提供", "先核对核心来牌与装备，再结合血量、经济决定升级或补质量。"))
+            pace_badge = PACE_BADGES.get(levelling, "常规运营")
         conditions = [self.catalog.name(key) for key in comp.get("required_augments", []) + comp.get("required_items", [])]
         if comp.get("requirements_unknown"):
             conditions.append("特殊条件待核对")
-        special = self._special_condition(comp)
+        special = None if custom else self._special_condition(comp)
         raw_name = comp["name"]
         display_name = translate_academy_name(comp, self.catalog, primary) if academy else raw_name
         return {"id": str(comp["id"]), "name": display_name,
                 "english_name": raw_name if raw_name != display_name else "",
                 "units": units, "gear": gear,
-                "provider": self.scope["provider"], "tier": comp.get("tier") if academy else None,
-                "stats": {key: None if academy else comp.get(key) for key in ("count", "avg", "top4", "win")},
-                "levelling": levelling, "pace_badge": PACE_BADGES.get(levelling, "常规运营"),
+                "provider": self.scope["provider"], "tier": comp.get("tier") if (academy or custom) else None,
+                "stats": {key: None if (academy or custom) else comp.get(key) for key in ("count", "avg", "top4", "win")},
+                "levelling": levelling, "pace_badge": pace_badge,
                 "guide_title": title, "guide": guide, "difficulty": comp.get("difficulty", raw.get("difficulty", "")),
                 "traits": self._traits(comp, raw), "three_star_targets": [self.unit(key) for key in stars],
                 "required_conditions": conditions, "special_condition": special,
@@ -331,6 +490,7 @@ class CompLibrary:
         entry = self._entries[identifier]
         raw = self.raw_details.get(identifier, {})
         academy = self.source == "academy"
+        custom = self.source == "custom"
         builds = []
         for build in raw.get("builds", []):
             unit = build.get("unit")
@@ -340,7 +500,7 @@ class CompLibrary:
                                "count": build.get("count") if _positive_int(build.get("count")) else None,
                                "avg": build.get("avg") if _average(build.get("avg")) else None,
                                "conditional": any(item["condition"] for item in items)})
-        if academy:
+        if academy or custom:
             builds = [{"unit": self.unit(build["unit"]),
                        "items": [self.item(item) for item in build["items"]], "count": None, "avg": None,
                        "conditional": any(self.item(item)["condition"] for item in build["items"])}
@@ -368,7 +528,7 @@ class CompLibrary:
                 "detail_count": overall.get("count") if _positive_int(overall.get("count")) else None,
                 "related": self.related(identifier), "related_academy": self._related_academy(comp),
                 "source_url": comp.get("source_url"), "source_patch": comp.get("source_patch"),
-                "source_updated": comp.get("updated_at"), "reference": comp if academy else {}}
+                "source_updated": comp.get("updated_at"), "reference": comp if (academy or custom) else {}}
 
     def _related_academy(self, comp):
         if self.source != "metatft" or not self.has_academy:

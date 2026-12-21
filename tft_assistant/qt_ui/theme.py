@@ -331,8 +331,43 @@ def apply_dark_titlebar(widget):
         pass
 
 
+_OVERLAY_ALLOW_CAPTURE = False
+
+
+def overlay_allow_capture() -> bool:
+    """Return True when Recording/Demo Mode allows screen recorders to capture overlays."""
+    return _OVERLAY_ALLOW_CAPTURE
+
+
+def set_overlay_allow_capture(allow: bool) -> bool:
+    """Toggle global capture visibility for overlay windows (WDA_NONE vs WDA_EXCLUDEFROMCAPTURE)."""
+    global _OVERLAY_ALLOW_CAPTURE
+    _OVERLAY_ALLOW_CAPTURE = bool(allow)
+    return _OVERLAY_ALLOW_CAPTURE
+
+
+def apply_overlay_capture_visibility(widget, allow_capture: bool | None = None) -> bool:
+    """Immediately update Win32 SetWindowDisplayAffinity on a live overlay QWidget without restart."""
+    if widget is None:
+        return False
+    allow = _OVERLAY_ALLOW_CAPTURE if allow_capture is None else bool(allow_capture)
+    try:
+        hwnd = int(widget.winId())
+        user = ctypes.windll.user32
+        user.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user.SetWindowDisplayAffinity.restype = wintypes.BOOL
+        affinity = 0x00000000 if allow else 0x00000011
+        ok = bool(user.SetWindowDisplayAffinity(wintypes.HWND(hwnd), affinity))
+        excluded = (not allow) and ok
+        if hasattr(widget, "excluded_from_capture"):
+            widget.excluded_from_capture = excluded
+        return excluded
+    except Exception:
+        return False
+
+
 def configure_overlay_win32(widget):
-    """Configure an overlay QWidget with NOACTIVATE, TOOLWINDOW, owner detach, and WDA_EXCLUDEFROMCAPTURE."""
+    """Configure an overlay QWidget with NOACTIVATE, TOOLWINDOW, owner detach, and capture affinity."""
     try:
         hwnd = int(widget.winId())
         user = ctypes.windll.user32
@@ -349,7 +384,9 @@ def configure_overlay_win32(widget):
         set_ptr(wintypes.HWND(hwnd), -8, 0)
         user.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
         user.SetWindowDisplayAffinity.restype = wintypes.BOOL
-        excluded = bool(user.SetWindowDisplayAffinity(wintypes.HWND(hwnd), 0x00000011))
+        affinity = 0x00000000 if _OVERLAY_ALLOW_CAPTURE else 0x00000011
+        ok = bool(user.SetWindowDisplayAffinity(wintypes.HWND(hwnd), affinity))
+        excluded = (not _OVERLAY_ALLOW_CAPTURE) and ok
         return hwnd, excluded
     except Exception:
         return 0, False

@@ -2,7 +2,59 @@
 from collections import Counter, deque
 import time
 
-from .comp_library import CompLibrary, core_gear
+from .comp_library import CompLibrary, _group_damage_type, core_gear
+from .lookup import _analyze_augment
+from .visual_attributes import base_item_id
+
+
+def detect_held_emblems(scan, catalog) -> list[dict]:
+    """Detect held trait emblems from equipped, bench-equipped, and item-bench inventories."""
+    if not scan or not catalog:
+        return []
+    raw_items = (
+        list(scan.get("equipped_items") or [])
+        + list(scan.get("bench_equipped_items") or [])
+        + list(scan.get("inventory_items") or [])
+        + list(scan.get("manual_owned_items") or [])
+    )
+    ignored = {base_item_id(x) for x in (scan.get("manual_ignored_items") or ()) if x}
+    traits_map = catalog.entities.get("traits", {})
+    found = []
+    seen_traits = set()
+    for raw in raw_items:
+        iid = base_item_id(raw)
+        if not iid or iid in ignored or "Component_" in iid:
+            continue
+        name = catalog.name(iid) or ""
+        if "Emblem" not in iid and not name.endswith(("纹章", "转职", "之徽", "之冕")):
+            continue
+        trait_id = None
+        if iid.endswith("_Emblem"):
+            cand_tid = iid[:-7]
+            if cand_tid in traits_map:
+                trait_id = cand_tid
+        if not trait_id:
+            stripped = name
+            for suffix in ("纹章", "转职", "之徽", "之冕"):
+                if stripped.endswith(suffix):
+                    stripped = stripped[:-len(suffix)]
+                    break
+            trait_id = catalog.resolve(stripped, "traits")
+        if not trait_id:
+            for tid, entry in traits_map.items():
+                tnm = entry.get("name") or ""
+                if tnm and len(tnm) >= 2 and tnm in name:
+                    trait_id = tid
+                    break
+        if trait_id and trait_id not in seen_traits:
+            seen_traits.add(trait_id)
+            found.append({
+                "item_id": iid,
+                "item_name": name,
+                "trait_id": trait_id,
+                "trait_name": catalog.name(trait_id),
+            })
+    return found
 
 
 def _eligible(comp, special, augments, held):
@@ -21,17 +73,22 @@ def _eligible(comp, special, augments, held):
 
 def _role_anchors(entry, comp, library):
     """Extract main carry, main tank, core BiS items, and Stage 1~3 early transition / item-holder units."""
-    role_list = list(core_gear(entry.get("gear") or ()))
-    carry = next((g["unit"]["id"] for role, g in role_list if role == "主C" and g.get("unit")), entry.get("primary"))
-    tank = next((g["unit"]["id"] for role, g in role_list if role == "主坦" and g.get("unit")), None)
+    carry, tank = entry.get("primary"), None
+    core_items, carry_items = set(), set()
+    carry_damage = "hybrid"
+    for role, group in core_gear(entry.get("gear") or ()):
+        unit_id = (group.get("unit") or {}).get("id")
+        item_ids = [item["id"] for item in group.get("summary") or ()
+                    if item.get("id") and "Component_" not in item["id"]][:3]
+        core_items.update(item_ids)
+        if role == "主C":
+            carry = unit_id or carry
+            carry_items.update(item_ids)
+            carry_damage = _group_damage_type(group)
+        elif role == "主坦":
+            tank = unit_id
     if tank == carry:
         tank = None
-    core_items = {
-        item["id"]
-        for _, g in role_list
-        for item in (g.get("summary") or ())[:3]
-        if item.get("id") and "Component_" not in item["id"]
-    }
 
     roster_set = {u["id"] for u in (entry.get("units") or ()) if u.get("id")}
     early_raw = list(comp.get("early_units") or ())
@@ -51,34 +108,56 @@ def _role_anchors(entry, comp, library):
         early_units.add(uid)
         if isinstance(row, dict) and row.get("items"):
             early_holders.add(uid)
-    return carry, tank, core_items, early_holders, early_units
+    return carry, tank, core_items, early_holders, early_units, carry_items, carry_damage
 
 
-def _gear_fit(entry, comp, finished, parts, recipes, core_items=None):
+def _gear_fit(entry, comp, finished, parts, recipes, core_items=None, carry_items=None, carry_damage="hybrid"):
     # Count duplicates in the source build. Also allow the library's displayed
     # alternatives, but don't count a displayed item twice for the same build.
     wanted = Counter(item for build in comp.get("builds", []) for item in build.get("items", [])
                      if "Component_" not in item)
-    for group in entry["gear"]:
+    for group in entry.get("gear") or ():
         for item in group["summary"]:
             wanted.setdefault(item["id"], 1)
-    matched = list((wanted & finished).elements())
-    needed, craftable = Counter(), []
+    carry_items = set(carry_items or ())
+    for item in sorted(carry_items):
+        wanted.setdefault(item, 1)
+    norm_finished = Counter()
+    for k, v in finished.items():
+        norm_finished[base_item_id(k)] += v
+    matched = list((wanted & norm_finished).elements())
+    needed, carry_needed = Counter(), Counter()
+    craftable, carry_craftable = [], []
     for item, copies in wanted.items():
         recipe = recipes.get(item, [])
         if len(recipe) != 2:
             continue
         needed.update(recipe * copies)
+        if item in carry_items:
+            carry_needed.update(recipe * copies)
         if Counter(recipe) <= parts:
             craftable.append(item)
+            if item in carry_items:
+                carry_craftable.append(item)
     # Core carry/tank items carry higher anchor weight (1.35x) than filler items (1.0x).
     core_set = set(core_items or ())
     matched_pts = sum(1.35 if item in core_set else 1.0 for item in matched)
-    # Reward the ability to finish a recipe once, then count each useful component at most once.
+    # Assign shared components to carry recipes first, then count only remaining copies at the lower rate.
     hits = (needed & parts).total()
-    points = matched_pts + .3 * hits + .3 * bool(craftable)
-    fit = min(1.0, points / max(3, finished.total() + .5 * parts.total()))
-    return fit, matched, craftable, hits
+    carry_hits = (carry_needed & parts).total()
+    craft_pts = .45 * min(2, len(carry_craftable)) + .18 * (len(craftable) > len(carry_craftable))
+    points = matched_pts + craft_pts + .26 * carry_hits + .18 * (hits - carry_hits)
+    fit = min(1.0, points / max(3.2, finished.total() + .65 * parts.total()))
+    # Raw uncrafted bench components alone should never saturate gear fit to 100%.
+    if finished.total() == 0:
+        fit = min(fit, .62)
+    if not carry_craftable and parts.total() >= 2 and parts.total() + finished.total() >= 3:
+        ad_parts = parts.get("DA_Component_BFSword", 0) + parts.get("DA_Component_RecurveBow", 0)
+        ap_parts = parts.get("DA_Component_NeedlesslyLargeRod", 0) + parts.get("DA_Component_TearOfTheGoddess", 0)
+        if ((carry_damage == "ap" and ad_parts >= ap_parts + 2)
+                or (carry_damage == "ad" and ap_parts >= ad_parts + 2)):
+            fit *= .78
+    return fit, matched, craftable, hits, carry_craftable
 
 
 class BoardScanStabilizer:
@@ -91,12 +170,15 @@ class BoardScanStabilizer:
         self._frames: deque[tuple[float, dict]] = deque(maxlen=self.window_frames)
         # Match-level persistence for completed equipped items (item_id -> [count, last_seen_ts])
         self._match_equipped: dict[str, tuple[int, float]] = {}
+        # Match-level persistence for confirmed board unit star levels (uid -> highest confirmed stars >= 2)
+        self._match_unit_stars: dict[str, int] = {}
         # Latch combat phase per round so tail-end deaths never flicker back into prep dimming mid-round
         self._combat_stage: str | None = None
 
     def reset(self):
         self._frames.clear()
         self._match_equipped.clear()
+        self._match_unit_stars.clear()
         self._combat_stage = None
 
     def stabilize(self, scan: dict, now_ts: float | None = None) -> dict:
@@ -180,6 +262,27 @@ class BoardScanStabilizer:
                     out["recap_units"] = list(prev["recap_units"])
                     break
 
+        # 3.5 Latch confirmed 2★ / 3★ star levels per board unit so transient star-OCR flickers never
+        #     re-highlight already 2-star non-3-star core cards in the shop.
+        for u in (out.get("recap_units") or ()):
+            if isinstance(u, dict) and u.get("id") and u.get("stars_known"):
+                st = u.get("stars")
+                if isinstance(st, int) and st >= 2:
+                    uid = u["id"]
+                    self._match_unit_stars[uid] = max(self._match_unit_stars.get(uid, 0), st)
+        if self._match_unit_stars:
+            patched_recap = []
+            for u in (out.get("recap_units") or ()):
+                if isinstance(u, dict) and u.get("id") in self._match_unit_stars:
+                    latched = self._match_unit_stars[u["id"]]
+                    cur_st = u.get("stars") if u.get("stars_known") and isinstance(u.get("stars"), int) else 0
+                    if latched > cur_st:
+                        u = {**u, "stars": latched, "stars_known": True}
+                patched_recap.append(u)
+            if patched_recap:
+                out["recap_units"] = patched_recap
+            out["unit_stars"] = dict(self._match_unit_stars)
+
         # 4. Left traits anti-occlusion: if a frame drops >=2 traits abruptly (<12s), merge recent active traits
         cur_traits = list(out.get("traits") or [])
         if recent:
@@ -215,7 +318,7 @@ class DirectionStabilizer:
         self._challenger_id = None
         self._challenger_streak = 0
 
-    def apply(self, rec: dict, *, source: str = "metatft", goal: str = "win", excluded_comps=None) -> dict:
+    def apply(self, rec: dict, *, source: str = "metatft", goal: str = "win", excluded_comps=None, allowed_comps=None) -> dict:
         candidates = list((rec or {}).get("candidates") or [])
         if not candidates:
             return rec
@@ -225,7 +328,8 @@ class DirectionStabilizer:
             self._scope = scope
 
         excluded = {str(c) for c in (excluded_comps or ()) if c}
-        if self.current_top_id and self.current_top_id in excluded:
+        allowed = {str(c) for c in (allowed_comps or ()) if c}
+        if self.current_top_id and (self.current_top_id in excluded or (allowed and self.current_top_id not in allowed)):
             self.current_top_id = None
             self._challenger_id = None
             self._challenger_streak = 0
@@ -283,13 +387,15 @@ class DirectionStabilizer:
         return updated
 
 
-def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5, owned_augments=None, excluded_comps=None):
+def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
+                         owned_augments=None, excluded_comps=None, allowed_comps=None):
     """Score the full qualified pool with role-tiered weighting (Carry > Tank > Early Holder > Filler).
 
     Match lists use catalog IDs except for traits, which use CompLibrary names.
-    fit_pct weights gear, traits and heroes at 35%, 25% and 40% respectively when board
-    units are visible (or 58% gear, 38% traits, 4% carry/tank shop when recap is hidden),
-    blending fit (85%) with the source's strength metric (15%).
+    Visible boards weight gear, traits and heroes at 35%, 25% and 40%, shifting to
+    50%, 25% and 25% with two or more components on sparse Stage 1–2 boards.
+    Hidden boards weight gear, traits and carry/tank shop at 58%, 38% and 4%.
+    Scores blend fit (85%) with the source's strength metric (15%).
     """
     library = CompLibrary(catalog, source)
     goal = goal if goal in library.rankings else "win"
@@ -300,11 +406,23 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5, o
     strengths = {str(row["comp"]["id"]): row["strength"] for row in library.rankings[goal]}
     recipes = library.academy.get("recipes") or catalog.pack.get("recipes", {})
     parts = Counter(scan.get("inventory_components") or {})
-    held = Counter(scan.get("equipped_items") or []) + Counter(scan.get("inventory_items") or [])
+    held = (
+        Counter(scan.get("equipped_items") or [])
+        + Counter(scan.get("bench_equipped_items") or [])
+        + Counter(scan.get("inventory_items") or [])
+    )
+    for mi in (scan.get("manual_owned_items") or ()):
+        if mi:
+            held[base_item_id(mi)] += 1
+    for ig in (scan.get("manual_ignored_items") or ()):
+        if ig:
+            held.pop(base_item_id(ig), None)
     finished = Counter({key: n for key, n in held.items() if "Component_" not in key and key not in parts})
     if isinstance(owned_augments, str):
         owned_augments = [owned_augments]
     augments = {catalog.resolve(key, "augments") or key for key in owned_augments or () if key}
+    aug_features = {aid: _analyze_augment(catalog, aid) for aid in augments}
+    held_emblems = detect_held_emblems(scan, catalog)
     board = {unit["id"] for unit in scan.get("recap_units", []) if unit.get("id")}
     shop = {key for key in scan.get("shop_units", []) if key}
     traits = {trait.get("name") or catalog.name(trait["id"]): 1.0 if trait.get("active") else .35
@@ -322,16 +440,24 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5, o
         return "、".join(catalog.name(key) for key in keys)
 
     excluded = {str(cid) for cid in (excluded_comps or ()) if cid}
+    allowed = {str(cid) for cid in (allowed_comps or ()) if cid}
     ranked = []
     for entry in entries:
         key = entry["id"]
         if str(key) in excluded:
             continue
+        if allowed and str(key) not in allowed:
+            continue
         comp = library.comps[key]
         if not _eligible(comp, entry["special_condition"], augments, held):
             continue
-        carry, tank, core_items, early_holders, early_units = _role_anchors(entry, comp, library)
-        item_fit, items, crafts, hits = _gear_fit(entry, comp, finished, parts, recipes, core_items=core_items)
+        carry, tank, core_items, early_holders, early_units, carry_items, carry_damage = _role_anchors(
+            entry, comp, library,
+        )
+        item_fit, items, crafts, hits, carry_craftable = _gear_fit(
+            entry, comp, finished, parts, recipes, core_items=core_items,
+            carry_items=carry_items, carry_damage=carry_damage,
+        )
         shared = [name for name in entry["traits"] if name in traits]
         trait_fit = sum(traits[name] for name in shared) / max(3, len(traits))
         roster = list(dict.fromkeys(unit["id"] for unit in entry["units"]))
@@ -359,10 +485,10 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5, o
                 + 0.010 * sum(1 for u in shop_hits if u not in (carry, tank))
             )
             unit_fit = min(1.0, points / denom + shop_bonus)
-            fit = (.35 * item_fit + trait_weight * trait_fit + .40 * unit_fit) / (.75 + trait_weight)
+            fit = (.30 * item_fit + trait_weight * trait_fit + .45 * unit_fit) / (.75 + trait_weight)
             badge = f"{len(items)}成装·{len(shared)}羁绊·{len(matched) + len(matched_early)}英雄"
         else:
-            # Recap panel hidden: keep gear (58%) & traits (38%) dominant; restrain shop (4%) to Carry/Tank hits
+            # Recap panel hidden: keep traits & gear balanced; give carry/tank shop hits meaningful weight
             shop_pts = (
                 (0.55 if carry and carry in shop else 0.0)
                 + (0.40 if tank and tank in shop else 0.0)
@@ -370,26 +496,78 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5, o
                 + 0.14 * sum(1 for u in shop_hits if u not in (carry, tank))
             )
             shop_fit = min(1.0, shop_pts)
-            t_w = .38 if trait_weight else 0
-            fit = (.58 * item_fit + t_w * trait_fit + .04 * shop_fit) / (.62 + t_w)
+            t_w = .46 if trait_weight else 0
+            fit = (.44 * item_fit + t_w * trait_fit + .10 * shop_fit) / (.54 + t_w)
             badge = f"{len(items)}成装·{len(shared)}羁绊" + (f"·商店{len(shop_hits)}" if shop_hits else "")
+
+        # Anchor guards: never push a 0-card comp (especially a reroll comp) to the top purely from components.
+        has_board_evidence = bool(len(board) >= 2 or active >= 1)
+        matched_total = len(matched) + len(matched_early)
+        carry_seen = bool(carry and (carry in board or carry in shop))
+        tank_seen = bool(tank and (tank in board or tank in shop))
+        pace_lbl = str(entry.get("pace_badge") or "")
+        level_lbl = str(entry.get("levelling") or "")
+        is_low_reroll = pace_lbl in ("5级赌狗", "6级赌狗") or level_lbl in ("lvl 5", "lvl 6")
+        is_mid_reroll = pace_lbl == "7级赌狗" or level_lbl == "lvl 7"
+        if has_board_evidence and matched_total == 0 and not shared and not carry_seen:
+            fit *= .55
+        if is_low_reroll and not carry_seen and matched_total < 2:
+            # Low-cost reroll comps require seeing the core carry or at least 2 roster/early cards.
+            fit *= .48 if matched_total == 0 else .72
+        elif is_mid_reroll and not carry_seen and matched_total == 0 and not tank_seen:
+            fit *= .62
         strength = strengths[key]
         req_augs = set((entry["special_condition"] or comp).get("required_augments", ()))
         rec_augs = set(comp.get("recommended_augments", ()))
         matched_req_augs = sorted(req_augs & augments)
         matched_rec_augs = sorted((rec_augs & augments) - req_augs)
         aug_bonus = (0.28 if matched_req_augs else 0.0) + min(0.12, 0.06 * len(matched_rec_augs))
-        effective_fit = min(1.0, fit + aug_bonus)
+        # Dynamic owned-augment synergy (trait emblems, reroll pace, fast-8/9 econ, AD/AP bias)
+        aug_synergy_reasons = []
+        aug_synergy_pts = 0.0
+        is_fast_comp = pace_lbl in ("速8", "速9") or level_lbl in ("fast 8", "fast 9")
+        entry_trait_set = set(entry.get("traits") or ())
+        for aid, af in aug_features.items():
+            if aid in req_augs or aid in rec_augs:
+                continue
+            tags_a = af.get("tags") or set()
+            pure_econ_a = ("econ" in tags_a) and not (tags_a & {"combat", "items", "trait"})
+            if af.get("is_trait_specific") and any(t in entry_trait_set for t in af.get("linked_traits") or ()):
+                aug_synergy_pts += 0.15
+                aug_synergy_reasons.append(f"已选强化「{af['name']}」契合羁绊")
+            elif af.get("pace_bias") == "reroll" and (is_low_reroll or is_mid_reroll):
+                aug_synergy_pts += 0.10
+                aug_synergy_reasons.append(f"已选「{af['name']}」利好赌狗追三")
+            elif (af.get("pace_bias") == "fast_level" or pure_econ_a) and is_fast_comp:
+                aug_synergy_pts += 0.08
+                aug_synergy_reasons.append(f"已选「{af['name']}」利好运营上高费")
+            elif af.get("damage_bias") in ("ad", "ap") and af.get("damage_bias") == carry_damage:
+                aug_synergy_pts += 0.06
+        matched_emblems = [e for e in held_emblems if e["trait_name"] in entry_trait_set]
+        emblem_bonus = min(0.26, 0.18 * len(matched_emblems))
+        effective_fit = min(1.0, fit + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus)
         score = round(100 * (.85 * effective_fit + .15 * strength), 4)
+        # Never let baseline win-rate strength float a 0-card reroll comp into Top 3 without seeing its carry.
+        if is_low_reroll and not carry_seen and matched_total == 0:
+            score = round(score * .80, 4)
+        elif is_mid_reroll and not carry_seen and matched_total == 0 and not tank_seen:
+            score = round(score * .88, 4)
         reasons = []
+        if matched_emblems:
+            reasons.append("已持有 " + "、".join(e["item_name"] for e in matched_emblems[:2]) + " · 直通高羁绊变阵")
+        if carry_craftable:
+            reasons.append("可直合主C核心装 " + names(carry_craftable[:2]))
         if matched_req_augs:
             reasons.append("已选专属强化 " + names(matched_req_augs))
         if matched_rec_augs:
             reasons.append("已选推荐强化 " + names(matched_rec_augs))
+        for sr in aug_synergy_reasons[:2]:
+            reasons.append(sr)
         if items:
             reasons.append("成装契合 " + names(items))
         if hits:
-            reasons.append(f"可用散件 {hits} 件" + ("，可合成选项有 " + names(crafts) if crafts else ""))
+            other_crafts = [item for item in crafts if item not in carry_craftable[:2]]
+            reasons.append(f"可用散件 {hits} 件" + ("，可合成选项有 " + names(other_crafts) if other_crafts else ""))
         if shared:
             reasons.append("羁绊契合 " + "、".join(name if traits[name] == 1 else name + "（未激活）"
                                              for name in shared))
@@ -425,6 +603,7 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5, o
             "win_rate": float(win_val) if type(win_val) in (int, float) else -1.0,
             "strength": float(strength),
             "matched_items": items, "craftable_items": crafts, "component_hits": hits,
+            "carry_craftable": carry_craftable,
             "matched_traits": shared, "matched_units": matched, "matched_early": matched_early,
             "shop_hits": shop_hits,
             "matched_augments": matched_req_augs + matched_rec_augs,
@@ -445,7 +624,9 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5, o
             overlap = len(r_set & a_set)
             min_len = max(1, min(len(r_set), len(a_set)))
             same_carry = bool(row["primary"] and row["primary"] == anchor["primary"])
-            high_overlap = overlap >= 5 or (overlap / min_len >= 0.65 and overlap >= 4)
+            high_overlap = overlap >= 6 or (same_carry and overlap >= 4) or (
+                not row["primary"] and overlap / min_len >= 0.70 and overlap >= 5
+            )
             if same_carry or high_overlap:
                 cluster.append(row)
                 placed = True
@@ -456,9 +637,9 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5, o
     deduped = []
     for cluster in clusters:
         best_score = cluster[0]["score"]
-        # Within the same archetype cluster (same main carry or high roster overlap),
-        # keep the highest win-rate variant as the single canonical recommendation.
-        viable = [c for c in cluster if best_score - c["score"] <= 25.0] or [cluster[0]]
+        # Within the same archetype cluster (same main carry or near-identical roster),
+        # keep the highest win-rate variant among similarly fitting options.
+        viable = [c for c in cluster if best_score - c["score"] <= 4.5] or [cluster[0]]
         winner = max(viable, key=lambda c: (c["strength"], c["win_rate"], c["score"]))
         # Preserve the cluster's best board-fit score for ordering across distinct archetypes
         deduped.append({**winner, "_cluster_score": best_score})
