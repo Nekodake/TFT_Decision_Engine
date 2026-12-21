@@ -39,6 +39,7 @@ DEFAULT_OVERLAY_PREFS = {
     "show_slam_hint": True,
     "show_pacing_hint": True,
     "recording_mode": False,
+    "welcome_seen": False,
 }
 _BOOL_PREF_KEYS = (
     "collapsed",
@@ -59,6 +60,7 @@ _BOOL_PREF_KEYS = (
     "show_slam_hint",
     "show_pacing_hint",
     "recording_mode",
+    "welcome_seen",
 )
 
 
@@ -946,8 +948,10 @@ def early_transition_policy(scan, details, *, units=None, carry_id=None, tank_id
     return all_early, bool(stage_num is not None and stage_num <= 3)
 
 
+_OPENER_TRUE_DAMAGE_ANCHORS = frozenset({"DA_Senna19", "DA_Ekko19"})
+_OPENER_TRUE_DAMAGE_LOW = frozenset({"DA_Kennen19", "DA_Qiyana19"})
 _OPENER_ECONOMY = {
-    "DA_Kennen19": "真伤收菜", "DA_Qiyana19": "真伤收菜", "DA_Illaoi19": "大触掉钱",
+    "DA_Illaoi19": "大触掉钱",
 }
 _OPENER_FRONTLINE = {
     "DA_Taric19", "DA_Lillia19", "DA_Nasus19", "DA_Gragas19", "DA_Annie19", "DA_Jax19", "DA_Olaf19",
@@ -1023,18 +1027,27 @@ def build_stage1_opener_guide(scan, catalog, *, top_comps=None, slams=None, pref
         if uid and isinstance(cnt, int) and cnt > 0
     }
     champions = catalog.entities["champions"]
+    has_td_anchor = bool((board | set(bought_counts) | set(shop)) & _OPENER_TRUE_DAMAGE_ANCHORS)
     slots, frontline = [], []
     for idx, uid in enumerate(shop):
         unit = champions.get(uid, {})
-        if not uid or unit.get("cost", unit.get("tier")) not in (1, 2):
+        if not uid:
             continue
+        cost = unit.get("cost", unit.get("tier"))
         slot = {"slot": idx, "id": uid, "name": catalog.name(uid)}
+        if cost == 3:
+            if allow_econ and uid in _OPENER_TRUE_DAMAGE_ANCHORS:
+                slots.append({**slot, "priority": True, "style": "econ", "tag": "真伤收菜"})
+            continue
+        if cost not in (1, 2):
+            continue
         owned_n = max(bought_counts.get(uid, 0), 1 if uid in board else 0)
         if allow_pair and owned_n < 3 and (counts[uid] >= 2 or owned_n >= 1):
             is_two_star = (owned_n == 2) or (owned_n == 1 and counts[uid] >= 2) or (counts[uid] >= 3)
             slots.append({**slot, "priority": True, "style": "pair", "tag": "★ 合二星" if is_two_star else "★ 对子"})
-        elif allow_econ and uid in _OPENER_ECONOMY:
-            slots.append({**slot, "priority": True, "style": "econ", "tag": _OPENER_ECONOMY[uid]})
+        elif allow_econ and (uid in _OPENER_ECONOMY or (has_td_anchor and uid in _OPENER_TRUE_DAMAGE_LOW)):
+            tag = _OPENER_ECONOMY.get(uid, "真伤收菜")
+            slots.append({**slot, "priority": True, "style": "econ", "tag": tag})
         elif allow_holder and uid in holders:
             slots.append({**slot, "priority": False, "style": "holder", "tag": holder_tag})
         elif allow_frontline and uid in _OPENER_FRONTLINE:

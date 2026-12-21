@@ -538,7 +538,15 @@ class QtQuickLookupPanel(QWidget):
             pool = self.library.entries(self.goal(), query, show_all, self.owned_components or None, limit=None)
             by_id = self.direction_result["by_id"]
             if show_all or query.strip():
-                ordered = sorted(pool, key=lambda r: (r["id"] not in by_id, -(by_id.get(r["id"], {}).get("score", -1))))
+                ordered = sorted(
+                    pool,
+                    key=lambda r: (
+                        r["id"] not in by_id,
+                        -(by_id.get(r["id"], {}).get("fit_pct", -1)),
+                        by_id.get(r["id"], {}).get("avg_placement", 9.0),
+                        -(by_id.get(r["id"], {}).get("score", -1)),
+                    ),
+                )
             else:
                 dedup_order = {cid: idx for idx, cid in enumerate(self.direction_result.get("deduped_ids") or [])}
                 ordered = sorted([r for r in pool if r["id"] in dedup_order], key=lambda r: dedup_order[r["id"]])[:15]

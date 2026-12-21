@@ -546,12 +546,15 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
         matched_emblems = [e for e in held_emblems if e["trait_name"] in entry_trait_set]
         emblem_bonus = min(0.26, 0.18 * len(matched_emblems))
         effective_fit = min(1.0, fit + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus)
-        score = round(100 * (.85 * effective_fit + .15 * strength), 4)
-        # Never let baseline win-rate strength float a 0-card reroll comp into Top 3 without seeing its carry.
+        # Never let a 0-card reroll comp float into Top 3 without seeing its core carry.
         if is_low_reroll and not carry_seen and matched_total == 0:
-            score = round(score * .80, 4)
+            effective_fit = round(effective_fit * .80, 6)
         elif is_mid_reroll and not carry_seen and matched_total == 0 and not tank_seen:
-            score = round(score * .88, 4)
+            effective_fit = round(effective_fit * .88, 6)
+        avg_val = entry["stats"].get("avg") if isinstance(entry.get("stats"), dict) else None
+        avg_placement = float(avg_val) if type(avg_val) in (int, float) else 9.0
+        avg_tie = max(0.0, min(1.0, (8.0 - avg_placement) / 5.0)) if avg_placement < 9.0 else float(strength)
+        score = round(100.0 * effective_fit + 0.40 * avg_tie + 0.05 * float(strength), 4)
         reasons = []
         if matched_emblems:
             reasons.append("已持有 " + "、".join(e["item_name"] for e in matched_emblems[:2]) + " · 直通高羁绊变阵")
@@ -601,6 +604,7 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             "tank": tank,
             "roster": roster,
             "win_rate": float(win_val) if type(win_val) in (int, float) else -1.0,
+            "avg_placement": avg_placement,
             "strength": float(strength),
             "matched_items": items, "craftable_items": crafts, "component_hits": hits,
             "carry_craftable": carry_craftable,
@@ -610,7 +614,8 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             "missing_units": [unit for unit in roster if unit not in board], "reasons": reasons,
         })
 
-    ranked.sort(key=lambda row: -row["score"])
+    # Primary: board fit (fit_pct desc); tie-breaker when fit_pct is equal: lower average placement first!
+    ranked.sort(key=lambda row: (-row["fit_pct"], row["avg_placement"], -row["strength"], -row["score"]))
 
     # Deduplicate closely related variants (same main carry or >=5 shared units / >=65% overlap),
     # keeping ONLY the highest win-rate (or strongest) representative per archetype cluster.
@@ -637,14 +642,16 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
     deduped = []
     for cluster in clusters:
         best_score = cluster[0]["score"]
+        best_fit_pct = cluster[0]["fit_pct"]
         # Within the same archetype cluster (same main carry or near-identical roster),
         # keep the highest win-rate variant among similarly fitting options.
         viable = [c for c in cluster if best_score - c["score"] <= 4.5] or [cluster[0]]
         winner = max(viable, key=lambda c: (c["strength"], c["win_rate"], c["score"]))
-        # Preserve the cluster's best board-fit score for ordering across distinct archetypes
-        deduped.append({**winner, "_cluster_score": best_score})
-    deduped.sort(key=lambda row: (-row["_cluster_score"], -row["strength"], -row["score"]))
+        # Preserve the cluster's best board-fit pct for ordering across distinct archetypes
+        deduped.append({**winner, "_cluster_fit_pct": best_fit_pct, "_cluster_score": best_score})
+    deduped.sort(key=lambda row: (-row["_cluster_fit_pct"], row["avg_placement"], -row["strength"], -row["_cluster_score"]))
     for row in deduped:
+        row.pop("_cluster_fit_pct", None)
         row.pop("_cluster_score", None)
 
     if early:

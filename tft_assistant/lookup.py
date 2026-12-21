@@ -42,6 +42,151 @@ _FAST_LEVEL_AUG_WORDS = (
     "志存高远", "四之力",
 )
 
+# Special pre-condition tables for "独自升级" (DA_SoloLeveling):
+# Grants +525 HP, +80% Durability (5x EHP on HP/shields/heals), +150% AS, +50 AD/AP, +30% Amp, +20% Omnivamp.
+_SOLO_3COST_T0 = frozenset({"DA_Briar19", "DA_Swain19"})
+_SOLO_3COST_T1 = frozenset({"DA_Viego19"})
+_SOLO_2COST_T0 = frozenset({"DA_Jax19", "DA_Renekton19"})
+_SOLO_2COST_T1 = frozenset({"DA_Nasus19", "DA_Gragas19", "DA_Qiyana19", "DA_Camille19"})
+_SOLO_1COST_2STAR_T0 = frozenset({"DA_Olaf19", "DA_Sett19"})
+_SOLO_1COST_2STAR_T1 = frozenset({"DA_Elise19", "DA_Kayn19", "DA_Katarina19"})
+_SOLO_T0_ITEMS = (
+    "DA_Bloodthirster", "DA_SteraksGage", "DA_TitansResolve",
+    "DA_WarmogsArmor", "DA_SpiritVisage", "DA_SunfireCape", "DA_IonicSpark",
+)
+_SOLO_T1_ITEMS = (
+    "DA_HandOfJustice", "DA_HextechGunblade", "DA_Quicksilver", "DA_GargoyleStoneplate",
+)
+
+
+def _evaluate_solo_leveling(catalog, scan, profile=None):
+    """Evaluate 2-1 pre-conditions for '独自升级' (DA_SoloLeveling) from live units, items & comp pace."""
+    delta = 0.0
+    reasons = []
+    short_notes = []
+    has_conflict = False
+
+    if profile and profile.get("pace") == "low_reroll":
+        delta -= 0.85
+        has_conflict = True
+        reasons.append("⚠ 与低费赌狗冲突：击杀给大量经验会强行推高人口，冲没 4~5 级追三概率窗口")
+        short_notes.append("⚠与低费赌狗冲突")
+
+    if not isinstance(scan, dict):
+        if not reasons:
+            reasons.append("需满足强单兵（贝蕾亚/斯维因/贾克斯/雷克顿/2★奥拉夫）+ 护盾/血量/续航装才建议拿")
+            short_notes.append("看单兵与血量/续航装")
+        return delta, reasons, short_notes, (None if not has_conflict else "条件不足"), (None if not has_conflict else "warn")
+
+    # Collect unit star levels across board recap, stabilized unit_stars, and Stage 1 bench tracker
+    unit_stars = {}
+    for uid, st in (scan.get("unit_stars") or {}).items():
+        if uid and isinstance(st, int) and st >= 1:
+            unit_stars[uid] = max(unit_stars.get(uid, 0), st)
+    for row in (scan.get("recap_units") or ()):
+        if isinstance(row, dict) and row.get("id"):
+            uid = row["id"]
+            st = row.get("stars") if row.get("stars_known") and isinstance(row.get("stars"), int) else 1
+            unit_stars[uid] = max(unit_stars.get(uid, 0), st)
+    for uid, cnt in (scan.get("stage1_owned_counts") or {}).items():
+        if uid and isinstance(cnt, int) and cnt >= 1:
+            inferred_star = 2 if cnt >= 3 else 1
+            unit_stars[uid] = max(unit_stars.get(uid, 0), inferred_star)
+    shop_ids = {u for u in (scan.get("shop_units") or ()) if u}
+    has_unit_evidence = bool(unit_stars or shop_ids)
+
+    # 1. Carrier quality check
+    best_unit = None
+    best_tier = 0  # 3 = S-tier owned, 2 = A-tier owned/shop, 1 = backup
+    best_desc = ""
+    for uid, st in unit_stars.items():
+        nm = catalog.name(uid)
+        if uid in _SOLO_3COST_T0:
+            if best_tier < 3:
+                best_tier, best_unit, best_desc = 3, uid, f"{st}★{nm}(T0单挑王)"
+        elif uid in (_SOLO_2COST_T0 | _SOLO_2COST_T1 | _SOLO_3COST_T1) and st >= 2:
+            if best_tier < 3:
+                best_tier, best_unit, best_desc = 3, uid, f"2★{nm}(T0单挑王)"
+        elif uid in (_SOLO_1COST_2STAR_T0 | _SOLO_1COST_2STAR_T1) and st >= 2:
+            tier = 3 if uid in _SOLO_1COST_2STAR_T0 else 2
+            if best_tier < tier:
+                best_tier, best_unit, best_desc = tier, uid, f"2★{nm}"
+        elif uid in (_SOLO_3COST_T1 | _SOLO_2COST_T0 | _SOLO_2COST_T1):
+            if best_tier < 2:
+                best_tier, best_unit, best_desc = 2, uid, f"1★{nm}"
+    if best_tier < 2:
+        for uid in shop_ids:
+            if uid in (_SOLO_3COST_T0 | _SOLO_2COST_T0):
+                best_tier, best_unit, best_desc = 2, uid, f"商店可买{catalog.name(uid)}"
+                break
+
+    if best_tier >= 3:
+        delta += 0.65
+        reasons.append(f"★ 单挑卡天胡：已有「{best_desc}」，吃满 80% 减伤与 +150% 攻速易打 5 连胜吃经验")
+        short_notes.append(f"单挑王{best_desc}")
+    elif best_tier == 2:
+        delta += 0.30
+        reasons.append(f"可用单挑卡：「{best_desc}」，建议配 1 件血量/护盾/续航装稳过 2-5~2-6")
+        short_notes.append(f"可用{best_desc}")
+    elif has_unit_evidence:
+        delta -= 0.55
+        reasons.append("⚠ 缺强力单挑卡：未检测到贝蕾亚/斯维因/贾克斯/雷克顿或 2★奥拉夫/瑟提，强拿易 5 连败")
+        short_notes.append("⚠缺强单挑卡")
+
+    # 2. Item synergy check (owned completed OR immediately craftable from bench components)
+    recipes = (catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes", {})
+    parts = Counter(scan.get("inventory_components") or {})
+    held_finished = {
+        base_item_id(x) for x in (
+            list(scan.get("equipped_items") or [])
+            + list(scan.get("bench_equipped_items") or [])
+            + list(scan.get("inventory_items") or [])
+            + list(scan.get("manual_owned_items") or [])
+        )
+        if x and "Component_" not in str(x)
+    }
+    has_item_evidence = bool(parts.total() >= 2 or held_finished)
+
+    def _find_ready_item(pool):
+        for iid in pool:
+            if iid in held_finished:
+                return iid, "已有"
+        for iid in pool:
+            rec = recipes.get(iid) or []
+            if len(rec) == 2 and Counter(rec) <= parts:
+                return iid, "可直合"
+        return None, ""
+
+    t0_item, t0_how = _find_ready_item(_SOLO_T0_ITEMS)
+    t1_item, t1_how = _find_ready_item(_SOLO_T1_ITEMS) if not t0_item else (None, "")
+    if t0_item:
+        inm = catalog.name(t0_item)
+        delta += 0.45
+        reasons.append(f"★ 装备极配：{t0_how}「{inm}」（血量/护盾/回复受 80% 减伤 5 倍放大，后期零浪费）")
+        short_notes.append(f"{t0_how}{inm}")
+    elif t1_item:
+        inm = catalog.name(t1_item)
+        delta += 0.20
+        reasons.append(f"装备可用：{t1_how}「{inm}」补足单兵续航或免控")
+        short_notes.append(f"{t1_how}{inm}")
+    elif has_item_evidence:
+        delta -= 0.35
+        reasons.append("⚠ 装备偏脆/不搭：现有散件合不出饮血/血手/泰坦/狂徒/振奋/日炎/离子，2-5 易断连胜")
+        short_notes.append("⚠缺血量/续航装")
+
+    if not has_unit_evidence and not has_item_evidence and not has_conflict:
+        reasons.append("需有强单挑卡（贝蕾亚/斯维因/贾克斯/雷克顿/2★奥拉夫）+ 血量/护盾/续航装才建议拿")
+        short_notes.append("看单兵与血量/续航装")
+
+    fit_tag, fit_tone = None, None
+    if has_conflict or delta <= -0.45:
+        fit_tag, fit_tone = "慎拿·条件不足", "warn"
+    elif delta >= 0.75:
+        fit_tag, fit_tone = "天胡可拿", "gold"
+    elif delta >= 0.25:
+        fit_tag, fit_tone = "条件达标", "good"
+    return round(delta, 2), reasons, short_notes, fit_tag, fit_tone
+
 
 def _augment_tags(catalog, augment_id):
     raw_tiers = ((catalog.pack.get("raw") or {}).get("tiers") or {})
@@ -296,7 +441,7 @@ def _analyze_augment(catalog, augment_id):
     }
 
 
-def score_augment_for_comp(catalog, augment_id, profile, *, stage=None, owned_augments=None, unlocks=None):
+def score_augment_for_comp(catalog, augment_id, profile, *, stage=None, owned_augments=None, unlocks=None, scan=None):
     """Compute transparent comp-aware score adjustment, fit tag, and concise Chinese reasons."""
     feat = _analyze_augment(catalog, augment_id)
     delta = 0.0
@@ -304,6 +449,14 @@ def score_augment_for_comp(catalog, augment_id, profile, *, stage=None, owned_au
     short_notes = []
     tags = feat["tags"]
     pure_econ = ("econ" in tags) and not (tags & {"combat", "items", "trait"})
+
+    # Special pre-condition rule: "独自升级" (DA_SoloLeveling) checks 2-1 carrier + craftable tank/sustain items + low-reroll conflict
+    solo_tag, solo_tone = None, None
+    if augment_id == "DA_SoloLeveling":
+        s_delta, s_reasons, s_notes, solo_tag, solo_tone = _evaluate_solo_leveling(catalog, scan, profile)
+        delta += s_delta
+        reasons.extend(s_reasons)
+        short_notes.extend(s_notes)
 
     if profile:
         related = augment_id in profile["preferred"]
@@ -454,8 +607,8 @@ def score_augment_for_comp(catalog, augment_id, profile, *, stage=None, owned_au
                     short_notes.append("补足经济")
 
     delta = round(max(-2.2, min(2.2, delta)), 2)
-    fit_tag, fit_tone = None, None
-    if profile:
+    fit_tag, fit_tone = solo_tag, solo_tone
+    if profile and fit_tag is None:
         if augment_id in profile["required"]:
             fit_tag, fit_tone = "核心必拿", "gold"
         elif delta >= 0.80:
@@ -562,8 +715,8 @@ def augment_search(catalog, query="", stage=None, target=None, limit=120, *,
         rating = augment_rating(catalog, identifier, stage)
         base = tier_map.get(rating.get("tier"), 0.0)
         adj = score_augment_for_comp(
-            catalog, identifier, profile, stage=stage, owned_augments=owned_augments,
-        ) if (profile or owned_augments) else {"delta": 0.0, "fit_tag": None, "fit_tone": None, "fit_summary": None, "reasons": []}
+            catalog, identifier, profile, stage=stage, owned_augments=owned_augments, scan=scan,
+        ) if (profile or owned_augments or scan) else {"delta": 0.0, "fit_tag": None, "fit_tone": None, "fit_summary": None, "reasons": []}
         rows.append({
             "id": identifier,
             "name": entry["name"],
@@ -649,7 +802,7 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
         unlocks = hero_augment_unlock(catalog, identifier)
         adj = score_augment_for_comp(
             catalog, identifier, profile,
-            stage=stage, owned_augments=owned_augments, unlocks=unlocks,
+            stage=stage, owned_augments=owned_augments, unlocks=unlocks, scan=scan,
         )
         reasons = [
             f"{rating['provider']} {rating['tier']}级（{rating.get('stage') or '通用'}）"

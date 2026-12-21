@@ -416,6 +416,8 @@ class QtSchemeBTests(unittest.TestCase):
 
         # 1. Stage transition detector: new match vs normal progression
         self.assertTrue(is_new_match_transition({"stage": "5-2", "level": 8}, {"stage": "1-3", "level": 2}))
+        self.assertTrue(is_new_match_transition({"stage": "2-4", "level": 5}, {"stage": "1-1", "level": 1}))
+        self.assertTrue(is_new_match_transition({"stage": "3-2", "level": 6}, {"stage": None, "level": 2}))
         self.assertTrue(is_new_match_transition({"stage": "4-1", "level": 7}, {"stage": "2-1", "level": 4}))
         self.assertFalse(is_new_match_transition({"stage": "3-5", "level": 6}, {"stage": "3-6", "level": 6}))
         self.assertFalse(is_new_match_transition({"stage": "2-5", "level": 5}, {"stage": "2-6", "level": 5}))
@@ -473,6 +475,27 @@ class QtSchemeBTests(unittest.TestCase):
                 self.assertIsNone(win.state.target_comp)
                 self.assertEqual(win.owned_augments, [])
                 self.assertEqual(win.last_board_scan.get("stage"), "1-2")
+
+                # New TFT game window handle (HWND change) immediately unlocks previous match's locked comp
+                win.set_target_comp(first_comp)
+                win._last_game_hwnd = 11111
+                win._handle_game_window_change(22222)
+                self.assertIsNone(win.state.target_comp)
+                self.assertEqual(win._last_game_hwnd, 22222)
+
+                # Returning from post-game lobby gap into Stage 1-1 also unlocks previous locked comp
+                win.set_target_comp(first_comp)
+                win._saw_lobby_gap = True
+                win._apply_board_scan(
+                    {
+                        "stage": "1-1", "level": 1, "gold": 0,
+                        "traits": [], "equipped_items": [], "inventory_items": [],
+                        "inventory_components": {}, "recap_units": [], "shop_units": [None] * 5,
+                        "elapsed_ms": 80.0,
+                    },
+                    cat, restore=False, trigger="auto",
+                )
+                self.assertIsNone(win.state.target_comp)
 
                 # Clicking overlay "重置" restores clean initial non-structured state & unpins popup
                 win.overlay.detail_pinned = True
@@ -1159,13 +1182,43 @@ class QtSchemeBTests(unittest.TestCase):
         )
         self.assertIn("德莱文", with_board["candidates"][0]["name"])
 
+        # Equal board fit (e.g. empty board all at 0%) must sort by lower average placement (avg_placement asc)
+        empty_rec = recommend_directions({"stage": "1-1"}, cat, source="metatft", goal="win", limit=5)
+        cands_0 = [c for c in empty_rec["candidates"] if c["fit_pct"] == 0]
+        self.assertGreaterEqual(len(cands_0), 3)
+        avgs = [c["avg_placement"] for c in cands_0]
+        self.assertEqual(avgs, sorted(avgs))
+
     def test_stage1_opener_payload_and_shop_priority(self):
         from tft_assistant.data import DataStore
         from tft_assistant.overlay_model import build_overlay_payload, build_stage1_opener_guide
 
         cat = DataStore().load()
+        # Without Senna or Ekko, Kennen/Qiyana must NOT highlight as 真伤收菜 (Illaoi still highlights as 大触掉钱)
+        scan_no_td = {
+            "stage": "1-3",
+            "inventory_components": {"DA_Component_RecurveBow": 1, "DA_Component_NeedlesslyLargeRod": 1},
+            "shop_units": ["DA_Kennen19", "DA_Qiyana19", "DA_Illaoi19", "DA_Ashe19", None],
+        }
+        no_td = build_overlay_payload(scan_no_td, cat)
+        no_td_slots = {s["id"]: s for s in no_td["shop_highlight_slots"]}
+        self.assertNotIn("DA_Kennen19", no_td_slots)
+        self.assertNotIn("DA_Qiyana19", no_td_slots)
+        self.assertEqual(no_td_slots["DA_Illaoi19"]["tag"], "大触掉钱")
+
+        # When Ekko is dealt/in shop, True Damage cashout highlights activate (including Ekko/Kennen/Qiyana)
+        ekko_g = build_stage1_opener_guide(
+            {"stage": "1-3", "recap_units": [{"id": "DA_Ekko19"}],
+             "shop_units": ["DA_Kennen19", "DA_Qiyana19", None, None, None]},
+            cat,
+        )
+        self.assertEqual({s["id"]: s["tag"] for s in ekko_g["shop_slots"]},
+                         {"DA_Kennen19": "真伤收菜", "DA_Qiyana19": "真伤收菜"})
+
+        # With Senna on board, Qiyana highlights as 真伤收菜 alongside pairs, Illaoi & AD holder
         scan = {
             "stage": "1-3",
+            "recap_units": [{"id": "DA_Senna19"}],
             "inventory_components": {"DA_Component_RecurveBow": 1, "DA_Component_NeedlesslyLargeRod": 1},
             "shop_units": ["DA_Kennen19", "DA_Kennen19", "DA_Qiyana19", "DA_Illaoi19", "DA_Ashe19"],
         }
@@ -1290,8 +1343,10 @@ class QtSchemeBTests(unittest.TestCase):
                 tags_by_uid = {s["id"]: s["tag"] for s in g_bench["shop_slots"]}
                 self.assertEqual(tags_by_uid.get("DA_Lillia19"), "★ 对子")
                 self.assertEqual(tags_by_uid.get("DA_Elise19"), "★ 合二星")
-                # Entering Stage 2-1 automatically clears Stage 1 bought-card tracker
+                # Stage 2-1 retains Stage 1 bought-card counts for 2-1 augment checks (e.g. Solo Leveling); Stage 2-2 clears it
                 win._track_stage1_shop_purchases("2-1", ["DA_Gnar19", None, None, None, None])
+                self.assertEqual(win.stage1_bought_counts.get("DA_Elise19"), 2)
+                win._track_stage1_shop_purchases("2-2", ["DA_Gnar19", None, None, None, None])
                 self.assertEqual(win.stage1_bought_counts, {})
 
                 # Stage 1 auto_tick fires at 3.0s interval instead of 5.0s
@@ -1479,6 +1534,79 @@ class QtSchemeBTests(unittest.TestCase):
                 # Now prio_uid is 3★ and non3_uid is latched 2★ -> BOTH stop highlighting!
                 s_done = _shop_highlight_slots(f2, draven_roster, draven_3s, cat)
                 self.assertEqual(s_done, [])
+
+                # 22) Special pre-condition evaluator for "独自升级" (DA_SoloLeveling)
+                from tft_assistant.lookup import compare_augments
+
+                # Case A: 2-1 Briar + Bloodthirster craftable (BF Sword + Cloak) -> 天胡可拿 (+1.10)
+                solo_good = compare_augments(
+                    cat, ["DA_SoloLeveling", "DA_SoloPlate", ""], stage="2-1",
+                    scan={
+                        "stage": "2-1",
+                        "recap_units": [{"id": "DA_Briar19", "stars": 1, "stars_known": True}],
+                        "inventory_components": {"DA_Component_BFSword": 1, "DA_Component_NegatronCloak": 1},
+                        "equipped_items": [], "inventory_items": [], "shop_units": [],
+                    },
+                )
+                row_good = next(r for r in solo_good["choices"] if r.get("id") == "DA_SoloLeveling")
+                self.assertEqual(row_good["fit_tag"], "天胡可拿")
+                self.assertEqual(row_good["fit_tone"], "gold")
+                self.assertGreaterEqual(row_good["comp_delta"], 1.0)
+                self.assertTrue(any("贝蕾亚" in txt for txt in row_good["reasons"]))
+                self.assertTrue(any("饮血剑" in txt for txt in row_good["reasons"]))
+
+                # Case B: 2-1 2★ Olaf (via Stage 1 bench 3 copies) + Warmog (2x Belt) -> 天胡可拿
+                solo_olaf = compare_augments(
+                    cat, ["DA_SoloLeveling", "DA_SoloPlate", ""], stage="2-1",
+                    scan={
+                        "stage": "2-1",
+                        "recap_units": [],
+                        "stage1_owned_counts": {"DA_Olaf19": 3},
+                        "inventory_components": {"DA_Component_GiantsBelt": 2},
+                        "equipped_items": [], "inventory_items": [], "shop_units": [],
+                    },
+                )
+                row_olaf = next(r for r in solo_olaf["choices"] if r.get("id") == "DA_SoloLeveling")
+                self.assertEqual(row_olaf["fit_tag"], "天胡可拿")
+                self.assertTrue(any("奥拉夫" in txt for txt in row_olaf["reasons"]))
+
+                # Case C: 2-1 weak 1-star ranged unit + pure AP/crit components -> 慎拿·条件不足
+                solo_bad = compare_augments(
+                    cat, ["DA_SoloLeveling", "DA_SoloPlate", ""], stage="2-1",
+                    scan={
+                        "stage": "2-1",
+                        "recap_units": [{"id": "DA_Varus19", "stars": 1, "stars_known": True}],
+                        "inventory_components": {"DA_Component_NeedlesslyLargeRod": 1, "DA_Component_SparringGloves": 1},
+                        "equipped_items": [], "inventory_items": [], "shop_units": ["DA_Zoe19", None, None, None, None],
+                    },
+                )
+                row_bad = next(r for r in solo_bad["choices"] if r.get("id") == "DA_SoloLeveling")
+                self.assertEqual(row_bad["fit_tag"], "慎拿·条件不足")
+                self.assertEqual(row_bad["fit_tone"], "warn")
+                self.assertLessEqual(row_bad["comp_delta"], -0.8)
+
+                # 23) Version comparison, silent release update badge, Welcome Guide & Diagnostics feedback dialog
+                from tft_assistant import APP_VERSION, is_newer_version, parse_version_tuple
+                from tft_assistant.qt_ui.dialogs import QtWelcomeGuideDialog
+
+                self.assertEqual(parse_version_tuple("v1.2.3"), (1, 2, 3))
+                self.assertTrue(is_newer_version("v1.2.0", "1.1.0"))
+                self.assertFalse(is_newer_version("v1.1.0", "1.1.0"))
+                self.assertFalse(is_newer_version("v1.0.9", "1.1.0"))
+                self.assertTrue(APP_VERSION.startswith("1."))
+
+                self.assertTrue(win.update_badge_btn.isHidden())
+                win.release_check_results.put({"tag": "v1.9.0", "url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/latest"})
+                win.drain_release_check()
+                self.assertFalse(win.update_badge_btn.isHidden())
+                self.assertIn("v1.9.0", win.update_badge_btn.text())
+
+                wdlg = QtWelcomeGuideDialog(win)
+                self.qapp.processEvents()
+                wdlg.close()
+                ddlg = QtDiagnosticsDialog(win)
+                self.qapp.processEvents()
+                ddlg.close()
             finally:
                 win.close()
                 self.qapp.processEvents()

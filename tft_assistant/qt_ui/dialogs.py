@@ -2,14 +2,14 @@
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QScrollArea, QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import diagnostics as debug
+from .. import APP_VERSION, ISSUES_URL, RELEASES_URL, diagnostics as debug
 from ..comp_library import CompLibrary
 from ..data import DATA, atomic_json
 from ..hotkeys import (
@@ -720,7 +720,7 @@ class QtSettingsDialog(QDialog):
             [
                 ("opener_enabled", "1 阶段开局定调横条与留牌提示（总开关）", "关闭后 1 阶段不显示开局定调条与开局商店框"),
                 ("opener_pair", "★ 对子 / 合二星（亮金框）", "商店同刷多张，或与场上/已买备战席 1–2 费凑对、合二星"),
-                ("opener_econ", "S19 经济卡：真伤收菜 / 大触掉钱（琥珀金框）", "凯南、奇亚娜（真伤收菜）与俄洛伊（大触掉钱）"),
+                ("opener_econ", "S19 经济卡：真伤收菜 / 大触掉钱（琥珀金框）", "发赛娜或艾克时高亮真伤收菜（凯南/奇亚娜/赛娜/艾克），以及俄洛伊（大触掉钱）"),
                 ("opener_holder", "散件联动带装打工卡（冰蓝框）", "按已爆散件偏向标出带物装 / 法装 / 肉装打工卡"),
                 ("opener_frontline", "优质前排兜底（冰蓝框）", "上述命中不足 2 张时，兜底提示护卫 / 主宰前排"),
             ],
@@ -858,14 +858,93 @@ class QtSettingsDialog(QDialog):
                 self.app_ref.set_status("数据包无法读取：" + str(err))
 
 
+class QtWelcomeGuideDialog(QDialog):
+    """Concise 3-step first-run checklist to prevent fullscreen/recap-panel pitfalls."""
+
+    def __init__(self, app_ref=None, *, on_open_calibration=None, parent=None):
+        super().__init__(parent)
+        self.app_ref = app_ref
+        self.on_open_calibration = on_open_calibration
+        self.setWindowTitle(f"欢迎使用云顶决策助手 · TDE v{APP_VERSION}")
+        self.resize(580, 410)
+        self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
+        apply_dark_titlebar(self)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setSpacing(10)
+
+        title = QLabel(f"开局前 30 秒必看（3 步防踩坑） · v{APP_VERSION}")
+        title.setFont(qfont(13, True))
+        title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        lay.addWidget(title)
+
+        sub = QLabel("100% 纯本地 2D 截屏识别 · 不读取内存 · 不注入 · 不模拟点击 · 零付费 API")
+        sub.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px; font-weight: 700;")
+        lay.addWidget(sub)
+
+        steps = [
+            (
+                "1. 游戏画面请设为「无边框窗口化」",
+                "独占全屏会遮挡所有游戏内悬浮窗；如果是 16:10 笔记本、2K/4K 缩放或发现底部商店框略偏，可随时点击「设置 → 画面坐标校准与自检」微调对齐。",
+            ),
+            (
+                "2. 对局中保持展开右侧「伤害统计栏」",
+                "助手通过识别右侧伤害统计面板获取你场上的英雄名单与星级（无需读内存）；展开后锁阵成型进度、1~3 阶段打工隐藏与「已二星核心卡自动停亮」才会生效。",
+            ),
+            (
+                "3. 记住两个顺手快捷键（可在设置自由更换）",
+                "默认 F7 随时显/隐小建议悬浮窗，F8 立即扫描盘面；1-1~1-3 每 3 秒快扫并追踪备战席凑对子，2-1 起每 5 秒静默巡检。如需用 OBS 录屏演示，在「设置」开启「录屏演示模式」即可。",
+            ),
+        ]
+        for head, body in steps:
+            card = GlassCard(radius=10, clickable=False)
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(12, 9, 12, 9)
+            cl.setSpacing(3)
+            hl = QLabel(head)
+            hl.setFont(qfont(10, True))
+            hl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+            cl.addWidget(hl)
+            bl = QLabel(body)
+            bl.setWordWrap(True)
+            bl.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
+            cl.addWidget(bl)
+            lay.addWidget(card)
+
+        lay.addStretch(1)
+        brow = QHBoxLayout()
+        brow.setSpacing(8)
+        if on_open_calibration:
+            cal_btn = QPushButton("前往画面坐标校准")
+            cal_btn.setProperty("variant", "ghost")
+            cal_btn.clicked.connect(self._open_cal)
+            brow.addWidget(cal_btn)
+        fb_btn = QPushButton("GitHub 主页 / 反馈")
+        fb_btn.setProperty("variant", "ghost")
+        fb_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(RELEASES_URL)))
+        brow.addWidget(fb_btn)
+        brow.addStretch(1)
+        ok_btn = QPushButton("我知道了，开始使用")
+        ok_btn.setProperty("variant", "primary")
+        ok_btn.clicked.connect(self.accept)
+        brow.addWidget(ok_btn)
+        lay.addLayout(brow)
+
+    def _open_cal(self):
+        self.accept()
+        if self.on_open_calibration:
+            self.on_open_calibration()
+
+
 class QtDiagnosticsDialog(QDialog):
-    """Diagnostics log viewer & export."""
+    """Diagnostics log viewer, export, and GitHub feedback shortcut."""
 
     def __init__(self, app_ref, parent=None):
         super().__init__(parent)
         self.app_ref = app_ref
-        self.setWindowTitle("调试日志与排错导出")
-        self.resize(560, 320)
+        self.setWindowTitle(f"调试日志与问题反馈 · TDE v{APP_VERSION}")
+        self.resize(580, 355)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
         apply_dark_titlebar(self)
 
@@ -873,7 +952,12 @@ class QtDiagnosticsDialog(QDialog):
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
 
-        desc = QLabel("日志记录盘面识别耗时、HUD 原始读数、快捷键与榜单更新事件（不含密钥）。")
+        ver = QLabel(f"当前版本：TDE v{APP_VERSION} · 100% 纯本地 2D 视觉合规")
+        ver.setFont(qfont(10, True))
+        ver.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        lay.addWidget(ver)
+
+        desc = QLabel("日志记录盘面识别耗时、HUD 原始读数、快捷键与榜单更新事件（不含密钥）。遇到识别偏差或想提新功能，可导出日志后直接去 GitHub 提交反馈。")
         desc.setWordWrap(True)
         desc.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 12px;")
         lay.addWidget(desc)
@@ -898,6 +982,23 @@ class QtDiagnosticsDialog(QDialog):
         brow.addWidget(exp2)
         brow.addStretch(1)
         lay.addLayout(brow)
+
+        frow = QHBoxLayout()
+        fb_btn = QPushButton("前往 GitHub 提交反馈 / 提建议")
+        fb_btn.setProperty("variant", "gold")
+        fb_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(ISSUES_URL)))
+        frow.addWidget(fb_btn)
+        rel_btn = QPushButton("检查 Releases 新版本")
+        rel_btn.setProperty("variant", "ghost")
+        rel_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(RELEASES_URL)))
+        frow.addWidget(rel_btn)
+        if hasattr(app_ref, "show_welcome_guide"):
+            guide_btn = QPushButton("查看新手 3 步指引")
+            guide_btn.setProperty("variant", "ghost")
+            guide_btn.clicked.connect(lambda: (self.accept(), app_ref.show_welcome_guide(force=True)))
+            frow.addWidget(guide_btn)
+        frow.addStretch(1)
+        lay.addLayout(frow)
         lay.addStretch(1)
 
     def _toggle_images(self, checked):

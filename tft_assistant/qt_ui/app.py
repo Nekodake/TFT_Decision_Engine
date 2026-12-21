@@ -3,6 +3,7 @@ from collections import Counter
 from contextvars import copy_context
 import ctypes
 import json
+import os
 from pathlib import Path
 import queue
 import sys
@@ -11,14 +12,14 @@ import time
 
 from PIL import Image
 import numpy as np
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCursor
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QCursor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QMainWindow, QProgressBar, QPushButton, QVBoxLayout, QWidget,
 )
 
-from .. import capture, diagnostics as debug
+from .. import APP_VERSION, RELEASES_URL, capture, check_latest_release, diagnostics as debug
 from ..board_directions import BoardScanStabilizer, DirectionStabilizer, recommend_directions
 from ..board_scanner import FastBoardScanner
 from ..calibration import TOCKERS_HUD_DX, TOCKERS_SHOP_DX, load_calibration
@@ -43,7 +44,7 @@ from .calibration_dialog import QtCalibrationDialog
 from .custom_comp_editor import QtCustomCompEditorDialog
 from .dialogs import (
     QtAugmentHelperDialog, QtCompDetailDialog, QtCompPoolDialog,
-    QtDiagnosticsDialog, QtSettingsDialog, QtTimelineDialog,
+    QtDiagnosticsDialog, QtSettingsDialog, QtTimelineDialog, QtWelcomeGuideDialog,
 )
 from .overlay import QtAdviceOverlay
 from .quick_lookup import QUICK_LOOKUP_TITLE, QtQuickLookupOverlay, QtQuickLookupPanel
@@ -117,14 +118,17 @@ def is_new_match_transition(prev_scan, new_scan):
     new_st = _parse_stage_tuple(new_scan.get("stage"))
     prev_lv = prev_scan.get("level")
     new_lv = new_scan.get("level")
-    if new_st is None:
-        return False
-    # Returning to Stage 1-x after reaching Stage 3-1+ (or Level 6+) is unambiguously a new match.
-    if new_st[0] == 1 and ((prev_st is not None and prev_st >= (3, 1)) or (isinstance(prev_lv, int) and prev_lv >= 6)):
-        return True
-    # Jumping from late Stage 3-5+ / 4-x+ directly to Stage 2-1 at low level (<=4) also means a new match.
-    if new_st == (2, 1) and isinstance(new_lv, int) and new_lv <= 4:
-        if (prev_st is not None and prev_st >= (3, 5)) or (isinstance(prev_lv, int) and prev_lv >= 7):
+    # Returning to Stage 1-x after reaching Stage 2-1+ or Level 5+ is unambiguously a new match.
+    if new_st is not None and new_st[0] == 1:
+        if (prev_st is not None and prev_st >= (2, 1)) or (isinstance(prev_lv, int) and prev_lv >= 5):
+            return True
+    # Jumping from Stage 3-1+ / Level 6+ directly to Stage 2-1 / 2-2 at low level (<=4) also means a new match.
+    if new_st in ((2, 1), (2, 2)) and isinstance(new_lv, int) and new_lv <= 4:
+        if (prev_st is not None and prev_st >= (3, 1)) or (isinstance(prev_lv, int) and prev_lv >= 6):
+            return True
+    # Even if Stage 1 OCR missed "1-1"/"1-2", dropping from Stage 2-2+ / Level 5+ to Level 1-3 is a new match.
+    if new_st is None and isinstance(new_lv, int) and 1 <= new_lv <= 3:
+        if (prev_st is not None and prev_st >= (2, 2)) or (isinstance(prev_lv, int) and prev_lv >= 5):
             return True
     return False
 
@@ -196,6 +200,8 @@ class QtApp(QMainWindow):
         self.manual_owned_items = Counter()
         self.manual_ignored_items = set()
         self._empty_scan_streak = 0
+        self._saw_lobby_gap = False
+        self._last_game_hwnd = None
         self._pending_scout_ts = 0.0
         self.last_auto_board_attempt = 0.0
         self._last_window_refresh = 0.0
@@ -205,6 +211,8 @@ class QtApp(QMainWindow):
         self.comp_update_running = False
         self.asset_sync_results = queue.Queue()
         self.asset_sync_running = False
+        self.release_check_results = queue.Queue()
+        self._latest_release_url = RELEASES_URL
         self.windows = []
         self.augment_dialog = None
         self.s19_tools_dialog = None
@@ -277,7 +285,10 @@ class QtApp(QMainWindow):
 
         QTimer.singleShot(800, self.prepare_board_scanner)
         QTimer.singleShot(2000, self.comp_update_tick)
-        debug.record("strategy.ui_started", version="2.1-qt-glass", comp_goal=self.state.comp_goal,
+        if start_hotkeys and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(1100, self._maybe_show_welcome)
+            QTimer.singleShot(3500, self._start_release_check)
+        debug.record("strategy.ui_started", version=APP_VERSION, comp_goal=self.state.comp_goal,
                      hotkeys=self.hotkey_config)
 
     def _build_ui(self):
@@ -308,9 +319,16 @@ class QtApp(QMainWindow):
         brand.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         hl.addWidget(brand)
 
-        sub = QLabel("TDE")
+        sub = QLabel(f"TDE v{APP_VERSION}")
         sub.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
         hl.addWidget(sub)
+
+        self.update_badge_btn = QPushButton("")
+        self.update_badge_btn.setProperty("variant", "gold")
+        self.update_badge_btn.setToolTip("点击打开 GitHub Releases 下载最新便携版")
+        self.update_badge_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self._latest_release_url)))
+        self.update_badge_btn.hide()
+        hl.addWidget(self.update_badge_btn)
         hl.addStretch(1)
 
         self.overlay_toggle = PillToggle("小建议悬浮窗 (F7)")
@@ -494,12 +512,8 @@ class QtApp(QMainWindow):
             self.state = GameState(season=catalog.season, patch=catalog.patch)
         if self.state.target_comp and not find_comp(catalog, self.state.target_comp):
             self.state.target_comp = None
-        if (not self.state.target_comp and isinstance(self.saved_target, dict)
-                and self.saved_target.get("season") == catalog.season
-                and self.saved_target.get("patch") == catalog.patch):
-            cand = self.saved_target.get("id")
-            if find_comp(catalog, cand):
-                self.state.target_comp = cand
+        # Do not auto-relock a previous match's saved target on fresh startup; keep every new session unlocked.
+        self.saved_target = None
         self.state.catalog_snapshot = catalog.snapshot
         debug.record("catalog.loaded", season=catalog.season, patch=catalog.patch, snapshot=catalog.snapshot)
         self.quick_lookup.replace_catalog(catalog)
@@ -614,7 +628,7 @@ class QtApp(QMainWindow):
 
     def reset_overlay_prefs(self):
         for k, v in DEFAULT_OVERLAY_PREFS.items():
-            if k in ("x", "y", "opacity", "collapsed"):
+            if k in ("x", "y", "opacity", "collapsed", "welcome_seen"):
                 continue
             self.overlay_prefs[k] = v
         self.shop_highlight_enabled = bool(DEFAULT_OVERLAY_PREFS["shop_highlight"])
@@ -1164,9 +1178,30 @@ class QtApp(QMainWindow):
         else:
             self._capture_board_visible(target, catalog, trigger, restore=False)
 
+    def _handle_game_window_change(self, hwnd):
+        """Auto-unlock previous match's comp when League spawns a new TFT game window (new HWND)."""
+        if not hwnd:
+            return
+        if self._last_game_hwnd is not None and hwnd != self._last_game_hwnd:
+            if self.overlay_prefs.get("auto_new_match", True):
+                had_state = bool(
+                    self.state.target_comp or self.owned_augments or self.last_board_scan
+                    or self._match_peak_stage is not None
+                )
+                if had_state:
+                    self._reset_match_progress(reason="new_game_window")
+                    self.last_board_scan = None
+                    self.last_board_scan_time = 0.0
+                    self.quick_lookup.clear_board_scan()
+                    self.quick_lookup_overlay.clear_board_scan()
+                    self.set_status("检测到新对局窗口启动，已自动解锁上局锁阵并重置本局状态。")
+                    self.update_overlay()
+        self._last_game_hwnd = hwnd
+
     def _capture_board_visible(self, target, catalog, trigger, restore=False):
         if self.closed or self.board_scan_busy:
             return
+        self._handle_game_window_change(getattr(target, "handle", None))
         if trigger in ("hotkey", "overlay"):
             self.quick_lookup_overlay.hide()
             self.last_auto_board_attempt = time.monotonic()
@@ -1258,7 +1293,7 @@ class QtApp(QMainWindow):
         (and no new champions appeared), the vanished cards were unambiguously purchased by the player.
         """
         st_tuple = _parse_stage_tuple(stage)
-        if st_tuple is not None and st_tuple[0] >= 2:
+        if st_tuple is not None and st_tuple >= (2, 2):
             if self.stage1_bought_counts or self._prev_stage1_shop is not None:
                 self.stage1_bought_counts.clear()
                 self._prev_stage1_shop = None
@@ -1294,6 +1329,7 @@ class QtApp(QMainWindow):
         if trigger == "auto" and _is_empty_lobby_frame(scan):
             self._empty_scan_streak += 1
             if self._empty_scan_streak >= 2:
+                self._saw_lobby_gap = True
                 debug.record("board.idle_frame_skipped", streak=self._empty_scan_streak,
                              elapsed_ms=scan.get("elapsed_ms", 0))
                 return
@@ -1322,8 +1358,23 @@ class QtApp(QMainWindow):
             prev_lv = prev_ref.get("level")
             if not isinstance(prev_lv, int) or self._match_peak_level > prev_lv:
                 prev_ref["level"] = self._match_peak_level
-        if self.overlay_prefs.get("auto_new_match", True) and is_new_match_transition(prev_ref, scan):
+        new_st_now = _parse_stage_tuple(scan.get("stage"))
+        new_lv_now = scan.get("level")
+        lobby_returned_early = bool(
+            self._saw_lobby_gap
+            and (
+                (new_st_now is not None and new_st_now[0] == 1)
+                or (isinstance(new_lv_now, int) and 1 <= new_lv_now <= 3)
+                or (new_st_now == (2, 1) and isinstance(new_lv_now, int) and new_lv_now <= 4)
+            )
+            and (self.state.target_comp or self.owned_augments or self._match_peak_stage is not None)
+        )
+        if self.overlay_prefs.get("auto_new_match", True) and (
+            is_new_match_transition(prev_ref, scan) or lobby_returned_early
+        ):
             self._reset_match_progress(reason="auto_new_match")
+        if new_st_now is not None or isinstance(new_lv_now, int):
+            self._saw_lobby_gap = False
         st_tuple = _parse_stage_tuple(scan.get("stage"))
         if st_tuple is not None and (self._match_peak_stage is None or st_tuple > self._match_peak_stage):
             self._match_peak_stage = st_tuple
@@ -1335,7 +1386,8 @@ class QtApp(QMainWindow):
         # Stabilize combat-VFX occlusions on live/auto scans while keeping augment & shop fresh
         stabilized = self.scan_stabilizer.stabilize(scan) if trigger in ("auto", "hotkey", "button", "overlay") else dict(scan)
         self._track_stage1_shop_purchases(stabilized.get("stage"), stabilized.get("shop_units"))
-        if self.stage1_bought_counts and str(stabilized.get("stage") or "").startswith("1-"):
+        st_s = str(stabilized.get("stage") or "")
+        if self.stage1_bought_counts and (st_s.startswith("1-") or st_s == "2-1"):
             stabilized["stage1_owned_counts"] = dict(self.stage1_bought_counts)
         self.last_board_scan = stabilized
         self.last_board_scan_time = time.monotonic()
@@ -1673,6 +1725,54 @@ class QtApp(QMainWindow):
     def show_diagnostics(self):
         QtDiagnosticsDialog(self, parent=self).exec()
 
+    def show_welcome_guide(self, force=False):
+        if not force and self.overlay_prefs.get("welcome_seen"):
+            return
+        dlg = QtWelcomeGuideDialog(self, on_open_calibration=self.show_calibration, parent=self)
+        dlg.exec()
+        if not self.overlay_prefs.get("welcome_seen"):
+            self.overlay_prefs["welcome_seen"] = True
+            self._persist_overlay_flags()
+
+    def _maybe_show_welcome(self):
+        if self.closed or not self.isVisible() or self.overlay_prefs.get("welcome_seen"):
+            return
+        self._welcome_dialog = QtWelcomeGuideDialog(self, on_open_calibration=self.show_calibration, parent=self)
+        self._welcome_dialog.finished.connect(self._mark_welcome_seen)
+        self._welcome_dialog.show()
+        self._welcome_dialog.raise_()
+
+    def _mark_welcome_seen(self):
+        if not self.overlay_prefs.get("welcome_seen"):
+            self.overlay_prefs["welcome_seen"] = True
+            self._persist_overlay_flags()
+
+    def _start_release_check(self):
+        if self.closed:
+            return
+        context = copy_context()
+
+        def run():
+            info = check_latest_release()
+            if info:
+                self.release_check_results.put(info)
+
+        threading.Thread(target=lambda: context.run(run), name="release.check", daemon=True).start()
+
+    def drain_release_check(self):
+        try:
+            info = self.release_check_results.get_nowait()
+        except queue.Empty:
+            return
+        if self.closed or not isinstance(info, dict):
+            return
+        tag = info.get("tag") or ""
+        if tag:
+            self._latest_release_url = info.get("url") or RELEASES_URL
+            self.update_badge_btn.setText(f"★ 新版 {tag}")
+            self.update_badge_btn.show()
+            debug.record("release.update_available", latest=tag, current=APP_VERSION)
+
     def diagnostic_context(self):
         return {
             "state": self.state.to_dict(),
@@ -1768,6 +1868,7 @@ class QtApp(QMainWindow):
         self.drain_shop_scan()
         self.drain_comp_updates()
         self.drain_asset_sync()
+        self.drain_release_check()
         self.update_overlay()
 
     def shop_tick(self):
@@ -1883,6 +1984,8 @@ class QtApp(QMainWindow):
         if not self.closed and clock - self._last_window_refresh >= 3.0:
             idx = self.window_picker.currentIndex()
             win_obj = self.windows[idx] if 0 <= idx < len(self.windows) else None
+            if win_obj is not None and not capture.is_alive(win_obj):
+                self._saw_lobby_gap = True
             if idx < 0 or (win_obj is not None and not capture.is_alive(win_obj)):
                 self._last_window_refresh = clock
                 self.refresh_windows()
@@ -1926,10 +2029,16 @@ class QtApp(QMainWindow):
         self._active_aug_session = None
         self._last_auto_aug_round = None
         self._empty_scan_streak = 0
+        self._saw_lobby_gap = False
         self._pending_scout_ts = 0.0
         self.last_augment_comparison = None
+        self._last_shop_fingerprint = None
+        if self.shop_highlight:
+            self.shop_highlight.update_highlights(None, [], enabled=False, game_active=False)
         self.quick_lookup.refresh_target()
         self.quick_lookup_overlay.panel.refresh_target()
+        if reason in ("auto_new_match", "new_game_window"):
+            self.set_status("检测到新对局开始，已自动解锁上局锁阵并重置本局状态。")
         if debug.get_log():
             debug.get_log().new_match(reason)
 
