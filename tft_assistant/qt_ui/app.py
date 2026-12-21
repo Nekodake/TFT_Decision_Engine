@@ -1261,23 +1261,9 @@ class QtApp(QMainWindow):
         threading.Thread(target=lambda: context.run(run), name="board.scan", daemon=True).start()
 
     def _active_augment_target(self, catalog, scan=None):
+        """Only adapt augments to a comp when the player has explicitly locked target_comp."""
         if self.state.target_comp and find_comp(catalog, self.state.target_comp):
             return self.state.target_comp
-        if self.last_board_direction_top and find_comp(catalog, self.last_board_direction_top):
-            return self.last_board_direction_top
-        if scan and any(scan.get(k) for k in ("recap_units", "traits", "inventory_components", "inventory_finished_items")):
-            raw_src = self.quick_lookup.source()
-            src = raw_src if raw_src in ("metatft", "academy") else "metatft"
-            goal = self.quick_lookup.goal()
-            allowed = self._active_allowed_comps(src)
-            inferred = recommend_directions(
-                scan, catalog, source=src, goal=goal, limit=1,
-                owned_augments=self.owned_augments, excluded_comps=self.excluded_comps,
-                allowed_comps=allowed,
-            )
-            if inferred.get("candidates"):
-                self.last_board_direction_top = inferred["candidates"][0]["id"]
-                return self.last_board_direction_top
         return None
 
     def _effective_calibration(self):

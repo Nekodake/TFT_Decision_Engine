@@ -1089,17 +1089,19 @@ class QtSchemeBTests(unittest.TestCase):
                     self.assertEqual(ov_a["items"][0]["id"], "DA_19_ChoreographerCrown")
                     self.assertNotEqual(ov_d["signature"], ov_a["signature"])
 
-                    # Unlocked board scan infers active comp target automatically for augment adaptation
-                    inferred_scan = {
+                    # Unlocked board scan must NOT infer #1 comp to judge/penalize augments
+                    unlocked_scan = {
                         "stage": "3-2",
                         "augment_choices": aug_trio,
                         "traits": [{"id": "DA_Trickshot19", "name": "花式射手", "count": 4, "active": True}],
                         "recap_units": [{"id": "DA_Draven19", "name": "德莱文"}],
                     }
-                    ov_inf = build_overlay_payload(inferred_scan, cat, target_comp=None)
-                    self.assertEqual(ov_inf["mode"], "augments")
-                    self.assertIn("按当前首选适配", ov_inf["target_line"])
-                    self.assertEqual(ov_inf["items"][0]["id"], "DA_19_IllBeatsCrown")
+                    ov_unl = build_overlay_payload(unlocked_scan, cat, target_comp=None)
+                    self.assertEqual(ov_unl["mode"], "augments")
+                    self.assertIn("通用评级", ov_unl["target_line"])
+                    self.assertNotIn("按当前首选适配", ov_unl["target_line"])
+                    self.assertTrue(all((it.get("comp_delta") or 0.0) == 0.0 for it in ov_unl["items"]))
+                    self.assertTrue(all(it.get("fit_tag") != "与阵不搭" for it in ov_unl["items"]))
 
                 # 15) Overlay header instant refresh button triggers silent in-game board scan
                 self.assertIsNotNone(win.overlay.refresh_btn)

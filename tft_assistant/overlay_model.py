@@ -1718,29 +1718,9 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         stage_lbl = stage or "?"
         hud_badge = f"海克斯 · {stage_lbl}{stale_tag}"
 
-        # Always resolve the live active comp target so locking/switching/unlocking a comp
-        # immediately re-ranks the 3 augments by comp traits, pace, carry damage & item deficits.
-        active_target_id = None
-        target_mode = None
-        if target_comp and find_comp(catalog, target_comp):
-            active_target_id = str(target_comp)
-            target_mode = "locked"
-        elif direction_override and (direction_override.get("candidates") or []):
-            active_target_id = str(direction_override["candidates"][0]["id"])
-            target_mode = "inferred"
-        elif any(scan.get(k) for k in ("recap_units", "traits", "inventory_components", "inventory_finished_items")):
-            eff_src = source if source in ("metatft", "academy") else "metatft"
-            inferred = recommend_directions(
-                scan, catalog, source=eff_src, goal=goal, limit=1,
-                owned_augments=owned_augs, excluded_comps=excluded or None,
-                allowed_comps=allowed or None,
-            )
-            if inferred.get("candidates"):
-                active_target_id = str(inferred["candidates"][0]["id"])
-                target_mode = "inferred"
-        if not active_target_id and (aug_comp or {}).get("target_id") and find_comp(catalog, aug_comp["target_id"]):
-            active_target_id = str(aug_comp["target_id"])
-            target_mode = "inferred"
+        # Only adapt augment scoring to a comp when the player has explicitly locked target_comp.
+        # When unlocked, rank purely by general tier, stage/owned-augment balance & special rules (e.g. Solo Leveling).
+        active_target_id = str(target_comp) if (target_comp and find_comp(catalog, target_comp)) else None
 
         if raw_aug_choices and any(raw_aug_choices):
             aug_comp = compare_augments(
@@ -1793,11 +1773,10 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                     "reasons": list(row.get("reasons") or ["本地评级参考"]),
                 },
             })
-        if aug_comp.get("target"):
-            prefix = "已锁阵适配" if target_mode == "locked" else "按当前首选适配"
-            target_line = f"{prefix}：{aug_comp['target']}"
+        if active_target_id and aug_comp.get("target"):
+            target_line = f"已锁阵适配：{aug_comp['target']}"
         else:
-            target_line = "通用评级（锁阵或识别盘面后自动按阵容调权）"
+            target_line = "通用评级（未锁阵，锁阵后自动按目标阵容调权）"
         top_name = items[0]["name"] if items else "识别中"
         sig = ("augments", hud_badge, target_line, tuple((it["id"], it["name"], it["tags"], it["fit_summary"], it["is_owned"]) for it in items))
         return {
