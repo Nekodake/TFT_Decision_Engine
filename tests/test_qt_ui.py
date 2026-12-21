@@ -1587,6 +1587,26 @@ class QtSchemeBTests(unittest.TestCase):
                 self.assertEqual(row_bad["fit_tone"], "warn")
                 self.assertLessEqual(row_bad["comp_delta"], -0.8)
 
+                # Jeweled Lotus overlap warning when player already owns IE or JG
+                jl_overlap = compare_augments(
+                    cat, ["DA_JeweledLotus_I", "DA_JeweledLotus_II", ""], stage="3-2",
+                    scan={"stage": "3-2", "equipped_items": ["DA_JeweledGauntlet"], "inventory_items": []},
+                )
+                jl1 = next(r for r in jl_overlap["choices"] if r.get("id") == "DA_JeweledLotus_I")
+                jl2 = next(r for r in jl_overlap["choices"] if r.get("id") == "DA_JeweledLotus_II")
+                self.assertEqual(jl1["fit_tag"], "收益稀释")
+                self.assertEqual(jl1["fit_tone"], "warn")
+                self.assertLessEqual(jl1["comp_delta"], -0.9)
+                self.assertEqual(jl2["fit_tag"], "收益稀释")
+                self.assertLessEqual(jl2["comp_delta"], -0.65)
+                jl_clean = compare_augments(
+                    cat, ["DA_JeweledLotus_I", "DA_SoloPlate", ""], stage="2-1",
+                    scan={"stage": "2-1", "equipped_items": [], "inventory_items": []},
+                )
+                jl1_clean = next(r for r in jl_clean["choices"] if r.get("id") == "DA_JeweledLotus_I")
+                self.assertEqual(jl1_clean["comp_delta"], 0.0)
+                self.assertNotEqual(jl1_clean["fit_tag"], "收益稀释")
+
                 # 23) Version comparison, silent release update badge, Welcome Guide & Diagnostics feedback dialog
                 from tft_assistant import APP_VERSION, is_newer_version, parse_version_tuple
                 from tft_assistant.qt_ui.dialogs import QtWelcomeGuideDialog

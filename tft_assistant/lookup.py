@@ -441,6 +441,55 @@ def _analyze_augment(catalog, augment_id):
     }
 
 
+_JEWELED_LOTUS_IDS = frozenset({"DA_JeweledLotus_I", "DA_JeweledLotus_II"})
+_SPELL_CRIT_ITEMS = ("DA_InfinityEdge", "DA_JeweledGauntlet")
+
+
+def _evaluate_jeweled_lotus(catalog, augment_id, scan, profile=None):
+    """Detect IE/JG overlap dilution and single-carry limitations for Jeweled Lotus I/II."""
+    is_gold = (augment_id == "DA_JeweledLotus_I")
+    delta = 0.0
+    reasons = []
+    short_notes = []
+    fit_tag, fit_tone = None, None
+
+    overlap = []
+    if isinstance(scan, dict):
+        ignored = {base_item_id(x) for x in (scan.get("manual_ignored_items") or ()) if x}
+        held_finished = {
+            base_item_id(x) for x in (
+                list(scan.get("equipped_items") or [])
+                + list(scan.get("bench_equipped_items") or [])
+                + list(scan.get("inventory_items") or [])
+                + list(scan.get("manual_owned_items") or [])
+            )
+            if x and "Component_" not in str(x) and base_item_id(x) not in ignored
+        }
+        overlap = [iid for iid in _SPELL_CRIT_ITEMS if iid in held_finished]
+
+    if overlap:
+        names = " / ".join(catalog.name(iid) for iid in overlap)
+        delta -= 0.95 if is_gold else 0.70
+        reasons.append(f"⚠ 已有「{names}」：技能暴击重叠仅转 10% 暴伤，珠光战力收益大幅稀释，慎选")
+        short_notes.append(f"⚠已有{names}·收益稀释")
+        fit_tag, fit_tone = "收益稀释", "warn"
+    else:
+        wanted = set((profile or {}).get("wanted_items") or ())
+        if profile and profile.get("pace") == "low_reroll":
+            delta -= 0.30 if is_gold else 0.15
+            reasons.append("单核低费赌狗对「全队技能暴击」利用率偏低，且无坦度回复")
+            short_notes.append("单核利用率偏低")
+        elif profile and "DA_GuinsoosRageblade" in wanted and not (wanted & set(_SPELL_CRIT_ITEMS)):
+            delta -= 0.25 if is_gold else 0.10
+            reasons.append("偏平A攻速主C对技能暴击收益一般，可优先看攻速/坦度类海克斯")
+            short_notes.append("平A核收益一般")
+        else:
+            reasons.append("尚未合无尽/法爆：拿后可省下暴击装备格，主C直接做帽子/大天使/青龙刀等纯面板装")
+            short_notes.append("省无尽/法爆格·多核强")
+
+    return round(delta, 2), reasons, short_notes, fit_tag, fit_tone
+
+
 def score_augment_for_comp(catalog, augment_id, profile, *, stage=None, owned_augments=None, unlocks=None, scan=None):
     """Compute transparent comp-aware score adjustment, fit tag, and concise Chinese reasons."""
     feat = _analyze_augment(catalog, augment_id)
@@ -450,13 +499,20 @@ def score_augment_for_comp(catalog, augment_id, profile, *, stage=None, owned_au
     tags = feat["tags"]
     pure_econ = ("econ" in tags) and not (tags & {"combat", "items", "trait"})
 
-    # Special pre-condition rule: "独自升级" (DA_SoloLeveling) checks 2-1 carrier + craftable tank/sustain items + low-reroll conflict
+    # Special pre-condition rules:
+    # 1) "独自升级" (DA_SoloLeveling): 2-1 carrier + craftable tank/sustain items + low-reroll conflict
+    # 2) "珠光莲花 I/II" (DA_JeweledLotus_*): IE/JG spell-crit overlap dilution warning
     solo_tag, solo_tone = None, None
     if augment_id == "DA_SoloLeveling":
         s_delta, s_reasons, s_notes, solo_tag, solo_tone = _evaluate_solo_leveling(catalog, scan, profile)
         delta += s_delta
         reasons.extend(s_reasons)
         short_notes.extend(s_notes)
+    elif augment_id in _JEWELED_LOTUS_IDS:
+        j_delta, j_reasons, j_notes, solo_tag, solo_tone = _evaluate_jeweled_lotus(catalog, augment_id, scan, profile)
+        delta += j_delta
+        reasons.extend(j_reasons)
+        short_notes.extend(j_notes)
 
     if profile:
         related = augment_id in profile["preferred"]
