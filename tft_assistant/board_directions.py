@@ -441,6 +441,18 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
 
     excluded = {str(cid) for cid in (excluded_comps or ()) if cid}
     allowed = {str(cid) for cid in (allowed_comps or ()) if cid}
+    lib_by_id = {str(e["id"]): library for e in entries}
+    if source != "custom" and any(cid.startswith("custom:") for cid in allowed):
+        try:
+            custom_lib = CompLibrary(catalog, "custom")
+            for c_entry in custom_lib.entries(goal, limit=None):
+                cid = str(c_entry["id"])
+                if cid in allowed and cid not in lib_by_id:
+                    entries.append(c_entry)
+                    lib_by_id[cid] = custom_lib
+                    strengths.setdefault(cid, 0.72)
+        except Exception:
+            pass
     ranked = []
     for entry in entries:
         key = entry["id"]
@@ -448,11 +460,12 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             continue
         if allowed and str(key) not in allowed:
             continue
-        comp = library.comps[key]
+        entry_lib = lib_by_id.get(str(key), library)
+        comp = entry_lib.comps[key]
         if not _eligible(comp, entry["special_condition"], augments, held):
             continue
         carry, tank, core_items, early_holders, early_units, carry_items, carry_damage = _role_anchors(
-            entry, comp, library,
+            entry, comp, entry_lib,
         )
         item_fit, items, crafts, hits, carry_craftable = _gear_fit(
             entry, comp, finished, parts, recipes, core_items=core_items,
@@ -591,7 +604,9 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             reasons.append("前期打工契合 " + "、".join(early_labels))
         if shop_hits:
             reasons.append("商店可见 " + names(shop_hits))
-        if library.source == "academy":
+        if entry_lib.source == "custom":
+            reasons.append("玩家自建阵容")
+        elif entry_lib.source == "academy":
             reasons.append(f"TFT Academy 专家评级 {entry['tier']}")
         else:
             metric = {"win": "吃鸡率", "top4": "前四率", "placement": "综合名次"}[goal]

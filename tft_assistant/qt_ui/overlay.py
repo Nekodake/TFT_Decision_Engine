@@ -41,7 +41,7 @@ def _screen_rect_for(widget):
 
 
 def _default_overlay_pos(sr: QRect) -> tuple[int, int]:
-    """Place overlay at upper-right of the TFT board, leaving full room on the right for DetailPopup."""
+    """Place overlay near top-right leaving room on its right for DetailPopup so expanding never covers the board."""
     x = max(sr.left() + 12, sr.right() - OVERLAY_RICH_WIDTH - DETAIL_POPUP_WIDTH - 24)
     y = sr.top() + max(56, min(88, round(sr.height() * 0.055)))
     return x, y
@@ -656,19 +656,32 @@ class QtDetailPopup(QWidget):
                 self._render_augment(detail)
             else:
                 self._render_comp(detail)
-            self._content.adjustSize()
             self._scroll.verticalScrollBar().setValue(0)
 
         sr = _screen_rect_for(overlay_window)
         pw = self.width()
-        content_h = self._content.sizeHint().height() + 14
+        # Activate content layout synchronously so dynamic in-place refreshes never read a stale/clipped sizeHint.
+        self._content.setFixedWidth(pw - 26)
+        if self._content.layout():
+            self._content.layout().invalidate()
+            self._content.layout().activate()
+        self._content.adjustSize()
+        content_h = max(
+            self._content.sizeHint().height(),
+            self._content.minimumSizeHint().height(),
+            self._content.height(),
+        ) + 16
         ph = min(sr.height() - 24, max(120, content_h))
         self.resize(pw, ph)
 
         ox, oy, ow = overlay_window.x(), overlay_window.y(), overlay_window.width()
-        x = ox + ow + 10
-        if x + pw > sr.right() - 8:
-            x = max(sr.left() + 8, ox - pw - 10)
+        # Always prefer opening to the RIGHT of the overlay so expanding never covers the center chessboard.
+        if ox + ow + 10 + pw <= sr.right() - 8:
+            x = ox + ow + 10
+        elif ox - pw - 10 >= sr.left() + 8:
+            x = ox - pw - 10
+        else:
+            x = max(sr.left() + 8, min(ox + ow + 10, sr.right() - pw - 8))
         if not pinned and anchor_widget is not None:
             ay = anchor_widget.mapToGlobal(QPoint(0, 0)).y()
         else:
@@ -692,7 +705,7 @@ class QtAdviceOverlay(QWidget):
                  on_copy_code=None, on_open_s19_tools=None,
                  on_exit_augment=None, on_reset_initial=None, on_refresh=None,
                  on_toggle_owned_item=None, on_adjust_stage1_bought=None,
-                 on_switch_auto_augment=None):
+                 on_switch_auto_augment=None, on_dismiss_pending_aug=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -719,6 +732,7 @@ class QtAdviceOverlay(QWidget):
         self.on_toggle_owned_item = on_toggle_owned_item
         self.on_adjust_stage1_bought = on_adjust_stage1_bought
         self.on_switch_auto_augment = on_switch_auto_augment
+        self.on_dismiss_pending_aug = on_dismiss_pending_aug
 
         self.prefs = load_overlay_prefs()
         self.opacity = self.prefs["opacity"]
@@ -745,6 +759,7 @@ class QtAdviceOverlay(QWidget):
         self.shell_layout = QVBoxLayout(self.shell)
         self.shell_layout.setContentsMargins(10, 8, 10, 9)
         self.shell_layout.setSpacing(6)
+        self.shell_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         self.header_widget = QWidget()
         header = QHBoxLayout(self.header_widget)
@@ -952,6 +967,21 @@ class QtAdviceOverlay(QWidget):
         self._save_prefs()
         self._apply_collapse_layout()
 
+    def _fit_height(self):
+        """Force the frameless overlay window to shrink cleanly to its current content height."""
+        try:
+            self.structured_layout.activate()
+            self.shell_layout.activate()
+            if self.layout():
+                self.layout().activate()
+            self.setMinimumHeight(0)
+            self.setMaximumHeight(16777215)
+            self.adjustSize()
+            hint_h = max(34, self.sizeHint().height())
+            self.resize(self.width(), hint_h)
+        except RuntimeError:
+            pass
+
     def _apply_collapse_layout(self):
         if self.collapsed:
             self.divider.hide()
@@ -964,7 +994,7 @@ class QtAdviceOverlay(QWidget):
             self.hud_label.setText("")
             self.setMinimumWidth(300)
             self.setMaximumWidth(480)
-            self.adjustSize()
+            self._fit_height()
         else:
             self.brand_label.setText("TDE" if brand_pixmap(18) else "◆ TDE")
             self.divider.show()
@@ -978,7 +1008,8 @@ class QtAdviceOverlay(QWidget):
                 self.structured_container.hide()
                 self.plain_label.show()
                 self.setFixedWidth(OVERLAY_TEXT_WIDTH)
-            self.adjustSize()
+            self._fit_height()
+            QTimer.singleShot(0, self._fit_height)
 
     def _card_hover(self, card, detail, entered):
         if entered:
@@ -1318,6 +1349,24 @@ class QtAdviceOverlay(QWidget):
         self.structured_layout.addWidget(card)
 
     def _add_owned_augments_row(self, payload):
+        pending = payload.get("pending_aug_pick") or []
+        if pending and self.on_pick_augment:
+            prow = QHBoxLayout()
+            prow.setSpacing(4)
+            pl = QLabel("刚选了？")
+            pl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 10px; font-weight: 700;")
+            prow.addWidget(pl)
+            for opt in pending[:3]:
+                prow.addWidget(_mini_btn(
+                    opt["name"],
+                    lambda _=False, x=opt["id"]: self._handle_pick_augment(x, None),
+                    active=True,
+                    tooltip="轻点补记本轮所选海克斯",
+                ))
+            if self.on_dismiss_pending_aug:
+                prow.addWidget(_mini_btn("×", self.on_dismiss_pending_aug, tooltip="忽略"))
+            prow.addStretch(1)
+            self.structured_layout.addLayout(prow)
         chips = payload.get("owned_augment_chips") or []
         if not chips:
             if payload.get("owned_aug_line"):

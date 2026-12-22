@@ -2,9 +2,10 @@
 from collections import Counter
 import json
 
+from .academy import reference as academy_reference
 from .board_directions import detect_held_emblems, recommend_directions
 from .comp_library import CompLibrary, core_gear, secondary_gear
-from .custom_comps import CUSTOM_PROVIDER
+from .custom_comps import CUSTOM_PROVIDER, load_custom_comps
 from .data import DATA, atomic_json
 from .hotkeys import CAPTURE_HOTKEY, QUICK_LOOKUP_HOTKEY
 from .lookup import compare_augments, find_comp, positioning
@@ -106,12 +107,13 @@ DEFAULT_COMP_POOL = {
     "season": None,
     "metatft": [],
     "academy": [],
+    "custom": [],
 }
 
 
 def load_comp_pool(path=COMP_POOL_PATH, *, season=None):
     """Load user's custom recommendation pool (persisted per season across matches)."""
-    pool = {"enabled": False, "season": season, "metatft": [], "academy": []}
+    pool = {"enabled": False, "season": season, "metatft": [], "academy": [], "custom": []}
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(saved, dict):
@@ -119,7 +121,7 @@ def load_comp_pool(path=COMP_POOL_PATH, *, season=None):
             if season is None or saved_season is None or saved_season == season:
                 pool["enabled"] = bool(saved.get("enabled", False))
                 pool["season"] = saved_season if saved_season is not None else season
-                for src in ("metatft", "academy"):
+                for src in ("metatft", "academy", "custom"):
                     raw = saved.get(src) or []
                     if isinstance(raw, list):
                         pool[src] = list(dict.fromkeys(str(x) for x in raw if x))
@@ -134,6 +136,7 @@ def save_comp_pool(pool, path=COMP_POOL_PATH):
         "season": (pool or {}).get("season"),
         "metatft": list(dict.fromkeys(str(x) for x in ((pool or {}).get("metatft") or []) if x)),
         "academy": list(dict.fromkeys(str(x) for x in ((pool or {}).get("academy") or []) if x)),
+        "custom": list(dict.fromkeys(str(x) for x in ((pool or {}).get("custom") or []) if x)),
     }
     try:
         atomic_json(path, clean)
@@ -143,15 +146,27 @@ def save_comp_pool(pool, path=COMP_POOL_PATH):
 
 
 def active_pool_ids(pool, source="metatft", catalog=None):
-    """Return active allowed comp IDs for `source` when custom pool is enabled, else None."""
+    """Return active allowed comp IDs for `source` (plus selected custom comps) when pool is enabled."""
     if not isinstance(pool, dict) or not pool.get("enabled"):
         return None
+    season = getattr(catalog, "season", None) if catalog is not None else pool.get("season")
+    valid_custom = (
+        {str(c.get("id")) for c in load_custom_comps(season=season) if c.get("id")}
+        if catalog is not None else None
+    )
+    custom_ids = [
+        str(cid) for cid in (pool.get("custom") or [])
+        if cid and (valid_custom is None or str(cid) in valid_custom)
+    ]
+    if source == "custom":
+        return custom_ids or None
     key = "academy" if source == "academy" else "metatft"
     ids = [str(cid) for cid in (pool.get(key) or []) if cid]
     if catalog is not None and ids:
         valid = {str(c.get("id")) for c in ((catalog.pack.get("academy") or {}).get("comps", []) if key == "academy" else catalog.pack.get("comps", []))}
         ids = [cid for cid in ids if cid in valid]
-    return ids or None
+    merged = list(dict.fromkeys(ids + custom_ids))
+    return merged or None
 
 
 SERAPHINE_ID = "DA_Seraphine19_Indie"
@@ -285,10 +300,18 @@ def pacing_advice(stage, level, gold, pace_badge="", guide_title="", *, units=No
                 return "运营节奏 · 保持 50 金利息稳血，准备 4-1/4-2 拉 8 启动"
             return "3阶段运营 · 尽量少 D 存经济，靠现有羁绊与成装划水上 8"
         if stage_num is not None and stage_num >= 4:
+            if level is not None and level >= 9:
+                if gold is not None and gold >= 40:
+                    return "9级大成期 · 经济充足，稳搜二星五费或视血量冲 10 级上限"
+                return "9级大成期 · 聚焦追二星五费、补全神装与针对决赛圈对位"
+            if stage_num >= 6:
+                return "决赛大成期 · 留钱追关键二星高费与调整站位对位"
             if level is not None and level < 8:
                 if gold is not None and gold >= 40:
                     return "4阶段关键点 · 尽快拉 8 级大搜找核心四费主C与主坦"
                 return "4阶段过渡 · 优先稳住战力，凑够升 8 经济后一波启动"
+            if stage_num >= 5 and gold is not None and gold < 20:
+                return "5阶段决战 · 优先D齐核心二星稳血，视血量再考虑上 9"
             if gold is not None and gold < 20:
                 return "启动期 · 优先把核心主C与前排搜到二星锁血，再考虑上 9"
             return "8级成型期 · 搜齐核心二星后可存钱上 9 补五费上限"
@@ -398,6 +421,137 @@ def _comp_item_priority_profile(details, role_gear, catalog):
     }
 
 
+_SPAT_PAN_IDS = ("DA_Component_Spatula", "DA_Component_FryingPan")
+_TACTICIAN_CROWN_IDS = frozenset({"DA_TacticiansCrown", "DA_TacticiansCape", "DA_TacticiansShield"})
+
+
+def _comp_trait_name_sets(details, catalog):
+    """Return (all_trait_names, major_trait_names) for a comp details dict."""
+    all_names = set()
+    major_names = set()
+    if not details:
+        return all_names, major_names
+    for t in (details.get("traits") or ()):
+        nm = t.get("name") if isinstance(t, dict) else str(t or "")
+        if nm:
+            all_names.add(nm)
+            major_names.add(nm)
+    unit_ids = [u.get("id") for u in (details.get("units") or ()) if isinstance(u, dict) and u.get("id")]
+    if unit_ids:
+        try:
+            ev = evaluate_board_traits(unit_ids)
+            for row in (ev.get("non_unique_active") or ()):
+                nm = row.get("name")
+                if nm:
+                    all_names.add(nm)
+                    major_names.add(nm)
+            for row in (ev.get("non_unique_pending") or ()):
+                nm = row.get("name")
+                if nm:
+                    all_names.add(nm)
+        except Exception:
+            pass
+    return all_names, major_names
+
+
+def _emblem_trait_label(item_name):
+    return str(item_name or "").replace("纹章", "").replace("转职", "").strip()
+
+
+def build_spatula_pan_advice(scan, catalog, details=None):
+    """Build actionable Spatula / Frying Pan craftable emblem & crown advice + protected components.
+
+    Returns (advice_line_or_None, protected_component_ids_set).
+    """
+    if not catalog or not isinstance(scan, dict):
+        return None, set()
+    parts = Counter(scan.get("inventory_components") or {})
+    for iid in (scan.get("inventory_items") or ()):
+        if iid in _SPAT_PAN_IDS and parts[iid] <= 0:
+            parts[iid] += 1
+    spat_cnt = parts.get("DA_Component_Spatula", 0)
+    pan_cnt = parts.get("DA_Component_FryingPan", 0)
+    if spat_cnt <= 0 and pan_cnt <= 0:
+        return None, set()
+
+    recipes = (catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes", {})
+    all_traits, major_traits = _comp_trait_name_sets(details, catalog)
+
+    crown_hint = None
+    if spat_cnt >= 1 and pan_cnt >= 1:
+        crown_hint = "金铲铲+金锅锅→金锅铲冠冕(+1人口)"
+    elif spat_cnt >= 2:
+        crown_hint = "金铲铲×2→金铲铲冠冕(+1人口)"
+    elif pan_cnt >= 2:
+        crown_hint = "金锅锅×2→金锅锅冠冕(+1人口)"
+
+    held_specials = []
+    if spat_cnt > 0:
+        held_specials.append("DA_Component_Spatula")
+    if pan_cnt > 0:
+        held_specials.append("DA_Component_FryingPan")
+
+    emblem_opts = []
+    for iid, rec in recipes.items():
+        if len(rec) != 2 or iid in _TACTICIAN_CROWN_IDS:
+            continue
+        p0, p1 = rec[0], rec[1]
+        if p0 in held_specials and p1 not in _SPAT_PAN_IDS:
+            sp, other = p0, p1
+        elif p1 in held_specials and p0 not in _SPAT_PAN_IDS:
+            sp, other = p1, p0
+        else:
+            continue
+        nm = catalog.name(iid)
+        if "纹章" not in nm and "转职" not in nm:
+            continue
+        tnm = _emblem_trait_label(nm)
+        emblem_opts.append({
+            "id": iid,
+            "name": nm,
+            "trait": tnm,
+            "special": sp,
+            "special_name": catalog.name(sp),
+            "other": other,
+            "other_name": catalog.name(other),
+            "craftable_now": parts.get(other, 0) > 0,
+            "in_major": tnm in major_traits,
+            "in_comp": tnm in all_traits,
+        })
+
+    protected = set()
+    if details is not None:
+        matching = [e for e in emblem_opts if e["in_comp"]]
+        matching.sort(key=lambda e: (not e["craftable_now"], not e["in_major"], e["name"]))
+        craftable_match = [e for e in matching if e["craftable_now"]]
+        for e in craftable_match:
+            protected.add(e["other"])
+        if craftable_match:
+            chunks = [f"{e['special_name']}+{e['other_name']}→{e['name']}" for e in craftable_match[:2]]
+            if crown_hint:
+                chunks.append(crown_hint)
+            return "可合本阵转职：" + " / ".join(chunks), protected
+        if crown_hint:
+            return f"可合冠冕：{crown_hint}", protected
+        if matching:
+            e0 = matching[0]
+            return f"锅/铲方案：补【{e0['other_name']}】合{e0['name']}（或留待合冠冕+1人口）", protected
+        sp_names = "/".join(catalog.name(s) for s in held_specials)
+        return f"锅/铲方案：当前阵无对应{sp_names}纹章，留待合冠冕(+1人口)或重铸", protected
+
+    craftable_any = [e for e in emblem_opts if e["craftable_now"]]
+    craftable_any.sort(key=lambda e: (e["special_name"], e["name"]))
+    if craftable_any or crown_hint:
+        chunks = []
+        if crown_hint:
+            chunks.append(crown_hint)
+        for e in craftable_any[:3]:
+            chunks.append(f"{e['special_name']}+{e['other_name']}→{e['name']}")
+        return "锅/铲可合：" + " / ".join(chunks[:3]), protected
+    sp_names = "/".join(catalog.name(s) for s in held_specials)
+    return f"已持{sp_names}：按目标羁绊留散件合纹章，或留待合冠冕(+1人口)", protected
+
+
 def craftable_and_carousel(scan, details, catalog):
     """Compute craftable core items, data-driven carousel priorities, and Reforger component advice."""
     if not details or not catalog:
@@ -405,7 +559,7 @@ def craftable_and_carousel(scan, details, catalog):
             "craftable_now": [], "carousel_components": [], "carousel_mode": "components",
             "carousel_label": "选秀抢", "missing_items": [], "owned_finished": [],
             "held_finished_counts": {},
-            "reforge_candidates": [], "reforge_line": None, "priority_mode": "carry_first",
+            "reforge_candidates": [], "reforge_line": None, "spat_pan_line": None, "priority_mode": "carry_first",
         }
     recipes = (catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes", {})
     parts = Counter((scan or {}).get("inventory_components") or {})
@@ -521,13 +675,17 @@ def craftable_and_carousel(scan, details, catalog):
         # 1. Missing core completed items in comp-priority role order
         for item_id, item_name, _, _ in ordered_missing:
             _push_pick(item_id, item_name)
-        # 2. Key conditional emblems for this comp (not already owned)
+        # 2. Key conditional emblems for this comp (only emblems matching comp's actual traits, not random 1-off picks)
+        all_comp_traits, major_comp_traits = _comp_trait_name_sets(details, catalog)
+        allowed_emblem_traits = major_comp_traits or all_comp_traits
         for g in (details.get("gear") or []):
             for it in (g.get("conditional") or []):
                 iid = it.get("id")
                 nm = it.get("name") or (catalog.name(iid) if iid else "")
                 if iid and ("纹章" in nm or "转职" in nm) and held_finished[iid] <= 0:
-                    _push_pick(iid, nm)
+                    tnm = _emblem_trait_label(nm)
+                    if not allowed_emblem_traits or tnm in allowed_emblem_traits:
+                        _push_pick(iid, nm)
         # 3. Missing overflow / secondary carry & tank completed items when core is nearly/fully done
         extra_remaining = Counter(remaining_held)
         for _, group in secondary_gear(details.get("gear") or []):
@@ -607,6 +765,7 @@ def craftable_and_carousel(scan, details, catalog):
 
     # Reforger component advice: only when player owns a Reforger on bench AND holds unneeded/excess normal components
     _NON_REFORGE_COMPONENTS = {"DA_Component_Spatula", "DA_Component_FryingPan"}
+    spat_pan_line, spat_protected_parts = build_spatula_pan_advice(scan, catalog, details=details)
     has_reforger = bool((scan or {}).get("has_reforger"))
     reforge_candidates = []
     reforge_line = None
@@ -638,7 +797,7 @@ def craftable_and_carousel(scan, details, catalog):
         }
         if len(wanted_normal) >= 2:
             for cid, cnt in parts.items():
-                if "Component_" not in cid or cid in _NON_REFORGE_COMPONENTS:
+                if "Component_" not in cid or cid in _NON_REFORGE_COMPONENTS or cid in spat_protected_parts:
                     continue
                 core_need = needed_parts.get(cid, 0)
                 excess = cnt - core_need
@@ -702,6 +861,7 @@ def craftable_and_carousel(scan, details, catalog):
         "held_finished_counts": dict(held_finished),
         "reforge_candidates": reforge_candidates,
         "reforge_line": reforge_line,
+        "spat_pan_line": spat_pan_line,
     }
 
 
@@ -724,7 +884,17 @@ def flexible_item_slams(scan, catalog, *, source="metatft", goal="win",
     excluded = {str(cid) for cid in (excluded_comps or ()) if cid}
     allowed = {str(cid) for cid in (allowed_comps or ()) if cid}
     lib = library if (library and library.source == source) else CompLibrary(catalog, source)
-    pool_entries = lib.entries(goal, limit=None if allowed else 16)
+    pool_entries = list(lib.entries(goal, limit=None if allowed else 16))
+    if source != "custom" and any(cid.startswith("custom:") for cid in allowed):
+        try:
+            custom_lib = CompLibrary(catalog, "custom")
+            seen_ids = {str(e["id"]) for e in pool_entries}
+            for ce in custom_lib.entries(goal, limit=None):
+                if str(ce["id"]) in allowed and str(ce["id"]) not in seen_ids:
+                    pool_entries.append(ce)
+                    seen_ids.add(str(ce["id"]))
+        except Exception:
+            pass
     top_entries = [
         e for e in pool_entries
         if str(e["id"]) not in excluded and (not allowed or str(e["id"]) in allowed)
@@ -775,6 +945,188 @@ def _bridge_matches_comp(details, related, catalog):
     return True
 
 
+_EMPIRICAL_COORDS_CACHE: dict[int, dict[str, tuple[float, float]]] = {}
+_FRONTLINE_TRAITS = frozenset({
+    "DA_Bodyguard19",
+    "DA_Juggernaut19",
+    "DA_Frontman19",
+    "DA_Illbeats19",
+    "DA_Mosher19",
+    "DA_Renegade19",
+    "DA_BaronNashor19_UniqueTrait",
+    "DA_DrMundo19_UniqueTrait",
+    "DA_Garen19_UniqueTrait",
+    "DA_Rell19_UniqueTrait",
+    "DA_Alistar19_UniqueTrait",
+    "DA_Amumu19_UniqueTrait",
+    "DA_Nunu19_UniqueTrait",
+    "DA_Gwen19_UniqueTrait",
+    "DA_Rakan19_UniqueTrait",
+})
+_FRONT_COL_ORDER = (3, 2, 4, 1, 5, 0, 6)
+_BACK_COL_ORDER = (0, 6, 1, 5, 2, 4, 3)
+
+
+def _empirical_champion_coords(catalog):
+    """Average (row, col) for every champion seen across Challenger TFT Academy boards."""
+    pack_id = id(getattr(catalog, "pack", catalog))
+    cached = _EMPIRICAL_COORDS_CACHE.get(pack_id)
+    if cached is not None:
+        return cached
+    buckets: dict[str, list[tuple[int, int]]] = {}
+    for guide in academy_reference(catalog).get("comps", []):
+        units = guide.get("position_units") or guide.get("final_units") or []
+        for unit in units:
+            uid = unit.get("id")
+            idx = unit.get("board_index")
+            if uid and type(idx) is int and 0 <= idx < 28:
+                buckets.setdefault(uid, []).append((idx // 7, idx % 7))
+    coords = {
+        uid: (
+            sum(r for r, _ in pts) / len(pts),
+            sum(c for _, c in pts) / len(pts),
+        )
+        for uid, pts in buckets.items()
+    }
+    if len(_EMPIRICAL_COORDS_CACHE) >= 4:
+        _EMPIRICAL_COORDS_CACHE.clear()
+    _EMPIRICAL_COORDS_CACHE[pack_id] = coords
+    return coords
+
+
+def _reconcile_bridged_cells(cells, details, catalog, target_stars):
+    """Sync a bridged Academy board 1-to-1 with MetaTFT's exact roster.
+
+    Keeps every shared champion at its original Academy hex, removes Academy-only
+    extras, and places missing MetaTFT roster units into matching front/back hexes
+    (preferring vacated slots from swapped-out Academy units).
+    """
+    known_champs = catalog.entities.get("champions") or {}
+    roster_ids = []
+    seen_roster = set()
+    for u in (details.get("units") or []):
+        uid = u.get("id")
+        if uid and uid in known_champs and uid not in seen_roster:
+            seen_roster.add(uid)
+            roster_ids.append(uid)
+    if not roster_ids:
+        return cells, False
+
+    kept = []
+    kept_ids = set()
+    occupied = set()
+    vacated = []
+    for cell in cells:
+        cid = cell.get("id")
+        row = cell.get("row")
+        col = cell.get("column")
+        if row is None or col is None:
+            idx = cell.get("board_index")
+            if type(idx) is int and 0 <= idx < 28:
+                row, col = divmod(idx, 7)
+            else:
+                continue
+        if cid in seen_roster and cid not in kept_ids:
+            kept.append(cell)
+            kept_ids.add(cid)
+            occupied.add((row, col))
+        else:
+            vacated.append((row, col))
+
+    missing = [uid for uid in roster_ids if uid not in kept_ids]
+    if not missing and len(kept) == len(cells):
+        return kept, False
+
+    role_by_uid = {}
+    items_by_uid = {}
+    for role, row in core_gear(details.get("gear") or []):
+        uid = (row.get("unit") or {}).get("id")
+        if uid:
+            role_by_uid[uid] = role
+            items_by_uid[uid] = [it.get("id") for it in (row.get("items") or []) if it.get("id")]
+    for row in (details.get("gear") or []):
+        uid = (row.get("unit") or {}).get("id")
+        if uid and uid not in items_by_uid:
+            items_by_uid[uid] = [it.get("id") for it in (row.get("items") or []) if it.get("id")]
+
+    emp_coords = _empirical_champion_coords(catalog)
+    mech_champs = (load_s19_mechanics() or {}).get("champions") or {}
+
+    def preferred_pos(uid):
+        role = role_by_uid.get(uid, "")
+        if role in ("主坦", "副坦"):
+            emp = emp_coords.get(uid)
+            return 0, (int(round(emp[1])) if emp else 3), "front"
+        emp = emp_coords.get(uid)
+        if emp is not None:
+            pref_r = max(0, min(3, int(round(emp[0]))))
+            pref_c = max(0, min(6, int(round(emp[1]))))
+            return pref_r, pref_c, ("front" if emp[0] < 1.75 else "back")
+        traits = set((mech_champs.get(uid) or {}).get("traits") or ())
+        if traits & _FRONTLINE_TRAITS:
+            return 0, 3, "front"
+        return 3, 0, "back"
+
+    role_priority = {"主坦": 0, "主C": 1, "副坦": 2, "副C": 3}
+    missing.sort(
+        key=lambda uid: (
+            role_priority.get(role_by_uid.get(uid, ""), 9),
+            -(known_champs.get(uid, {}).get("cost") or 0),
+            uid,
+        )
+    )
+
+    vacated_open = [pos for pos in vacated if pos not in occupied]
+    placed = list(kept)
+
+    def pick_slot(pref_r, pref_c, line):
+        half_rows = (0, 1) if line == "front" else (3, 2)
+        same_half_vac = [p for p in vacated_open if p[0] in half_rows and p not in occupied]
+        if same_half_vac:
+            same_half_vac.sort(key=lambda p: (abs(p[0] - pref_r), abs(p[1] - pref_c)))
+            return same_half_vac[0]
+        col_order = _FRONT_COL_ORDER if line == "front" else _BACK_COL_ORDER
+        row_order = [pref_r] + [r for r in half_rows if r != pref_r]
+        for r in row_order:
+            open_cols = [c for c in col_order if (r, c) not in occupied]
+            if open_cols:
+                open_cols.sort(key=lambda c: (abs(c - pref_c), col_order.index(c)))
+                return (r, open_cols[0])
+        other_rows = [r for r in (1, 2, 0, 3) if r not in row_order]
+        for r in other_rows:
+            open_cols = [c for c in col_order if (r, c) not in occupied]
+            if open_cols:
+                open_cols.sort(key=lambda c: (abs(c - pref_c), col_order.index(c)))
+                return (r, open_cols[0])
+        return None
+
+    for uid in missing:
+        pref_r, pref_c, line = preferred_pos(uid)
+        slot = pick_slot(pref_r, pref_c, line)
+        if slot is None:
+            continue
+        r, c = slot
+        occupied.add(slot)
+        if slot in vacated_open:
+            vacated_open.remove(slot)
+        is_three = uid in target_stars
+        placed.append({
+            "id": uid,
+            "name": catalog.name(uid),
+            "board_index": r * 7 + c,
+            "row": r,
+            "column": c,
+            "stars": 3 if is_three else 2,
+            "items": items_by_uid.get(uid, []),
+            "is_three_star": is_three,
+            "cost": known_champs.get(uid, {}).get("cost"),
+            "reconciled": True,
+        })
+
+    placed.sort(key=lambda cell: cell.get("board_index", 0))
+    return placed, True
+
+
 def resolve_positioning(details, catalog):
     """Return 4x7 mini positioning board data directly or via closely matching Academy guide."""
     if not details or not catalog:
@@ -813,10 +1165,16 @@ def resolve_positioning(details, catalog):
         board = positioning(catalog, related["id"])
         cells = enrich(board.get("cells") or [])
         if cells:
+            cells, synced = _reconcile_bridged_cells(cells, details, catalog, target_stars)
+            source_label = (
+                f"参考站位（已按本阵名单同步校准 · 原攻略：{related['name']} · ★★★ 优先追三）"
+                if synced
+                else f"参考站位（相近攻略：{related['name']} · ★★★ 优先追三）"
+            )
             return {
                 "cells": cells,
-                "source_label": f"参考站位（相近攻略：{related['name']} · ★★★ 优先追三）",
-                "comp_name": related["name"],
+                "source_label": source_label,
+                "comp_name": details["name"] if synced else related["name"],
             }
     return None
 
@@ -949,6 +1307,7 @@ def early_transition_policy(scan, details, *, units=None, carry_id=None, tank_id
 
 
 _OPENER_TRUE_DAMAGE_ANCHORS = frozenset({"DA_Senna19", "DA_Ekko19"})
+_OPENER_TRUE_DAMAGE_EMBLEM = "DA_TrueDamage19_Emblem"
 _OPENER_TRUE_DAMAGE_LOW = frozenset({"DA_Kennen19", "DA_Qiyana19"})
 _OPENER_ECONOMY = {
     "DA_Illaoi19": "大触掉钱",
@@ -1027,7 +1386,18 @@ def build_stage1_opener_guide(scan, catalog, *, top_comps=None, slams=None, pref
         if uid and isinstance(cnt, int) and cnt > 0
     }
     champions = catalog.entities["champions"]
-    has_td_anchor = bool((board | set(bought_counts) | set(shop)) & _OPENER_TRUE_DAMAGE_ANCHORS)
+    held_all_items = {
+        base_item_id(x) for x in (
+            list(scan.get("equipped_items") or ())
+            + list(scan.get("bench_equipped_items") or ())
+            + list(scan.get("inventory_items") or ())
+            + list(scan.get("manual_owned_items") or ())
+        ) if x
+    }
+    has_td_anchor = bool(
+        ((board | set(bought_counts) | set(shop)) & _OPENER_TRUE_DAMAGE_ANCHORS)
+        or (_OPENER_TRUE_DAMAGE_EMBLEM in held_all_items)
+    )
     slots, frontline = [], []
     for idx, uid in enumerate(shop):
         unit = champions.get(uid, {})
@@ -1693,7 +2063,7 @@ def _library_for_target(catalog, target_id, preferred_source):
 def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target_comp=None,
                           owned_augments=None, excluded_comps=None, allowed_comps=None,
                           library=None, age_seconds=0, force_list=False, direction_override=None,
-                          prefs=None, last_auto_aug_round=None):
+                          prefs=None, last_auto_aug_round=None, pending_aug_pick=None):
     """Build complete UI-agnostic payload for AdviceOverlay + DetailPopup + ShopHighlight."""
     if not catalog:
         return None
@@ -1811,12 +2181,22 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             "name": catalog.name(aid),
             "switch_choices": switch_choices,
         })
-    held_emblems = detect_held_emblems(scan, catalog)
-    emblem_line = (
-        "已持转职：" + " / ".join(e["item_name"] for e in held_emblems[:2])
+    held_emblems = sorted(detect_held_emblems(scan, catalog), key=lambda e: e["item_id"])
+    unlocked_spat_line, _ = build_spatula_pan_advice(scan, catalog, details=None)
+    base_emblem_line = (
+        "已持转职：" + " / ".join(e["item_name"] for e in held_emblems[:3])
         + f" → 优先开高{held_emblems[0]['trait_name']} / 对应变阵"
         if held_emblems else None
     )
+    if unlocked_spat_line and base_emblem_line:
+        emblem_line = f"{unlocked_spat_line}  |  {base_emblem_line}"
+    else:
+        emblem_line = unlocked_spat_line or base_emblem_line
+    pending_aug_opts = [
+        {"id": cid, "name": catalog.name(cid)}
+        for cid in ((pending_aug_pick or {}).get("choices") or ())
+        if cid
+    ] if isinstance(pending_aug_pick, dict) else []
     slams = flexible_item_slams(
         scan, catalog, source=source, goal=goal,
         excluded_comps=excluded, allowed_comps=allowed or None, library=library,
@@ -1885,6 +2265,29 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             else:
                 roster_progress_line = None
 
+            # Locked-comp 3-tier emblem banner:
+            # 1) Always surface actionable Spatula/Frying Pan craft advice when holding Spat/Pan.
+            # 2) If holding an emblem that matches the locked comp's traits (and not yet late-formed),
+            #    show in-comp placement guidance instead of "pivot".
+            # 3) Suppress unrelated emblems and late-formed Stage 5+ / >=75% roster emblem pivot noise.
+            stage_num_lk, _ = _parse_stage(stage_str)
+            comp_ratio = (owned_cnt / total_cnt) if (board_ids and total_cnt) else 0.0
+            is_late_formed = (stage_num_lk is not None and stage_num_lk >= 5) or (comp_ratio >= 0.75)
+            all_lk_traits, _ = _comp_trait_name_sets(details, catalog)
+            matching_held = [e for e in held_emblems if e["trait_name"] in all_lk_traits]
+            locked_spat_line = gear_hints.get("spat_pan_line")
+            if matching_held and not is_late_formed:
+                lk_emb_line = (
+                    "已持本阵转职：" + " / ".join(e["item_name"] for e in matching_held[:2])
+                    + f" → 给高费前排/副C开高{matching_held[0]['trait_name']}，腾出低费挂件位"
+                )
+            else:
+                lk_emb_line = None
+            if locked_spat_line and lk_emb_line:
+                locked_emblem_line = f"{locked_spat_line}  |  {lk_emb_line}"
+            else:
+                locked_emblem_line = locked_spat_line or lk_emb_line
+
             hud_badge = f"{stage_str}{stale_tag}" if stage_str else ("待刷新" if stale_tag else "")
             collapsed_extra = (f" · 店有{shop_hit_labels[0]}" if shop_hit_labels
                                else f" · 可合{gear_hints['craftable_now'][0]['name']}" if gear_hints["craftable_now"]
@@ -1898,9 +2301,10 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             eff_tempo = (detail.get("tempo_plan") or {}).get("compact") if show_pacing else None
             sig = ("locked", tid, hud_badge, in_combat, tuple((u["id"], u["owned"], u["in_shop"]) for u in roster_status),
                    tuple((s["slot"], s["id"], s.get("style")) for s in shop_slots),
-                   craft_line, carousel_line, reforge_line, missing_gear_line, roster_progress_line, emblem_line,
+                   craft_line, carousel_line, reforge_line, missing_gear_line, roster_progress_line, locked_emblem_line,
                    eff_pacing, eff_tempo, owned_aug_line,
                    tuple((c["id"], len(c["switch_choices"])) for c in owned_augment_chips),
+                   tuple(p["id"] for p in pending_aug_opts),
                    (sera_hl or {}).get("tone"), (sera_hl or {}).get("label"), len(excluded))
             return {
                 "mode": "locked",
@@ -1919,7 +2323,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 "slam_line": None,
                 "carousel_line": carousel_line,
                 "reforge_line": reforge_line,
-                "emblem_line": emblem_line,
+                "emblem_line": locked_emblem_line,
                 "missing_gear_line": missing_gear_line,
                 "pacing_hint": eff_pacing,
                 "tempo_compact": eff_tempo,
@@ -1927,6 +2331,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 "seraphine_highlight": sera_hl,
                 "owned_aug_line": owned_aug_line,
                 "owned_augment_chips": owned_augment_chips,
+                "pending_aug_pick": pending_aug_opts,
                 "shop_highlight_slots": shop_slots,
                 "excluded_count": len(excluded),
                 "detail": detail,
@@ -1943,6 +2348,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
     )
     hud_badge = f"{stage_str}{stale_tag}" if stage_str else ("待刷新" if stale_tag else "")
     lib = library if (library and library.source == source) else CompLibrary(catalog, source)
+    custom_lib = None
 
     items = []
     top_craft_line = None
@@ -1952,11 +2358,22 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
     candidates = rec["candidates"]
     for idx, cand in enumerate(candidates[:3]):
         cid = cand["id"]
-        entry = lib._entries.get(cid) if lib else None
-        details = lib.details(cid) if lib and cid in lib.comps else None
+        cand_lib = lib
+        cand_source = source
+        if (not lib or cid not in lib.comps) and str(cid).startswith("custom:"):
+            if custom_lib is None:
+                try:
+                    custom_lib = CompLibrary(catalog, "custom")
+                except Exception:
+                    custom_lib = False
+            if custom_lib and cid in custom_lib.comps:
+                cand_lib = custom_lib
+                cand_source = "custom"
+        entry = cand_lib._entries.get(cid) if cand_lib else None
+        details = cand_lib.details(cid) if cand_lib and cid in cand_lib.comps else None
         is_target = bool(target_comp and str(target_comp) == str(cid))
         detail, role_gear, units, three_star_ids, sub_bottom, gear_hints, pacing = _build_comp_detail(
-            cid, details, entry, cand, scan, catalog, source, is_target=is_target,
+            cid, details, entry, cand, scan, catalog, cand_source, is_target=is_target,
             slams=None if is_target else slams,
         )
         if not show_reforge:
@@ -2033,6 +2450,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
     sig = ("comps", hud_badge, source, goal, target_comp, shop_line, top_craft_line, slam_line,
            top_carousel_line, top_reforge_line, emblem_line, owned_aug_line,
            tuple((c["id"], len(c["switch_choices"])) for c in owned_augment_chips),
+           tuple(p["id"] for p in pending_aug_opts),
            tuple(excluded), tuple(sorted(allowed)),
            opener_banner, tuple((b["id"], b["count"]) for b in opener_bought_badges),
            tuple((s["slot"], s["id"], s["style"], s["priority"], s["tag"]) for s in shop_slots),
@@ -2053,6 +2471,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         "emblem_line": emblem_line,
         "owned_aug_line": owned_aug_line,
         "owned_augment_chips": owned_augment_chips,
+        "pending_aug_pick": pending_aug_opts,
         "seraphine_alert": top_seraphine_alert,
         "shop_highlight_slots": shop_slots,
         "excluded_count": len(excluded),

@@ -780,9 +780,9 @@ class QtQuickLookupPanel(QWidget):
                     lambda _=False, cid=details["id"]: self.on_delete_custom_comp(cid),
                     variant="ghost",
                 ))
-        elif self.on_toggle_pool_comp:
+        if self.on_toggle_pool_comp:
             pool_state = self.get_comp_pool() if self.get_comp_pool else {}
-            src_key = "academy" if academy else "metatft"
+            src_key = "custom" if custom_comp else ("academy" if academy else "metatft")
             in_pool = str(details["id"]) in set((pool_state or {}).get(src_key) or ())
             pool_btn = _styled_btn(
                 "✓ 已在推荐池" if in_pool else "+ 加入推荐池",

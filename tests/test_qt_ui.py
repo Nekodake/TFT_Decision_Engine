@@ -720,7 +720,7 @@ class QtSchemeBTests(unittest.TestCase):
                     for c_item in p_stage5["detail"]["carousel_components"]:
                         self.assertNotIn("Component_", c_item.get("id", ""))
 
-                # 6) Default overlay position sits at upper-right of board with room on the right for DetailPopup
+                # 6) Default overlay position leaves room on the RIGHT for DetailPopup (so expanding never covers the board)
                 from PySide6.QtCore import QRect
                 from tft_assistant.qt_ui.overlay import (
                     DETAIL_POPUP_WIDTH, OVERLAY_RICH_WIDTH, _default_overlay_pos,
@@ -1425,14 +1425,15 @@ class QtSchemeBTests(unittest.TestCase):
                     {"DA_DemonVision19", "DA_Juggernaut19"},
                 )
 
-                # 20) Auto-capture hovered augment on modal close + 1-click switch + emblem boost + roster progress + manual item toggle + Stage 1 badge adjust
+                # 20) Auto-capture clicked augment on modal close + 1-click switch + emblem boost + roster progress + manual item toggle + Stage 1 badge adjust
                 all_augs = list(cat.entities["augments"].keys())[:3]
                 win._reset_match_progress()
                 aug_open_scan = {**home_scan, "stage": "2-1", "augment_choices": list(all_augs)}
                 win._apply_board_scan(aug_open_scan, cat, False, "auto")
                 self.assertIsNotNone(win._active_aug_session)
-                win._active_aug_session["last_hover_slot"] = 1
-                win._active_aug_session["last_hover_ts"] = _t.monotonic()
+                win._active_aug_session["clicked_slot"] = 1
+                win._active_aug_session["clicked_ts"] = _t.monotonic()
+                win._active_aug_session["click_locked"] = True
                 aug_closed_scan = {**home_scan, "stage": "2-1", "augment_choices": []}
                 win._apply_board_scan(aug_closed_scan, cat, False, "auto")
                 self.assertIn(all_augs[1], win.owned_augments)
@@ -1629,6 +1630,76 @@ class QtSchemeBTests(unittest.TestCase):
                 ddlg = QtDiagnosticsDialog(win)
                 self.qapp.processEvents()
                 ddlg.close()
+
+                # 24) Regression tests for live Emblem-lobby bugs:
+                #  (a) Stage 1 flicker rollback & single-count per shop slot (no x4/x3 inflation!)
+                win._reset_match_progress()
+                win._track_stage1_shop_purchases("1-3", ["DA_Ziggs19", "DA_Katarina19", "DA_Olaf19", "DA_Taric19", "DA_Neeko19"])
+                # Flicker Katarina -> None -> Katarina -> None multiple times within same shop roll
+                win._track_stage1_shop_purchases("1-3", ["DA_Ziggs19", None, "DA_Olaf19", "DA_Taric19", "DA_Neeko19"])
+                self.assertEqual(win.stage1_bought_counts.get("DA_Katarina19"), 1)
+                win._track_stage1_shop_purchases("1-3", ["DA_Ziggs19", "DA_Katarina19", "DA_Olaf19", "DA_Taric19", "DA_Neeko19"])
+                self.assertNotIn("DA_Katarina19", win.stage1_bought_counts)  # Rolled back flicker!
+                win._track_stage1_shop_purchases("1-3", ["DA_Ziggs19", None, "DA_Olaf19", "DA_Taric19", "DA_Neeko19"])
+                self.assertEqual(win.stage1_bought_counts.get("DA_Katarina19"), 1)
+
+                #  (b) Holding True Damage Emblem triggers 真伤收菜 in Stage 1 + 3 emblems all shown stably
+                td_emb_g = build_stage1_opener_guide(
+                    {"stage": "1-2", "inventory_items": ["DA_TrueDamage19_Emblem"],
+                     "shop_units": ["DA_Kennen19", "DA_Qiyana19", None, None, None]},
+                    cat,
+                )
+                self.assertEqual({s["id"]: s["tag"] for s in td_emb_g["shop_slots"]},
+                                 {"DA_Kennen19": "真伤收菜", "DA_Qiyana19": "真伤收菜"})
+                p_3emb = build_overlay_payload(
+                    {"stage": "2-2", "inventory_items": ["DA_TrueDamage19_Emblem", "DA_DemonVision19_Emblem", "DA_Juggernaut19_Emblem"]},
+                    cat,
+                )
+                for nm in ("真实伤害纹章", "摇滚恶魔纹章", "主宰纹章"):
+                    self.assertIn(nm, p_3emb.get("emblem_line") or "")
+
+                #  (c) Confirmed card click auto-captures; hover-only or click on unresolved slot NEVER mis-records another slot
+                import time as _time
+                win._reset_match_progress()
+                win._apply_board_scan({**home_scan, "stage": "2-1", "augment_choices": [all_augs[0], all_augs[1], ""]}, cat, False, "auto")
+                # Simulate hovering slot 1 then clicking unresolved slot 2 -> must NOT falsely record slot 1!
+                win._active_aug_session["last_hover_slot"] = 1
+                win._active_aug_session["last_hover_ts"] = _time.monotonic()
+                win._active_aug_session["clicked_slot"] = 2
+                win._active_aug_session["clicked_ts"] = _time.monotonic()
+                win._active_aug_session["click_locked"] = True
+                win._apply_board_scan({**home_scan, "stage": "2-1", "augment_choices": []}, cat, False, "auto")
+                self.assertEqual(win.owned_augments, [])
+                self.assertIsNotNone(win._pending_aug_pick)
+                p_pend = win._build_board_overlay_payload()
+                self.assertEqual(len(p_pend.get("pending_aug_pick") or []), 2)
+                win.record_owned_augment(all_augs[0])
+                self.assertIsNone(win._pending_aug_pick)
+
+                # Confirmed click on resolved slot 0 auto-captures cleanly
+                win._reset_match_progress()
+                win._apply_board_scan({**home_scan, "stage": "2-1", "augment_choices": list(all_augs)}, cat, False, "auto")
+                win._active_aug_session["clicked_slot"] = 0
+                win._active_aug_session["clicked_ts"] = _time.monotonic()
+                win._active_aug_session["click_locked"] = True
+                win._apply_board_scan({**home_scan, "stage": "2-1", "augment_choices": []}, cat, False, "auto")
+                self.assertEqual(win.owned_augments, [all_augs[0]])
+                self.assertIsNone(win._pending_aug_pick)
+
+                #  (d) DetailPopup prefers opening to the RIGHT (never covering center board) and flips left only near right edge
+                from tft_assistant.qt_ui.overlay import DETAIL_POPUP_WIDTH, OVERLAY_RICH_WIDTH
+                sr = win.overlay.screen().availableGeometry()
+                right_room_x = max(sr.left() + 20, sr.right() - OVERLAY_RICH_WIDTH - DETAIL_POPUP_WIDTH - 24)
+                win.overlay.move(right_room_x, 80)
+                win.overlay.detail_popup.show_for(None, win.overlay, p_3emb["default_detail"], cat, pinned=True)
+                self.qapp.processEvents()
+                self.assertGreater(win.overlay.detail_popup.x(), win.overlay.x())
+                # When dragged flush to the right screen edge, automatically flip to left so it never clips off-screen
+                win.overlay.move(sr.right() - win.overlay.width() - 8, 80)
+                win.overlay.detail_popup.show_for(None, win.overlay, p_3emb["default_detail"], cat, pinned=True)
+                self.qapp.processEvents()
+                self.assertLess(win.overlay.detail_popup.x(), win.overlay.x())
+                win.overlay.detail_popup.hide_popup()
             finally:
                 win.close()
                 self.qapp.processEvents()
@@ -1663,6 +1734,182 @@ class QtSchemeBTests(unittest.TestCase):
                 "stage": "1-1", "inventory_components": parts, "shop_units": ["DA_Taric19"],
             }, cat)
             self.assertEqual(front["shop_slots"][0]["tag"], tag)
+
+    def test_bridged_positioning_matches_comp_roster(self):
+        """Every MetaTFT comp with a bridged 4x7 board must match its exact roster 1-to-1 with unique hexes."""
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.data import DataStore
+        from tft_assistant.overlay_model import resolve_positioning
+
+        cat = DataStore().load()
+        lib = CompLibrary(cat, "metatft")
+        checked = 0
+        for cid in lib.comps:
+            details = lib.details(cid)
+            pos = resolve_positioning(details, cat)
+            if not pos:
+                continue
+            checked += 1
+            roster_ids = [u["id"] for u in (details.get("units") or []) if u.get("id") in cat.entities["champions"]]
+            board_ids = [cell["id"] for cell in pos["cells"]]
+            board_indices = [cell["board_index"] for cell in pos["cells"]]
+            self.assertEqual(
+                set(board_ids), set(roster_ids),
+                f"{cid} {details['name']} board units differ from roster",
+            )
+            self.assertEqual(len(board_ids), len(set(board_ids)), f"{cid} has duplicate champions on board")
+            self.assertEqual(len(board_indices), len(set(board_indices)), f"{cid} has overlapping hex indices")
+            self.assertTrue(all(0 <= idx < 28 for idx in board_indices))
+
+        self.assertGreaterEqual(checked, 20)
+        # Specific user-reported case: 非主流 · 奇亚娜 must include 奎桑提 on frontline and drop non-roster Academy extras
+        if "431010" in lib.comps:
+            q_det = lib.details("431010")
+            q_pos = resolve_positioning(q_det, cat)
+            self.assertIsNotNone(q_pos)
+            by_id = {c["id"]: c for c in q_pos["cells"]}
+            self.assertIn("DA_KSante19", by_id)
+            self.assertIn(by_id["DA_KSante19"]["row"], (0, 1))
+            self.assertNotIn("DA_Leona19", by_id)
+            self.assertNotIn("DA_Aurora19", by_id)
+
+    def test_custom_comp_in_recommendation_pool(self):
+        """Player-created custom comps appear in QtCompPoolDialog ('我的自建') and compete in live recommendations."""
+        import tempfile
+        from pathlib import Path
+        from tft_assistant import custom_comps as cc_mod
+        from tft_assistant.board_directions import recommend_directions
+        from tft_assistant.data import DataStore
+        from tft_assistant.overlay_model import active_pool_ids, build_overlay_payload
+        from tft_assistant.qt_ui.dialogs import QtCompPoolDialog
+
+        cat = DataStore().load()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp) / "custom_comps.json"
+            with patch.object(cc_mod, "CUSTOM_COMPS_PATH", tmp_path):
+                saved = cc_mod.upsert_custom_comp({
+                    "name": "自建泽丽蒙多",
+                    "season": cat.season,
+                    "pace": "灵活运营",
+                    "position_units": [
+                        {"id": "DA_Zeri19", "board_index": 27, "stars": 2, "items": ["DA_GuinsoosRageblade", "DA_InfinityEdge"]},
+                        {"id": "DA_DrMundo19", "board_index": 3, "stars": 2, "items": ["DA_GargoyleStoneplate"]},
+                        {"id": "DA_KSante19", "board_index": 4, "stars": 2, "items": []},
+                    ],
+                }, catalog=cat)
+                cid = saved["id"]
+                pool = {"enabled": True, "season": cat.season, "metatft": ["431010"], "academy": [], "custom": [cid]}
+
+                # 1. Dialog lists the custom comp under "我的自建"
+                dlg = QtCompPoolDialog(cat, pool, initial_source="custom")
+                try:
+                    self.assertIn("custom", dlg.libraries)
+                    self.assertEqual(dlg.current_source, "custom")
+                    self.assertIn(cid, dlg._row_widgets)
+                    self.assertEqual(dlg.result_pool()["custom"], [cid])
+                finally:
+                    dlg.close()
+
+                # 2. active_pool_ids merges MetaTFT + selected custom comps
+                merged = active_pool_ids(pool, "metatft", cat)
+                self.assertIn(cid, merged)
+
+                # 3. Live board recommendation & overlay payload rank and render the custom comp cleanly
+                scan = {
+                    "stage": "4-2",
+                    "recap_units": [{"id": "DA_Zeri19"}, {"id": "DA_DrMundo19"}, {"id": "DA_KSante19"}],
+                    "equipped_items": ["DA_GuinsoosRageblade", "DA_InfinityEdge"],
+                    "inventory_components": {"DA_Component_ChainVest": 1, "DA_Component_NegatronCloak": 1},
+                }
+                rec = recommend_directions(scan, cat, source="metatft", allowed_comps=merged)
+                self.assertTrue(rec["candidates"])
+                self.assertEqual(rec["candidates"][0]["id"], cid)
+
+                payload = build_overlay_payload(scan, cat, source="metatft", allowed_comps=merged)
+                self.assertEqual(payload["items"][0]["id"], cid)
+                self.assertEqual(payload["items"][0]["name"], "自建泽丽蒙多")
+                self.assertIsNotNone(payload["items"][0]["detail"]["mini_board"])
+
+    def test_full_game_video_bugfixes(self):
+        """Regression tests for Spatula/Pan crafting, late-game emblem suppression, augment tier OCR & Lv9 pacing."""
+        from tft_assistant.board_scanner import _resolve_augment_ocr_detailed
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.data import DataStore
+        from tft_assistant.lookup import compare_augments
+        from tft_assistant.overlay_model import (
+            build_overlay_payload, build_spatula_pan_advice, craftable_and_carousel, pacing_advice,
+        )
+
+        cat = DataStore().load()
+        lib = CompLibrary(cat, "metatft")
+        morde_id = "431001"
+        self.assertIn(morde_id, lib.comps)
+        morde_det = lib.details(morde_id)
+
+        # 1) Frying Pan + Cloak in Pentakill Morde -> suggests Mosher emblem & protects Cloak from Reforger!
+        pan_scan = {
+            "stage": "5-1", "level": 9, "gold": 12, "has_reforger": True,
+            "inventory_components": {
+                "DA_Component_FryingPan": 1,
+                "DA_Component_NegatronCloak": 1,
+                "DA_Component_BFSword": 1,
+            },
+            "equipped_items": ["DA_EdgeOfNight", "DA_Bloodthirster", "DA_SteraksGage"],
+        }
+        line, protected = build_spatula_pan_advice(pan_scan, cat, details=morde_det)
+        self.assertIsNotNone(line)
+        self.assertIn("舞者纹章", line)
+        self.assertIn("DA_Component_NegatronCloak", protected)
+        hints = craftable_and_carousel(pan_scan, morde_det, cat)
+        self.assertNotIn("DA_Component_NegatronCloak", [c["id"] for c in hints["reforge_candidates"]])
+        # Stage 5-1+ carousel never suggests unrelated Swiftstriker emblem for Pentakill Morde
+        self.assertNotIn("DA_Swiftstriker19_Emblem", [c["id"] for c in hints["carousel_components"]])
+
+        # Unlocked mode with Frying Pan + Sword + Bow lists craftable emblems right now
+        unlk_line, _ = build_spatula_pan_advice({
+            "inventory_components": {
+                "DA_Component_FryingPan": 1, "DA_Component_BFSword": 1, "DA_Component_RecurveBow": 1,
+            }
+        }, cat, details=None)
+        self.assertIn("锅/铲可合", unlk_line)
+        self.assertIn("音乐制作人纹章", unlk_line)
+        self.assertIn("迅击鼓手纹章", unlk_line)
+
+        # 2) Locked Stage 6-1 (or unrelated emblem) suppresses "已持转职 → 对应变阵" spam
+        late_scan = {
+            "stage": "6-1", "level": 9, "gold": 8,
+            "recap_units": [{"id": u["id"]} for u in morde_det["units"]],
+            "equipped_items": ["DA_Hitmaker19_Emblem"],
+        }
+        p_late = build_overlay_payload(late_scan, cat, source="metatft", target_comp=morde_id)
+        self.assertIsNone(p_late["emblem_line"])
+
+        # Locked early Stage 3-2 with matching Pentakill emblem gives in-comp placement hint (not "变阵")
+        early_match_scan = {
+            "stage": "3-2", "level": 6, "gold": 35,
+            "recap_units": [{"id": "DA_Olaf19"}, {"id": "DA_Karthus19"}],
+            "equipped_items": ["DA_Pentakill19_Emblem"],
+        }
+        p_early_match = build_overlay_payload(early_match_scan, cat, source="metatft", target_comp=morde_id)
+        self.assertIn("已持本阵转职", p_early_match["emblem_line"] or "")
+        self.assertNotIn("变阵", p_early_match["emblem_line"] or "")
+
+        # 3) Augment OCR tier & exclamation mark disambiguation + hybrid stat neutrality
+        aid_cb3, q_cb3 = _resolve_augment_ocr_detailed("1星界赐福Ⅲ", 0.82, cat)
+        self.assertEqual(aid_cb3, "DA_CelestialBlessingIII")
+        self.assertEqual(q_cb3, 3)
+        aid_tos2, q_tos2 = _resolve_augment_ocr_detailed("成吨的属性！", 0.87, cat)
+        self.assertEqual(aid_tos2, "DA_TonsOfStatsII")
+        self.assertEqual(q_tos2, 3)
+        cmp_res = compare_augments(cat, ["DA_CommerceCore", "DA_TonsOfStatsII", "DA_HoldTheLine"], stage="4-2", target=morde_id)
+        tos_row = next(r for r in cmp_res["choices"] if r["id"] == "DA_TonsOfStatsII")
+        self.assertNotEqual(tos_row.get("fit_tone"), "warn")
+        self.assertNotIn("偏法系", tos_row.get("fit_summary") or "")
+
+        # 4) Level 9 / Stage 6-1 pacing never tells player to "再考虑上 9"
+        p9 = pacing_advice("6-1", 9, 8, pace_badge="速9")
+        self.assertIn("9级大成期", p9)
+        self.assertNotIn("再考虑上 9", p9)
 
 
 if __name__ == "__main__":

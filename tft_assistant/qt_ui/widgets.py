@@ -153,9 +153,9 @@ class GlassCard(QFrame):
         super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
-        super().mouseReleaseEvent(event)
 
     def paintEvent(self, event):
         painter = QPainter(self)

@@ -2,6 +2,7 @@
 from collections import Counter
 from contextvars import copy_context
 import ctypes
+from ctypes import wintypes
 import json
 import os
 from pathlib import Path
@@ -193,10 +194,12 @@ class QtApp(QMainWindow):
         self.last_augment_comparison = None
         self._active_aug_session = None
         self._last_auto_aug_round = None
+        self._pending_aug_pick = None
         self._match_peak_stage = None
         self._match_peak_level = None
         self.stage1_bought_counts = {}
         self._prev_stage1_shop = None
+        self._stage1_counted_slots = {}
         self.manual_owned_items = Counter()
         self.manual_ignored_items = set()
         self._empty_scan_streak = 0
@@ -277,6 +280,11 @@ class QtApp(QMainWindow):
         self._shop_timer.setInterval(380)
         self._shop_timer.timeout.connect(self.shop_tick)
         self._shop_timer.start()
+
+        self._aug_cursor_timer = QTimer(self)
+        self._aug_cursor_timer.setInterval(30)
+        self._aug_cursor_timer.timeout.connect(self._poll_augment_cursor)
+        self._aug_cursor_timer.start()
 
         self._update_timer = QTimer(self)
         self._update_timer.setInterval(60000)
@@ -500,6 +508,7 @@ class QtApp(QMainWindow):
             on_toggle_owned_item=self.toggle_manual_item,
             on_adjust_stage1_bought=self.adjust_stage1_bought,
             on_switch_auto_augment=self.switch_auto_augment,
+            on_dismiss_pending_aug=self.dismiss_pending_aug_pick,
         )
 
     def set_catalog(self, catalog):
@@ -741,7 +750,8 @@ class QtApp(QMainWindow):
         enabled = bool(self.comp_pool.get("enabled"))
         mt_cnt = len(self.comp_pool.get("metatft") or ())
         ac_cnt = len(self.comp_pool.get("academy") or ())
-        total = mt_cnt + ac_cnt
+        cu_cnt = len(self.comp_pool.get("custom") or ())
+        total = mt_cnt + ac_cnt + cu_cnt
         if enabled and total > 0:
             self.pool_button.setText(f"推荐池 ({total})")
             self.pool_button.setProperty("variant", "gold")
@@ -763,12 +773,14 @@ class QtApp(QMainWindow):
         if self.comp_pool.get("enabled"):
             mt_n = len(self.comp_pool.get("metatft") or ())
             ac_n = len(self.comp_pool.get("academy") or ())
-            self.set_status(f"自定义推荐池已生效（MetaTFT {mt_n} 套 · 专家榜 {ac_n} 套）。")
+            cu_n = len(self.comp_pool.get("custom") or ())
+            self.set_status(f"自定义推荐池已生效（MetaTFT {mt_n} 套 · 专家榜 {ac_n} 套 · 自建 {cu_n} 套）。")
         else:
             self.set_status("已切换回全量推荐池（从全部榜单自动推荐）。")
         debug.record("comp_pool.updated", enabled=self.comp_pool.get("enabled"),
                      metatft=len(self.comp_pool.get("metatft") or ()),
-                     academy=len(self.comp_pool.get("academy") or ()))
+                     academy=len(self.comp_pool.get("academy") or ()),
+                     custom=len(self.comp_pool.get("custom") or ()))
 
     def show_comp_pool(self):
         catalog = self.ranking_catalog or self.catalog
@@ -835,6 +847,11 @@ class QtApp(QMainWindow):
         if delete_custom_comp(cid):
             if self.state.target_comp == cid:
                 self.set_target_comp(None)
+            cur_custom = list(self.comp_pool.get("custom") or ())
+            if cid in cur_custom:
+                cur_custom = [x for x in cur_custom if x != cid]
+                self.comp_pool = save_comp_pool({**self.comp_pool, "custom": cur_custom})
+                self._refresh_pool_button()
             self._refresh_custom_views(switch_to_custom=False)
             self.set_status("已删除该自建阵容。")
             debug.record("custom_comp.deleted", comp_id=cid)
@@ -843,7 +860,13 @@ class QtApp(QMainWindow):
         cid = str(comp_id or "")
         if not cid:
             return
-        src = "academy" if (source or self.quick_lookup.source()) == "academy" else "metatft"
+        raw_src = source or self.quick_lookup.source()
+        if cid.startswith("custom:") or raw_src == "custom":
+            src = "custom"
+        elif raw_src == "academy":
+            src = "academy"
+        else:
+            src = "metatft"
         catalog = self.ranking_catalog or self.catalog
         comp = find_comp(catalog, cid) if catalog else None
         name = comp["name"] if comp else cid
@@ -852,6 +875,7 @@ class QtApp(QMainWindow):
             "season": catalog.season if catalog else self.comp_pool.get("season"),
             "metatft": list(self.comp_pool.get("metatft") or ()),
             "academy": list(self.comp_pool.get("academy") or ()),
+            "custom": list(self.comp_pool.get("custom") or ()),
         }
         bucket = updated[src]
         if cid in bucket:
@@ -896,6 +920,7 @@ class QtApp(QMainWindow):
             # Picking an augment completes the augment round: return overlay immediately to comp advice.
             self.last_augment_comparison = None
             self._active_aug_session = None
+            self._pending_aug_pick = None
             if isinstance(self.last_board_scan, dict):
                 self.last_board_scan.pop("augment_comparison", None)
                 self.last_board_scan.pop("augment_choices", None)
@@ -980,24 +1005,78 @@ class QtApp(QMainWindow):
         nm = cat.name(uid) if cat else uid
         self.set_status(f"已调整 1 阶段备战记录：{nm} ×{nxt}" if nxt > 0 else f"已移除 1 阶段备战记录：{nm}")
 
+    def dismiss_pending_aug_pick(self):
+        self._pending_aug_pick = None
+        self.update_overlay()
+
+    def _cursor_inside_own_overlay(self, px, py) -> bool:
+        """Check whether physical screen point (px, py) falls inside TDE's own overlay or detail popup."""
+        if not self.overlay:
+            return False
+        for w in (self.overlay, getattr(self.overlay, "detail_popup", None)):
+            if not w or not w.isVisible():
+                continue
+            try:
+                dpr = float(w.devicePixelRatioF() or 1.0)
+                fg = w.frameGeometry()
+                left, top = fg.left() * dpr, fg.top() * dpr
+                right, bottom = (fg.right() + 1) * dpr, (fg.bottom() + 1) * dpr
+                if left <= px <= right and top <= py <= bottom:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _trigger_post_augment_click_scan(self):
+        """Fast follow-up scan right after player clicks an augment card so UI exits & records in <1s."""
+        if self.closed or self._active_aug_session is None or self.board_scan_running:
+            return
+        self.scan_board(trigger="auto", restore=False, silent=True)
+
+    def _poll_augment_cursor(self):
+        if self.closed or self._active_aug_session is None:
+            return
+        idx = self.window_picker.currentIndex()
+        win_obj = self.windows[idx] if 0 <= idx < len(self.windows) else None
+        if win_obj and capture.is_foreground(win_obj):
+            self._sample_augment_cursor_slot(win_obj)
+
     def _sample_augment_cursor_slot(self, win_obj=None):
-        """Read-only cursor check while 3-augment modal is open to detect which card the player hovered."""
+        """Read-only Win32 physical-pixel click capture while 3-augment modal is open."""
         session = self._active_aug_session
-        if not session:
+        if not session or session.get("click_locked"):
             return
         if win_obj is None:
             idx = self.window_picker.currentIndex()
             win_obj = self.windows[idx] if 0 <= idx < len(self.windows) else None
-        if not win_obj or not getattr(win_obj, "width", 0) or not getattr(win_obj, "height", 0):
+        if not win_obj:
             return
         try:
-            pos = QCursor.pos()
-            rx = (pos.x() - win_obj.left) / float(win_obj.width)
-            ry = (pos.y() - win_obj.top) / float(win_obj.height)
+            user = ctypes.windll.user32
+            pt = wintypes.POINT()
+            if not user.GetCursorPos(ctypes.byref(pt)):
+                return
+            state = int(user.GetAsyncKeyState(0x01))
+            lbtn_pressed = bool(state & 0x8001)
+            if self._cursor_inside_own_overlay(pt.x, pt.y):
+                return
+            rect = wintypes.RECT()
+            origin = wintypes.POINT(0, 0)
+            hwnd = getattr(win_obj, "handle", None)
+            if hwnd and user.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rect)) and user.ClientToScreen(wintypes.HWND(hwnd), ctypes.byref(origin)) and rect.right > 0 and rect.bottom > 0:
+                cx, cy, cw, ch = origin.x, origin.y, rect.right, rect.bottom
+            else:
+                cw = getattr(win_obj, "width", 0)
+                ch = getattr(win_obj, "height", 0)
+                if not cw or not ch:
+                    return
+                cx, cy = win_obj.left, win_obj.top
+            rx = (pt.x - cx) / float(cw)
+            ry = (pt.y - cy) / float(ch)
         except Exception:
             return
         # Exclude reroll buttons below the cards (ry > 0.72) and top/bottom HUD chrome.
-        if not (0.20 <= ry <= 0.72):
+        if not (0.18 <= ry <= 0.72):
             return
         slot = None
         if 0.13 <= rx < 0.38:
@@ -1006,10 +1085,19 @@ class QtApp(QMainWindow):
             slot = 1
         elif 0.62 <= rx <= 0.87:
             slot = 2
-        choices = session.get("choices") or []
-        if slot is not None and slot < len(choices) and choices[slot]:
-            session["last_hover_slot"] = slot
-            session["last_hover_ts"] = time.monotonic()
+        if slot is not None:
+            now = time.monotonic()
+            choices = session.get("choices") or []
+            if slot < len(choices) and choices[slot]:
+                session["last_hover_slot"] = slot
+                session["last_hover_ts"] = now
+            if lbtn_pressed:
+                # Lock on the first real card-body click (even if OCR missed that slot's text)
+                # so post-close chessboard clicks/hovers can NEVER overwrite the picked slot.
+                session["clicked_slot"] = slot
+                session["clicked_ts"] = now
+                session["click_locked"] = True
+                QTimer.singleShot(650, self._trigger_post_augment_click_scan)
 
     def exit_augment_view(self):
         """Exit the augment 3-choice view on the overlay and return to normal comp recommendations."""
@@ -1111,10 +1199,12 @@ class QtApp(QMainWindow):
         self._match_peak_level = None
         self.stage1_bought_counts.clear()
         self._prev_stage1_shop = None
+        self._stage1_counted_slots.clear()
         self.manual_owned_items.clear()
         self.manual_ignored_items.clear()
         self._active_aug_session = None
         self._last_auto_aug_round = None
+        self._pending_aug_pick = None
         self._empty_scan_streak = 0
         self._pending_scout_ts = 0.0
         self.last_augment_comparison = None
@@ -1273,16 +1363,18 @@ class QtApp(QMainWindow):
         return cal
 
     def _track_stage1_shop_purchases(self, stage, shop_units):
-        """Infer bought 1-2 cost bench/board units in Stage 1 via zero-cost shop-slot diffs.
+        """Infer bought 1-2 cost bench/board units in Stage 1 via flicker-proof shop-slot diffs.
 
-        When one or more slots vanish to None while >=1 other slot retains the exact same champion
-        (and no new champions appeared), the vanished cards were unambiguously purchased by the player.
+        Each slot within a given shop roll can be counted as purchased at most ONCE.
+        If a slot flickers None on a single bad OCR frame and reappears as the same card on the
+        next frame of the same shop roll, the transient increment is rolled back automatically.
         """
         st_tuple = _parse_stage_tuple(stage)
         if st_tuple is not None and st_tuple >= (2, 2):
-            if self.stage1_bought_counts or self._prev_stage1_shop is not None:
+            if self.stage1_bought_counts or self._prev_stage1_shop is not None or self._stage1_counted_slots:
                 self.stage1_bought_counts.clear()
                 self._prev_stage1_shop = None
+                self._stage1_counted_slots.clear()
             return
         if st_tuple is None or st_tuple[0] != 1:
             return
@@ -1291,16 +1383,48 @@ class QtApp(QMainWindow):
             cur.extend([None] * (5 - len(cur)))
         if not any(cur):
             return
-        prev = self._prev_stage1_shop
-        if prev is not None and len(prev) == 5:
-            kept_same = sum(1 for a, b in zip(prev, cur) if a and b and a == b)
-            replaced_new = sum(1 for a, b in zip(prev, cur) if b and a != b)
-            disappeared = [a for a, b in zip(prev, cur) if a and b is None]
-            if disappeared and replaced_new == 0 and kept_same >= 1:
-                for uid in disappeared:
-                    self.stage1_bought_counts[uid] = self.stage1_bought_counts.get(uid, 0) + 1
-                debug.record("stage1.bench_purchase_inferred", bought=disappeared, totals=dict(self.stage1_bought_counts))
-        self._prev_stage1_shop = cur
+        base = self._prev_stage1_shop
+        if base is None or len(base) != 5:
+            self._prev_stage1_shop = list(cur)
+            self._stage1_counted_slots.clear()
+            return
+
+        # Detect whether a brand-new shop roll appeared (any slot shows a different champion than baseline).
+        replaced_new = sum(1 for a, b in zip(base, cur) if b is not None and a is not None and a != b)
+        if replaced_new >= 1:
+            self._prev_stage1_shop = list(cur)
+            self._stage1_counted_slots.clear()
+            return
+
+        # Fill in any previously unseen (None) baseline slot that just became readable.
+        for idx, (a, b) in enumerate(zip(base, cur)):
+            if a is None and b is not None:
+                base[idx] = b
+
+        kept_same = sum(1 for a, b in zip(base, cur) if a and b and a == b)
+        if kept_same < 1:
+            return
+
+        # Self-healing rollback: if a slot counted as bought reappears with the exact same card, undo flicker.
+        for idx in list(self._stage1_counted_slots):
+            uid = self._stage1_counted_slots[idx]
+            if cur[idx] == uid:
+                rem = self.stage1_bought_counts.get(uid, 0) - 1
+                if rem <= 0:
+                    self.stage1_bought_counts.pop(uid, None)
+                else:
+                    self.stage1_bought_counts[uid] = rem
+                del self._stage1_counted_slots[idx]
+
+        # Count newly vanished slots at most ONCE per shop roll.
+        newly_bought = []
+        for idx, (a, b) in enumerate(zip(base, cur)):
+            if a and b is None and idx not in self._stage1_counted_slots:
+                self._stage1_counted_slots[idx] = a
+                self.stage1_bought_counts[a] = self.stage1_bought_counts.get(a, 0) + 1
+                newly_bought.append(a)
+        if newly_bought:
+            debug.record("stage1.bench_purchase_inferred", bought=newly_bought, totals=dict(self.stage1_bought_counts))
 
     def _with_manual_overrides(self, scan_dict):
         out = dict(scan_dict or {})
@@ -1381,14 +1505,21 @@ class QtApp(QMainWindow):
         if stabilized.get("augment_choices"):
             stage = stabilized.get("stage")
             choices = list(stabilized["augment_choices"])
-            if self._active_aug_session is None or self._active_aug_session.get("stage") != stage:
+            is_new_sess = (self._active_aug_session is None or self._active_aug_session.get("stage") != stage)
+            rerolled = (not is_new_sess and list(self._active_aug_session.get("choices") or []) != choices)
+            if is_new_sess or rerolled:
+                try:
+                    # Flush stale Win32 GetAsyncKeyState bit-0 before listening for the actual augment pick click.
+                    ctypes.windll.user32.GetAsyncKeyState(0x01)
+                except Exception:
+                    pass
                 self._active_aug_session = {
                     "choices": choices, "stage": stage,
                     "last_hover_slot": None, "last_hover_ts": 0.0,
+                    "clicked_slot": None, "clicked_ts": 0.0, "click_locked": False,
                 }
             else:
                 self._active_aug_session["choices"] = choices
-            self._sample_augment_cursor_slot()
             target = self._active_augment_target(catalog, scan=stabilized)
             comparison = compare_augments(
                 catalog, choices, stage, target,
@@ -1410,25 +1541,35 @@ class QtApp(QMainWindow):
             self.update_overlay()
             return
 
-        # Augment modal just closed -> auto-capture the hovered augment choice without requiring a manual click!
+        # Augment modal just closed -> ONLY auto-record a confirmed card-body left-click
+        # (never guess from stale hover or post-close chessboard mouse movement!).
         if self._active_aug_session is not None:
-            self._sample_augment_cursor_slot()
             sess = self._active_aug_session
             self._active_aug_session = None
-            slot = sess.get("last_hover_slot")
-            ts_h = float(sess.get("last_hover_ts") or 0.0)
+            now_c = time.monotonic()
             choices = list(sess.get("choices") or [])
-            if slot is not None and slot < len(choices) and choices[slot] and (time.monotonic() - ts_h) <= 10.0:
-                picked = choices[slot]
+            valid_choices = [c for c in choices if c]
+            c_slot = sess.get("clicked_slot")
+            c_ts = float(sess.get("clicked_ts") or 0.0)
+            click_fresh = (c_slot is not None and (now_c - c_ts) <= 25.0)
+            if click_fresh and c_slot < len(choices) and choices[c_slot]:
+                picked = choices[c_slot]
+                self._pending_aug_pick = None
                 if picked not in self.owned_augments:
                     self.owned_augments.append(picked)
                     if len(self.owned_augments) > 4:
                         self.owned_augments = self.owned_augments[-4:]
                     self.state.augments = list(self.owned_augments)
                     self._last_auto_aug_round = {
-                        "picked": picked, "choices": [c for c in choices if c], "stage": sess.get("stage"),
+                        "picked": picked, "choices": valid_choices, "stage": sess.get("stage"),
                     }
-                    debug.record("augment.auto_captured", picked=picked, slot=slot, choices=choices)
+                    debug.record("augment.auto_captured", picked=picked, slot=c_slot,
+                                 via="click", choices=choices)
+            else:
+                if click_fresh:
+                    debug.record("augment.auto_capture_unresolved_slot", slot=c_slot, choices=choices)
+                if len(valid_choices) >= 2:
+                    self._pending_aug_pick = {"choices": valid_choices, "stage": sess.get("stage")}
 
         self.last_augment_comparison = None
         self.quick_lookup.apply_board_scan(stabilized)
@@ -1510,6 +1651,7 @@ class QtApp(QMainWindow):
             direction_override=dir_override,
             prefs=self.overlay_prefs,
             last_auto_aug_round=self._last_auto_aug_round,
+            pending_aug_pick=self._pending_aug_pick,
         )
 
     def update_overlay(self):
@@ -2010,10 +2152,12 @@ class QtApp(QMainWindow):
         self._match_peak_level = None
         self.stage1_bought_counts.clear()
         self._prev_stage1_shop = None
+        self._stage1_counted_slots.clear()
         self.manual_owned_items.clear()
         self.manual_ignored_items.clear()
         self._active_aug_session = None
         self._last_auto_aug_round = None
+        self._pending_aug_pick = None
         self._empty_scan_streak = 0
         self._saw_lobby_gap = False
         self._pending_scout_ts = 0.0
@@ -2039,6 +2183,7 @@ class QtApp(QMainWindow):
         self._drain_timer.stop()
         self._auto_timer.stop()
         self._shop_timer.stop()
+        self._aug_cursor_timer.stop()
         self._update_timer.stop()
         self.capture_generation += 1
         if self.hotkey is not None:

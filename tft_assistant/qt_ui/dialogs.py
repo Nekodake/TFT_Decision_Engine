@@ -720,7 +720,7 @@ class QtSettingsDialog(QDialog):
             [
                 ("opener_enabled", "1 阶段开局定调横条与留牌提示（总开关）", "关闭后 1 阶段不显示开局定调条与开局商店框"),
                 ("opener_pair", "★ 对子 / 合二星（亮金框）", "商店同刷多张，或与场上/已买备战席 1–2 费凑对、合二星"),
-                ("opener_econ", "S19 经济卡：真伤收菜 / 大触掉钱（琥珀金框）", "发赛娜或艾克时高亮真伤收菜（凯南/奇亚娜/赛娜/艾克），以及俄洛伊（大触掉钱）"),
+                ("opener_econ", "S19 经济卡：真伤收菜 / 大触掉钱（琥珀金框）", "发赛娜、艾克或真伤纹章时高亮真伤收菜，以及俄洛伊（大触掉钱）"),
                 ("opener_holder", "散件联动带装打工卡（冰蓝框）", "按已爆散件偏向标出带物装 / 法装 / 肉装打工卡"),
                 ("opener_frontline", "优质前排兜底（冰蓝框）", "上述命中不足 2 张时，兜底提示护卫 / 主宰前排"),
             ],
@@ -1229,12 +1229,13 @@ class QtCompPoolDialog(QDialog):
         self.selected = {
             "metatft": set(str(x) for x in ((pool_state or {}).get("metatft") or []) if x),
             "academy": set(str(x) for x in ((pool_state or {}).get("academy") or []) if x),
+            "custom": set(str(x) for x in ((pool_state or {}).get("custom") or []) if x),
         }
         self.libraries = {}
-        for src in ("metatft", "academy"):
+        for src in ("metatft", "academy", "custom"):
             try:
                 lib = CompLibrary(catalog, src)
-                if lib.comps:
+                if lib.comps or src == "custom":
                     self.libraries[src] = lib
             except Exception:
                 pass
@@ -1274,7 +1275,10 @@ class QtCompPoolDialog(QDialog):
         # Source switcher + search + only-selected filter
         ctrl = QHBoxLayout()
         ctrl.setSpacing(8)
-        self.source_switch = SegmentedSwitch({"metatft": "MetaTFT 统计", "academy": "TFT Academy 专家"}, self.current_source)
+        self.source_switch = SegmentedSwitch(
+            {"metatft": "MetaTFT 统计", "academy": "TFT Academy 专家", "custom": "我的自建"},
+            self.current_source,
+        )
         self.source_switch.set_enabled_keys(list(self.libraries.keys()))
         self.source_switch.changed.connect(self._on_source_changed)
         ctrl.addWidget(self.source_switch)
@@ -1357,10 +1361,15 @@ class QtCompPoolDialog(QDialog):
                 ("全选当前", self._select_all_visible),
                 ("清空当前", self._clear_current_source),
             ]
-        else:
+        elif self.current_source == "academy":
             presets = [
                 ("专家 S / A 级", self._apply_academy_sa),
                 ("全选当前", self._select_all_visible),
+                ("清空当前", self._clear_current_source),
+            ]
+        else:
+            presets = [
+                ("全选我的自建", self._select_all_visible),
                 ("清空当前", self._clear_current_source),
             ]
         for text, cb in presets:
@@ -1407,7 +1416,7 @@ class QtCompPoolDialog(QDialog):
         self._refresh_summary()
 
     def _auto_enable(self):
-        if not self.enabled and (self.selected["metatft"] or self.selected["academy"]):
+        if not self.enabled and (self.selected["metatft"] or self.selected["academy"] or self.selected["custom"]):
             self.enabled = True
             self.enable_toggle.blockSignals(True)
             self.enable_toggle.setChecked(True)
@@ -1464,7 +1473,12 @@ class QtCompPoolDialog(QDialog):
             rows = [e for e in rows if str(e["id"]) in bucket]
 
         if not rows:
-            msg = "当前筛选下暂无已选阵容，可取消「仅看已选」或点击上方快捷建池。" if self.only_selected else "没有匹配的阵容。"
+            if self.current_source == "custom" and not query and not self.only_selected:
+                msg = "暂未创建自建阵容，可先在主界面点击「自建阵容」保存后再回来勾选加入推荐池。"
+            elif self.only_selected:
+                msg = "当前筛选下暂无已选阵容，可取消「仅看已选」或点击上方快捷建池。"
+            else:
+                msg = "没有匹配的阵容。"
             empty = QLabel(msg)
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             empty.setStyleSheet(f"color: {MUTED_HEX}; padding: 36px; font-size: 12px;")
@@ -1473,6 +1487,7 @@ class QtCompPoolDialog(QDialog):
             return
 
         is_academy = self.current_source == "academy"
+        is_custom = self.current_source == "custom"
         for entry in rows:
             cid = str(entry["id"])
             checked = cid in bucket
@@ -1503,7 +1518,11 @@ class QtCompPoolDialog(QDialog):
             trow.addStretch(1)
             info_col.addLayout(trow)
 
-            if is_academy:
+            if is_custom:
+                pace = entry.get("pace_badge") or "灵活运营"
+                u_cnt = len(entry.get("units") or [])
+                meta_txt = f"我的自建阵容  ·  {pace}  ·  棋子 {u_cnt} 名（勾选后随榜单一起参与盘面推荐）"
+            elif is_academy:
                 tier = entry.get("tier") or "?"
                 meta_txt = f"专家评级 {tier}级" + (f" · {entry['chinese_subtitle']}" if entry.get("chinese_subtitle") else "")
             else:
@@ -1529,15 +1548,18 @@ class QtCompPoolDialog(QDialog):
     def _refresh_summary(self):
         mt_cnt = len(self.selected["metatft"])
         ac_cnt = len(self.selected["academy"])
+        cu_cnt = len(self.selected["custom"])
         cur_cnt = len(self.selected[self.current_source])
+        total_active = (cur_cnt + cu_cnt) if self.current_source != "custom" else cu_cnt
+        counts_txt = f"MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套 · 我的自建 {cu_cnt} 套"
         if not self.enabled:
-            self.summary_label.setText(f"当前模式：全量推荐池（已暂存 MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套，开启右上开关即生效）")
+            self.summary_label.setText(f"当前模式：全量推荐池（已暂存 {counts_txt}，开启右上开关即生效）")
             self.summary_label.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px;")
-        elif cur_cnt == 0:
-            self.summary_label.setText(f"已开启自定义池（MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套）· 当前数据源未勾选，将暂时回退全量池")
+        elif total_active == 0:
+            self.summary_label.setText(f"已开启自定义池（{counts_txt}）· 当前数据源未勾选，将暂时回退全量池")
             self.summary_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11.5px; font-weight: 600;")
         else:
-            self.summary_label.setText(f"◆ 自定义推荐池生效中：MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套")
+            self.summary_label.setText(f"◆ 自定义推荐池生效中：{counts_txt}")
             self.summary_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px; font-weight: 700;")
 
     def result_pool(self):
@@ -1546,6 +1568,7 @@ class QtCompPoolDialog(QDialog):
             "season": self.catalog.season if self.catalog else None,
             "metatft": sorted(self.selected["metatft"]),
             "academy": sorted(self.selected["academy"]),
+            "custom": sorted(self.selected["custom"]),
         }
 
     def _save_and_close(self):

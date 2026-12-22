@@ -177,24 +177,65 @@ def _has_bright_text(bgr):
     return ys.size >= 4 and xs.size >= 8
 
 
-def _resolve_augment_ocr(text, score, catalog):
-    """Resolve an augment title OCR reading with safe fuzzy tolerance."""
+_AUG_ROMAN_MAP = str.maketrans({
+    "Ⅰ": "I",
+    "Ⅱ": "II",
+    "Ⅲ": "III",
+    "Ⅳ": "IV",
+    "＋": "+",
+    "!": "！",
+})
+
+
+def _resolve_augment_ocr_detailed(text, score, catalog):
+    """Resolve an augment title OCR reading, returning (augment_id, match_quality).
+
+    match_quality: 3 = exact punctuation/tier match, 2 = normalized catalog.resolve, 1 = fuzzy match.
+    """
     if not text or (score or 0) < 0.65:
-        return None
-    cleaned = re.sub(r"^[\s·•●○.,:;|!！?？\[\]()（）「」【】\-—_]+|[\s·•●○.,:;|!！?？\[\]()（）「」【】\-—_]+$", "", text)
+        return None, 0
+    raw = str(text).strip().translate(_AUG_ROMAN_MAP)
+    if not raw:
+        return None, 0
+
+    # Build candidate variants preserving tier suffixes (II/III/+/！) before stripping punctuation.
+    # Also strip stray single leading digit artifacts from bright speaker icons (e.g. '1星界赐福III', '7坚守防线').
+    exact_candidates = []
+    for base in (raw, re.sub(r"^[0-9](?=[\u4e00-\u9fff])", "", raw)):
+        s = re.sub(r"^[\s·•●○.,:;|?？\[\]()（）「」【】\-—_]+|[\s·•●○.,:;|?？\[\]()（）「」【】\-—_]+$", "", base)
+        if s and s not in exact_candidates:
+            exact_candidates.append(s)
+
+    aug_entities = catalog.entities.get("augments") or {}
+    # 1. Exact title match preserving '！'/'+'/'II'/'III' (distinguishes 成吨的属性！ vs 成吨的属性, 星界赐福 III vs 星界赐福)
+    for cand_txt in exact_candidates:
+        compact_cand = re.sub(r"\s+", "", cand_txt).casefold()
+        for key, entry in aug_entities.items():
+            ename = str(entry.get("name") or "").strip().translate(_AUG_ROMAN_MAP)
+            if ename and re.sub(r"\s+", "", ename).casefold() == compact_cand:
+                return key, 3
+
+    # 2. Standard normalized catalog resolution
+    for cand_txt in exact_candidates:
+        cleaned = re.sub(r"^[!！+]+|[!！]+$", "", cand_txt).strip()
+        if not cleaned:
+            continue
+        identifier = catalog.resolve(cleaned, "augments")
+        if identifier:
+            return identifier, 2
+
+    # 3. Safe fuzzy fallback
+    cleaned = re.sub(r"^[\s·•●○.,:;|!！?？\[\]()（）「」【】\-—_]+|[\s·•●○.,:;|!！?？\[\]()（）「」【】\-—_]+$", "", exact_candidates[-1])
     if not cleaned:
-        return None
-    identifier = catalog.resolve(cleaned, "augments")
-    if identifier:
-        return identifier
+        return None, 0
     if score >= 0.72:
         identifier = catalog.match_ocr(cleaned, "augments")
         if identifier:
-            return identifier
+            return identifier, 1
     norm = normalized(cleaned)
     if len(norm) >= 3 and score >= 0.75:
         best_id, best_ratio, second_ratio = None, 0.0, 0.0
-        for key, entry in catalog.entities.get("augments", {}).items():
+        for key, entry in aug_entities.items():
             cand = normalized(entry.get("name", ""))
             if not cand or abs(len(cand) - len(norm)) > 2:
                 continue
@@ -206,8 +247,14 @@ def _resolve_augment_ocr(text, score, catalog):
             elif ratio > second_ratio:
                 second_ratio = ratio
         if best_id and best_ratio >= 0.80 and (best_ratio - second_ratio >= 0.07 or best_ratio >= 0.90):
-            return best_id
-    return None
+            return best_id, 1
+    return None, 0
+
+
+def _resolve_augment_ocr(text, score, catalog):
+    """Resolve an augment title OCR reading with safe fuzzy tolerance."""
+    identifier, _ = _resolve_augment_ocr_detailed(text, score, catalog)
+    return identifier
 
 
 _TRAD_TO_SIMP = str.maketrans(
@@ -389,16 +436,20 @@ class FastBoardScanner:
                     traits.setdefault(trait["id"], trait)
             elif field.startswith("choice_"):
                 slot = int(field.split("_")[1])
-                identifier = _resolve_augment_ocr(text, float(score or 0), self.catalog)
+                identifier, quality = _resolve_augment_ocr_detailed(text, float(score or 0), self.catalog)
+                matched_name = self.catalog.name(identifier) if identifier else None
                 cand = {
                     "slot": slot, "raw": text or "", "confidence": float(score or 0),
-                    "id": identifier, "name": self.catalog.name(identifier) if identifier else None,
+                    "id": identifier, "name": matched_name, "_quality": quality,
                 }
                 prev = raw_choices.get(slot)
-                # Prefer a resolved augment ID over unresolved; break ties by higher OCR score
-                if prev is None or (bool(cand["id"]) and not prev["id"]) or (
-                    bool(cand["id"]) == bool(prev["id"]) and cand["confidence"] > prev["confidence"]
-                ):
+                # Prefer resolved > higher exactness (exact tier/punctuation beats fuzzy truncated match) > longer name > OCR score
+                cand_rank = (1 if cand["id"] else 0, quality, len(matched_name or ""), cand["confidence"])
+                prev_rank = (
+                    (1 if prev["id"] else 0, prev.get("_quality", 0), len(prev.get("name") or ""), prev["confidence"])
+                    if prev is not None else (-1, -1, -1, -1.0)
+                )
+                if cand_rank > prev_rank:
                     raw_choices[slot] = cand
             elif field == "stage_alt" and text and score >= 0.85:
                 stage_alt_val = _parse_hud_number(text, "stage")
