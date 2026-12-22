@@ -5,7 +5,7 @@ import json
 import re
 import urllib.request
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 GITHUB_REPO = "Nekodake/TFT_Decision_Engine"
 RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 ISSUES_URL = f"https://github.com/{GITHUB_REPO}/issues"
@@ -30,25 +30,7 @@ def is_newer_version(latest: str, current: str = APP_VERSION) -> bool:
     return lv_pad > cv_pad
 
 
-def check_latest_release(timeout: float = 3.5, *, api_url: str = LATEST_RELEASE_API) -> dict | None:
-    """Read-only check against GitHub Releases API; returns dict if newer version exists, else None."""
-    try:
-        req = urllib.request.Request(
-            api_url,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": f"TDE/{APP_VERSION}",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8", errors="ignore"))
-        tag = str(payload.get("tag_name") or "").strip()
-        if not tag or not is_newer_version(tag, APP_VERSION):
-            return None
-        return {
-            "tag": tag,
-            "name": str(payload.get("name") or tag).strip(),
-            "url": str(payload.get("html_url") or RELEASES_URL).strip(),
-        }
-    except Exception:
-        return None
+def check_latest_release(timeout: float = 4.0, *, api_url: str = LATEST_RELEASE_API) -> dict | None:
+    """Read-only check against GitHub Releases API + CDN manifest fallback."""
+    from .updater import fetch_latest_release_info
+    return fetch_latest_release_info(timeout=timeout, current_version=APP_VERSION, api_url=api_url)

@@ -45,7 +45,8 @@ from .calibration_dialog import QtCalibrationDialog
 from .custom_comp_editor import QtCustomCompEditorDialog
 from .dialogs import (
     QtAugmentHelperDialog, QtCompDetailDialog, QtCompPoolDialog,
-    QtDiagnosticsDialog, QtSettingsDialog, QtTimelineDialog, QtWelcomeGuideDialog,
+    QtDiagnosticsDialog, QtSettingsDialog, QtTimelineDialog,
+    QtUpdateDialog, QtWelcomeGuideDialog,
 )
 from .overlay import QtAdviceOverlay
 from .quick_lookup import QUICK_LOOKUP_TITLE, QtQuickLookupOverlay, QtQuickLookupPanel
@@ -216,6 +217,8 @@ class QtApp(QMainWindow):
         self.asset_sync_running = False
         self.release_check_results = queue.Queue()
         self._latest_release_url = RELEASES_URL
+        self._latest_release_info = None
+        self._update_dialog = None
         self.windows = []
         self.augment_dialog = None
         self.s19_tools_dialog = None
@@ -333,8 +336,8 @@ class QtApp(QMainWindow):
 
         self.update_badge_btn = QPushButton("")
         self.update_badge_btn.setProperty("variant", "gold")
-        self.update_badge_btn.setToolTip("点击打开 GitHub Releases 下载最新便携版")
-        self.update_badge_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(self._latest_release_url)))
+        self.update_badge_btn.setToolTip("点击查看新版详情并一键在线升级")
+        self.update_badge_btn.clicked.connect(lambda: self.open_update_dialog(self._latest_release_info))
         self.update_badge_btn.hide()
         hl.addWidget(self.update_badge_btn)
         hl.addStretch(1)
@@ -1896,10 +1899,31 @@ class QtApp(QMainWindow):
             return
         tag = info.get("tag") or ""
         if tag:
+            self._latest_release_info = dict(info)
             self._latest_release_url = info.get("url") or RELEASES_URL
             self.update_badge_btn.setText(f"★ 新版 {tag}")
             self.update_badge_btn.show()
             debug.record("release.update_available", latest=tag, current=APP_VERSION)
+
+    def open_update_dialog(self, release_info=None, *, parent=None):
+        if self.closed:
+            return
+        dlg = QtUpdateDialog(
+            release_info=release_info,
+            on_apply_and_quit=self._apply_update_and_quit,
+            parent=parent or self,
+        )
+        self._update_dialog = dlg
+        dlg.exec()
+
+    def _apply_update_and_quit(self, script_path):
+        from ..updater import launch_updater_script
+        debug.record("release.apply_update", script=str(script_path))
+        launch_updater_script(script_path)
+        self.close()
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            QTimer.singleShot(120, app_inst.quit)
 
     def diagnostic_context(self):
         return {

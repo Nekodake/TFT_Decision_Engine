@@ -2,11 +2,11 @@
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QUrl
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSlider, QTabWidget, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QScrollArea, QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import APP_VERSION, ISSUES_URL, RELEASES_URL, diagnostics as debug
@@ -658,6 +658,11 @@ class QtSettingsDialog(QDialog):
         load_btn = QPushButton("加载本地 catalog.json")
         load_btn.clicked.connect(self._load_pack)
         brow.addWidget(load_btn)
+        upd_btn = QPushButton(f"检查软件更新 (v{APP_VERSION})")
+        upd_btn.setProperty("variant", "ghost")
+        upd_btn.setToolTip("检查是否有新版程序，支持一键下载并原地自动升级")
+        upd_btn.clicked.connect(lambda: self.app_ref.open_update_dialog(parent=self))
+        brow.addWidget(upd_btn)
         brow.addStretch(1)
         sl.addLayout(brow)
         dl.addWidget(scard)
@@ -1575,3 +1580,328 @@ class QtCompPoolDialog(QDialog):
         if self.on_save:
             self.on_save(self.result_pool())
         self.accept()
+
+
+class QtUpdateDialog(QDialog):
+    """One-click online software updater dialog with mirror fallback and safe in-place upgrade."""
+
+    def __init__(
+        self,
+        release_info: dict | None = None,
+        *,
+        on_apply_and_quit=None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        import queue as _queue
+        import threading as _threading
+        self._queue = _queue.Queue()
+        self._cancel_event = _threading.Event()
+        self._worker_thread = None
+        self._release_info = dict(release_info) if isinstance(release_info, dict) else None
+        self._on_apply_and_quit = on_apply_and_quit
+        self._busy = False
+
+        self.setWindowTitle(f"软件更新 · TDE v{APP_VERSION}")
+        self.resize(560, 420)
+        self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
+        apply_dark_titlebar(self)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(18, 16, 18, 16)
+        outer.setSpacing(12)
+
+        # Header card
+        hcard = GlassCard(radius=12, active=True, clickable=False)
+        hl = QVBoxLayout(hcard)
+        hl.setContentsMargins(14, 12, 14, 12)
+        hl.setSpacing(6)
+        self.title_label = QLabel("正在检查最新版本...")
+        self.title_label.setFont(qfont(13, True))
+        self.title_label.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        hl.addWidget(self.title_label)
+
+        self.meta_label = QLabel(f"当前版本：v{APP_VERSION}")
+        self.meta_label.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
+        hl.addWidget(self.meta_label)
+        outer.addWidget(hcard)
+
+        # Release notes box
+        ncard = GlassCard(radius=12, clickable=False)
+        nl = QVBoxLayout(ncard)
+        nl.setContentsMargins(14, 10, 14, 10)
+        nl.setSpacing(6)
+        nhdr = QLabel("更新说明")
+        nhdr.setFont(qfont(10, True))
+        nhdr.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        nl.addWidget(nhdr)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setMinimumHeight(130)
+        self.notes_label = QLabel("正在获取最新发行说明...")
+        self.notes_label.setWordWrap(True)
+        self.notes_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self.notes_label.setStyleSheet(f"color: {FG_HEX}; font-size: 12px; padding: 4px 2px;")
+        scroll.setWidget(self.notes_label)
+        nl.addWidget(scroll, 1)
+
+        keep_tip = QLabel("提示：一键更新会自动保留您的设置、自建阵容、推荐池与校准数据。")
+        keep_tip.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        nl.addWidget(keep_tip)
+        outer.addWidget(ncard, 1)
+
+        # Progress bar + status
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFixedHeight(20)
+        self.progress_bar.setStyleSheet(
+            "QProgressBar { background: rgba(255,255,255,0.06); border: 1px solid rgba(229,197,122,0.35); "
+            "border-radius: 6px; color: #f4f5f8; font-size: 11px; text-align: center; } "
+            "QProgressBar::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #c8a24a, stop:1 #f2cf7e); border-radius: 5px; }"
+        )
+        self.progress_bar.hide()
+        outer.addWidget(self.progress_bar)
+
+        self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
+        self.status_label.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
+        outer.addWidget(self.status_label)
+
+        # Action row
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        self.open_page_btn = QPushButton("浏览器打开下载页")
+        self.open_page_btn.setProperty("variant", "ghost")
+        self.open_page_btn.clicked.connect(self._open_fallback_page)
+        foot.addWidget(self.open_page_btn)
+
+        self.recheck_btn = QPushButton("重新检查")
+        self.recheck_btn.setProperty("variant", "ghost")
+        self.recheck_btn.clicked.connect(self._start_check)
+        foot.addWidget(self.recheck_btn)
+
+        foot.addStretch(1)
+
+        self.cancel_btn = QPushButton("稍后")
+        self.cancel_btn.setProperty("variant", "ghost")
+        self.cancel_btn.clicked.connect(self._handle_cancel)
+        foot.addWidget(self.cancel_btn)
+
+        self.install_btn = QPushButton("立即一键更新")
+        self.install_btn.setProperty("variant", "gold")
+        self.install_btn.setEnabled(False)
+        self.install_btn.clicked.connect(self._start_download)
+        foot.addWidget(self.install_btn)
+        outer.addLayout(foot)
+
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(80)
+        self._poll_timer.timeout.connect(self._drain_events)
+        self._poll_timer.start()
+
+        if self._release_info:
+            self._render_release_info(self._release_info)
+        else:
+            self._start_check()
+
+    def _start_check(self):
+        if self._busy:
+            return
+        import threading as _threading
+        from ..updater import fetch_latest_release_info
+
+        self._busy = True
+        self.install_btn.setEnabled(False)
+        self.recheck_btn.setEnabled(False)
+        self.title_label.setText("正在检查最新版本...")
+        self.status_label.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
+        self.status_label.setText("正在连接 GitHub Releases 与国内高速节点...")
+
+        def run():
+            try:
+                info = fetch_latest_release_info(timeout=5.0, allow_same=True)
+                self._queue.put(("checked", info))
+            except Exception as exc:
+                self._queue.put(("check_error", str(exc)))
+
+        self._worker_thread = _threading.Thread(target=run, name="updater.check", daemon=True)
+        self._worker_thread.start()
+
+    def _render_release_info(self, info: dict | None):
+        from ..updater import build_download_candidates, is_frozen_portable
+
+        self._release_info = info
+        if not info:
+            self.title_label.setText("暂无法连接到更新服务器")
+            self.meta_label.setText(f"当前版本：v{APP_VERSION}")
+            self.notes_label.setText("请检查网络连接，或点击左下角「浏览器打开下载页」手动查看最新版本。")
+            self.status_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11.5px;")
+            self.status_label.setText("检查失败，请稍后重试。")
+            self.install_btn.setEnabled(False)
+            return
+
+        tag = str(info.get("tag") or "")
+        is_newer = bool(info.get("is_newer"))
+        size_b = int(info.get("size") or 0)
+        size_txt = f" · 压缩包约 {size_b / (1024 * 1024):.1f} MB" if size_b > 0 else ""
+        if info.get("pan_url"):
+            self.open_page_btn.setText("打开网盘 / 发布页")
+        else:
+            self.open_page_btn.setText("浏览器打开下载页")
+
+        if is_newer:
+            self.title_label.setText(f"发现新版本 {tag}")
+            self.meta_label.setText(f"当前 v{APP_VERSION}  →  最新 {tag}{size_txt}")
+        else:
+            self.title_label.setText(f"当前已是最新版本 (v{APP_VERSION})")
+            self.meta_label.setText(f"云端最新版本：{tag or f'v{APP_VERSION}'}{size_txt}")
+
+        notes = str(info.get("notes") or "").strip() or "包含最新功能优化与问题修复。"
+        self.notes_label.setText(notes)
+
+        has_dl = bool(build_download_candidates(info))
+        if not is_newer:
+            self.install_btn.setEnabled(False)
+            self.status_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px;")
+            self.status_label.setText("您的软件已追上最新进度，无需更新。")
+        elif not is_frozen_portable():
+            self.install_btn.setEnabled(False)
+            self.status_label.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px;")
+            self.status_label.setText("当前为源码开发运行模式，请使用 git pull 更新，或打开下载页获取便携版。")
+        elif not has_dl:
+            self.install_btn.setEnabled(False)
+            self.status_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11.5px;")
+            self.status_label.setText("该版本暂未挂载便携版压缩包，请点击左下角打开下载页。")
+        else:
+            self.install_btn.setEnabled(True)
+            self.status_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px;")
+            self.status_label.setText("已就绪：点击「立即一键更新」将自动下载、校验并原地升级重启。")
+
+    def _start_download(self):
+        if self._busy or not self._release_info:
+            return
+        import tempfile as _tempfile
+        import threading as _threading
+        from ..updater import (
+            UpdateCancelledError,
+            current_install_dir,
+            download_release_zip,
+            stage_and_build_updater_script,
+        )
+
+        self._busy = True
+        self._cancel_event.clear()
+        self.install_btn.setEnabled(False)
+        self.recheck_btn.setEnabled(False)
+        self.cancel_btn.setText("取消下载")
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.show()
+        self.status_label.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11.5px;")
+        self.status_label.setText("正在准备下载...")
+
+        info = dict(self._release_info)
+        install_dir = current_install_dir()
+
+        def on_progress(dl_bytes, total_bytes, speed_bps, label):
+            self._queue.put(("progress", dl_bytes, total_bytes, speed_bps, label))
+
+        def run():
+            try:
+                tmp_zip = Path(_tempfile.gettempdir()) / "tde_update" / f"TDE_{info.get('version') or 'latest'}.zip"
+                download_release_zip(
+                    info,
+                    tmp_zip,
+                    progress_cb=on_progress,
+                    cancel_event=self._cancel_event,
+                )
+                self._queue.put(("progress", 1, 1, 0.0, "校验通过，正在解压并准备重启更新..."))
+                staged = stage_and_build_updater_script(tmp_zip, install_dir)
+                self._queue.put(("ready", staged["script_path"]))
+            except UpdateCancelledError:
+                self._queue.put(("cancelled",))
+            except Exception as exc:
+                self._queue.put(("error", str(exc)))
+
+        self._worker_thread = _threading.Thread(target=run, name="updater.download", daemon=True)
+        self._worker_thread.start()
+
+    def _drain_events(self):
+        while True:
+            try:
+                ev = self._queue.get_nowait()
+            except Exception:
+                break
+            kind = ev[0]
+            if kind == "checked":
+                self._busy = False
+                self.recheck_btn.setEnabled(True)
+                self._render_release_info(ev[1])
+            elif kind == "check_error":
+                self._busy = False
+                self.recheck_btn.setEnabled(True)
+                self._render_release_info(None)
+                self.status_label.setText(f"检查失败：{ev[1]}")
+            elif kind == "progress":
+                _, dl_b, tot_b, spd, lbl = ev
+                if tot_b and tot_b > 0:
+                    pct = max(0, min(100, int(dl_b * 100 / tot_b)))
+                    self.progress_bar.setRange(0, 100)
+                    self.progress_bar.setValue(pct)
+                    mb_done = dl_b / (1024 * 1024)
+                    mb_tot = tot_b / (1024 * 1024)
+                    spd_txt = f" · {spd / (1024 * 1024):.1f} MB/s" if spd > 1024 else ""
+                    self.status_label.setText(f"{lbl}  {mb_done:.1f} / {mb_tot:.1f} MB{spd_txt}")
+                else:
+                    self.progress_bar.setRange(0, 0)
+                    self.status_label.setText(lbl)
+            elif kind == "cancelled":
+                self._busy = False
+                self.recheck_btn.setEnabled(True)
+                self.cancel_btn.setText("稍后")
+                self.progress_bar.hide()
+                self.status_label.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px;")
+                self.status_label.setText("已取消本次下载。")
+                if self._release_info:
+                    self._render_release_info(self._release_info)
+            elif kind == "error":
+                self._busy = False
+                self.recheck_btn.setEnabled(True)
+                self.cancel_btn.setText("关闭")
+                self.progress_bar.hide()
+                self.install_btn.setEnabled(True)
+                self.status_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11.5px;")
+                self.status_label.setText(f"自动更新失败：{ev[1]}（您也可以点击左下角手动下载更新）")
+            elif kind == "ready":
+                self._busy = False
+                self._poll_timer.stop()
+                script_path = ev[1]
+                self.progress_bar.setRange(0, 100)
+                self.progress_bar.setValue(100)
+                self.status_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px; font-weight: 700;")
+                self.status_label.setText("更新包校验完成，正在关闭旧版并自动重启...")
+                if self._on_apply_and_quit:
+                    self._on_apply_and_quit(script_path)
+                self.accept()
+
+    def _open_fallback_page(self):
+        url = ""
+        if self._release_info:
+            url = str(self._release_info.get("pan_url") or self._release_info.get("url") or "").strip()
+        QDesktopServices.openUrl(QUrl(url or RELEASES_URL))
+
+    def _handle_cancel(self):
+        if self._busy:
+            self._cancel_event.set()
+            self.status_label.setText("正在取消下载...")
+        else:
+            self.reject()
+
+    def closeEvent(self, event):
+        if self._busy:
+            self._cancel_event.set()
+        self._poll_timer.stop()
+        super().closeEvent(event)

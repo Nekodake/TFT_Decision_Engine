@@ -1,0 +1,14 @@
+{
+  "version": "1.2.0",
+  "tag": "v1.2.0",
+  "name": "云顶决策助手 TDE v1.2.0",
+  "published_at": "2026-12-22",
+  "size": 175725242,
+  "sha256": "ad63dbd9d154f20cef2297213401039efa65ecea01def374f1b33a4f1334ced4",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.2.0",
+  "pan_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
+  "download_urls": [
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.2.0/TDE_Win64_Portable.zip"
+  ],
+  "notes": "1. 新增「一键在线自动更新」：支持 GitHub 官方源 + 国内高速节点自动回退、SHA-256 与压缩包完整性校验、原地自动升级重启，且自动保留您的设置、自建阵容、推荐池与校准数据。\n2. 悬浮窗详情面板改为向右展开（不再遮挡中心棋盘），并支持点击「固定详情」常驻查看站位与装备平替。\n3. 自定义阵容正式接入「自定义推荐池 → 我的自建」页签，勾选后随榜单一起实时参与盘面推荐。\n4. 优化海克斯三选一点击锁定与罗马数字/感叹号识别精度，精简后期无关纹章与锅/铲合纹章提示。\n5. 修复桥接站位与棋子阵容名 1:1 校准，确保所有榜单阵容站位与棋子列表完全一致。"
+}

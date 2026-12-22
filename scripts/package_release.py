@@ -1,7 +1,9 @@
 """Build, stage portable offline data, smoke-test, and zip dist/TDE_Win64_Portable.zip."""
 from __future__ import annotations
 
+from datetime import datetime
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -12,14 +14,29 @@ import zipfile
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from tft_assistant import APP_VERSION, GITHUB_REPO
 from tft_assistant.data import DATA, DataStore
 from tft_assistant.unit_identity import reference_directory
 from tft_assistant.visual_attributes import item_directory
 
 
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--skip-pyinstaller", action="store_true")
+    parser.add_argument("--write-manifest", action="store_true", help="Update root latest_release.json with version, size, and sha256")
+    parser.add_argument("--pan-url", default=None, help="Optional China netdisk URL to store in latest_release.json")
+    parser.add_argument("--notes", default=None, help="Optional release notes text for latest_release.json")
     args = parser.parse_args()
 
     dist_dir = ROOT / "dist"
@@ -96,8 +113,39 @@ def main() -> int:
                 arcname = Path("TDE") / path.relative_to(app_dir)
                 zf.write(path, arcname.as_posix())
                 file_count += 1
-    size_mb = zip_path.stat().st_size / (1024 * 1024)
+    size_bytes = zip_path.stat().st_size
+    size_mb = size_bytes / (1024 * 1024)
+    digest = _sha256_file(zip_path)
     print(f"DONE! Packed {file_count} files -> {zip_path} ({size_mb:.2f} MB)")
+    print(f"      Version: v{APP_VERSION}  |  SHA-256: {digest}")
+
+    if args.write_manifest:
+        manifest_path = ROOT / "latest_release.json"
+        existing = {}
+        if manifest_path.is_file():
+            try:
+                existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except Exception:
+                existing = {}
+        tag = f"v{APP_VERSION}"
+        pan_url = args.pan_url if args.pan_url is not None else str(existing.get("pan_url") or "")
+        notes = args.notes if args.notes is not None else str(existing.get("notes") or "")
+        manifest = {
+            "version": APP_VERSION,
+            "tag": tag,
+            "name": f"云顶决策助手 TDE {tag}",
+            "published_at": datetime.now().strftime("%Y-%m-%d"),
+            "size": size_bytes,
+            "sha256": digest,
+            "release_url": f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
+            "pan_url": pan_url,
+            "download_urls": [
+                f"https://github.com/{GITHUB_REPO}/releases/download/{tag}/TDE_Win64_Portable.zip",
+            ],
+            "notes": notes,
+        }
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"      Manifest updated -> {manifest_path}")
     return 0
 
 
