@@ -64,8 +64,11 @@
 > 详细图文/分阶段实战操作说明请参阅 **[用户操作指南 (USER_GUIDE.md)](USER_GUIDE.md)**。
 
 ### 方式一：绿色便携版（推荐，不懂代码直接下载，免装 Python）
-1. 前往 **[GitHub Releases 最新版本](https://github.com/Nekodake/TFT_Decision_Engine/releases/latest)** 下载 **`TDE_Win64_Portable.zip`** 并解压到任意目录。
-2. 直接双击目录内的 **`TDE.exe`** 即可启动使用（已内置最新赛季数据包、S19 机制表与本地 OCR 引擎，首次启动自动在后台同步英雄与装备高清图标）。
+1. 通过以下任意渠道下载 **`TDE_Win64_Portable.zip`** 并解压到任意目录：
+   - **GitHub Releases 官方直下**：**[最新版本发布页](https://github.com/Nekodake/TFT_Decision_Engine/releases/latest)**
+   - **夸克网盘（国内免梯）**：https://pan.quark.cn/s/8d86a67bdae8
+   - **百度网盘（国内免梯）**：https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS （提取码：`NDRS`）
+2. 直接双击目录内的 **`TDE.exe`** 即可启动使用（已内置最新赛季数据包、S19 机制表与本地 OCR 引擎，首次启动自动在后台同步英雄与装备高清图标；后续有新版时，软件内支持 **一键在线自动更新并保留个人设置与自建阵容**）。
 
 ### 方式二：源码运行 / 自行构建便携版
 - **环境要求**：Windows 10 / 11（64 位），Python 3.10+（推荐 3.11 ~ 3.13），游戏显示建议 **无边框窗口化**。
