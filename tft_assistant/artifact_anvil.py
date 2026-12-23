@@ -15,23 +15,22 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from .artifacts import is_artifact_item
+from .artifacts import is_artifact_item, is_component_item, is_radiant_item
 from .data import DATA
 from .visual_attributes import item_directory
 
 
-def _rgb_features(patches: list[np.ndarray], trim: int = 3) -> np.ndarray:
-    """Compute normalized RGB descriptors masking out the bottom-right Ornn swirl badge."""
-    # In-game Artifact Anvil icons carry a bright orange Ornn swirl badge in the bottom-right corner (~30%).
-    # Masking pixels where row >= 18 and col >= 18 (on 32x32) keeps ~78% of the icon art cleanly comparable.
+def _rgb_features(patches: list[np.ndarray], trim: int = 3, *, mask_br: bool = True) -> np.ndarray:
+    """Compute normalized RGB descriptors (optionally masking the bottom-right Ornn swirl badge)."""
     size = 32 - 2 * trim
     mask = np.ones((size, size), dtype=bool)
-    br = max(0, 18 - trim)
-    mask[br:, br:] = False
+    if mask_br:
+        br = max(0, 18 - trim)
+        mask[br:, br:] = False
     vecs = []
     for p in patches:
         resized = cv2.resize(p, (32, 32), interpolation=cv2.INTER_AREA)
-        sub = resized[trim:32 - trim, trim:32 - trim].astype(np.float32)
+        sub = resized[trim:32 - trim, trim:32 - trim].astype(np.float32) if trim > 0 else resized.astype(np.float32)
         v = sub[mask].ravel()
         v = v - v.mean()
         v /= max(float(np.linalg.norm(v)), 1e-5)
@@ -40,13 +39,14 @@ def _rgb_features(patches: list[np.ndarray], trim: int = 3) -> np.ndarray:
 
 
 def locate_anvil_icon_row(image: Image.Image) -> list[tuple[tuple[int, int, int, int], np.ndarray]]:
-    """Detect the bottom-bar horizontal row of 3-4 equal-sized square Artifact Anvil icon frames."""
+    """Detect the bottom-bar horizontal row of 3-5 equal-sized square Anvil / Radiant Armory icon frames."""
     w, h = image.size
     if w < 640 or h < 400 or (w / h) < 1.35:
         return []
-    # Real in-game TFT Artifact Anvil (Ornn Armory) replaces the bottom shop strip (y ~ 0.76..0.94).
-    rx0, ry0 = round(w * 0.18), round(h * 0.76)
-    rx1, ry1 = round(w * 0.82), round(h * 0.94)
+    # Real in-game TFT Armory modals (Artifact / Component / Completed 4-choice, Radiant 5-choice)
+    # replace the bottom shop strip (y ~ 0.76..0.94).
+    rx0, ry0 = round(w * 0.12), round(h * 0.76)
+    rx1, ry1 = round(w * 0.88), round(h * 0.94)
     roi = np.asarray(image.crop((rx0, ry0, rx1, ry1)).convert("RGB"))
     if roi.size == 0:
         return []
@@ -95,9 +95,9 @@ def locate_anvil_icon_row(image: Image.Image) -> list[tuple[tuple[int, int, int,
             and 0.85 <= (b[3] / float(ah)) <= 1.18
         ]
         row.sort(key=lambda b: b[0])
-        if len(row) < 3 or len(row) > 8:
+        if len(row) < 3 or len(row) > 9:
             continue
-        for k in (4, 3):
+        for k in (5, 4, 3):
             if len(row) < k:
                 continue
             for combo in combinations(row, k):
@@ -107,7 +107,7 @@ def locate_anvil_icon_row(image: Image.Image) -> list[tuple[tuple[int, int, int,
                 g_min, g_max = min(gaps), max(gaps)
                 if g_max > g_min * 1.22:
                     continue
-                # Score: prefer 4 icons over 3, tight spacing consistency, and square aspect ratios
+                # Score: prefer 5/4 icons over 3, tight spacing consistency, and square aspect ratios
                 gap_spread = (g_max - g_min) / max(float(aw), 1.0)
                 y_spread = (max(b[1] for b in combo) - min(b[1] for b in combo)) / max(float(ah), 1.0)
                 rank = (k, -(gap_spread + y_spread))
@@ -124,13 +124,14 @@ def locate_anvil_icon_row(image: Image.Image) -> list[tuple[tuple[int, int, int,
 
 
 class ArtifactAnvilRecognizer:
-    """Pure 2D template matcher for the 32 S19 Artifacts inside an Anvil 4-choice modal."""
+    """Pure 2D template matcher for S19 Armory modals (Artifact / Radiant / Completed / Component)."""
 
     def __init__(self, catalog, item_root=DATA / "assets/items"):
         self.catalog = catalog
         self.item_root = item_root
         self.templates: list[dict] = []
         self._mat: np.ndarray | None = None
+        self._banks: dict[str, dict] = {}
         self._loaded_dir: Path | None = None
         self.reload()
 
@@ -139,11 +140,27 @@ class ArtifactAnvilRecognizer:
         self._loaded_dir = folder
         self.templates = []
         self._mat = None
+        self._banks = {}
         if not folder.is_dir():
             return 0
-        patches = []
+        recipes = (self.catalog.pack.get("recipes") or {})
+        raw_banks: dict[str, tuple[list[dict], list[np.ndarray]]] = {
+            "artifact": ([], []),
+            "radiant": ([], []),
+            "completed": ([], []),
+            "component": ([], []),
+        }
         for iid, ent in (self.catalog.entities.get("items") or {}).items():
-            if not is_artifact_item(iid):
+            kind = None
+            if is_artifact_item(iid):
+                kind = "artifact"
+            elif is_radiant_item(iid):
+                kind = "radiant"
+            elif is_component_item(iid):
+                kind = "component"
+            elif iid in recipes and "Emblem" not in iid and "Tactician" not in iid:
+                kind = "completed"
+            if not kind:
                 continue
             path = folder / (hashlib.sha256(iid.encode()).hexdigest()[:20] + ".png")
             if not path.is_file():
@@ -153,67 +170,130 @@ class ArtifactAnvilRecognizer:
                     arr = np.asarray(img.convert("RGB"))
             except (OSError, ValueError):
                 continue
-            self.templates.append({"id": iid, "name": ent.get("name") or self.catalog.name(iid)})
+            meta, patches = raw_banks[kind]
+            meta.append({"id": iid, "name": ent.get("name") or self.catalog.name(iid)})
             patches.append(arr)
-        if patches:
-            self._mat = _rgb_features(patches, trim=3)
+
+        for kind, (meta, patches) in raw_banks.items():
+            if not patches:
+                continue
+            if kind == "artifact":
+                mat_inner = _rgb_features(patches, trim=3, mask_br=True)
+                mat_full = _rgb_features(patches, trim=0, mask_br=True)
+            elif kind == "component":
+                mat_inner = _rgb_features(patches, trim=2, mask_br=False)
+                mat_full = _rgb_features(patches, trim=0, mask_br=False)
+            else:
+                mat_inner = _rgb_features(patches, trim=3, mask_br=False)
+                mat_full = _rgb_features(patches, trim=0, mask_br=False)
+            self._banks[kind] = {"templates": meta, "mat": mat_inner, "mat_full": mat_full}
+
+        art = self._banks.get("artifact")
+        if art:
+            self.templates = art["templates"]
+            self._mat = art["mat"]
         return len(self.templates)
 
     @property
     def ready(self) -> bool:
         return bool(self.templates and self._mat is not None)
 
-    def match_patch(self, patch_rgb: np.ndarray) -> dict:
-        if not self.ready or patch_rgb is None or patch_rgb.size == 0:
-            return {"status": "unready", "id": None, "name": None, "score": 0.0, "margin": 0.0}
+    def _match_in_bank(self, patch_rgb: np.ndarray, kind: str) -> dict:
+        bank = self._banks.get(kind)
+        if not bank or patch_rgb is None or patch_rgb.size == 0:
+            return {"status": "unready", "id": None, "name": None, "score": 0.0, "full_score": 0.0, "margin": 0.0}
         h, w = patch_rgb.shape[:2]
         crops = [patch_rgb]
         if h >= 24 and w >= 24:
-            # Test slight inset crops to ignore ornate anvil card frames around the icon.
             for frac in (0.06, 0.11):
                 dy, dx = round(h * frac), round(w * frac)
                 if h - 2 * dy >= 16 and w - 2 * dx >= 16:
                     crops.append(patch_rgb[dy:h - dy, dx:w - dx])
-        vecs = _rgb_features(crops, trim=3)
-        sims = (vecs @ self._mat.T).max(axis=0)
+        trim = 2 if kind == "component" else 3
+        mask_br = (kind == "artifact")
+        vecs = _rgb_features(crops, trim=trim, mask_br=mask_br)
+        sims = (vecs @ bank["mat"].T).max(axis=0)
         order = np.argsort(-sims)
         i0 = int(order[0])
         s0 = float(sims[i0])
         s1 = float(sims[int(order[1])]) if len(order) > 1 else 0.0
         margin = s0 - s1
-        accepted = s0 >= 0.72 and (margin >= 0.055 or s0 >= 0.84)
+        full_vec = _rgb_features([patch_rgb], trim=0, mask_br=mask_br)
+        full_s0 = float((full_vec @ bank["mat_full"][i0:i0 + 1].T)[0, 0])
+        min_s = 0.72 if kind == "artifact" else 0.75
+        min_hi = 0.84 if kind == "artifact" else 0.86
+        accepted = s0 >= min_s and (margin >= 0.055 or s0 >= min_hi)
         return {
             "status": "matched" if accepted else "unconfirmed",
-            "id": self.templates[i0]["id"] if accepted else None,
-            "name": self.templates[i0]["name"] if accepted else None,
+            "id": bank["templates"][i0]["id"] if accepted else None,
+            "name": bank["templates"][i0]["name"] if accepted else None,
             "score": round(s0, 4),
+            "full_score": round(full_s0, 4),
             "margin": round(margin, 4),
         }
 
+    def match_patch(self, patch_rgb: np.ndarray) -> dict:
+        res = self._match_in_bank(patch_rgb, "artifact")
+        res.pop("full_score", None)
+        return res
+
     def read(self, image: Image.Image) -> dict:
-        """Scan for a 3-4 choice Artifact Anvil modal. Returns artifact_choices ([] if not open)."""
+        """Scan for a 3-5 choice Armory modal (Artifact / Radiant / Completed / Component)."""
         started = time.perf_counter()
         if not self.ready:
             if self._loaded_dir and self._loaded_dir.is_dir() and any(self._loaded_dir.glob("*.png")):
                 self.reload()
-        if not self.ready:
-            return {"artifact_choices": [], "slots": [], "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+        empty_res = {
+            "armory_kind": None,
+            "armory_choices": [],
+            "artifact_choices": [],
+            "slots": [],
+            "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
+        }
+        if not self._banks:
+            return empty_res
         row = locate_anvil_icon_row(image)
         if not row:
-            return {"artifact_choices": [], "slots": [], "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
-        slots = []
-        matched = []
-        for idx, (box, patch) in enumerate(row):
-            res = self.match_patch(patch)
-            res["slot"] = idx
-            res["bbox"] = list(box)
-            slots.append(res)
-            matched.append(res["id"] or "")
-        distinct_valid = {m for m in matched if m}
-        # Require at least 3 distinct Artifact icons in an aligned central row -> zero false positives on normal gameplay.
-        choices = matched if len(distinct_valid) >= 3 else []
+            return {**empty_res, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+
+        # Candidate order: 5-icon rows are Radiant Armories (or 5-choice Artifacts); 3-4 rows can be any of the 4 banks.
+        cand_kinds = ("radiant", "artifact") if len(row) >= 5 else ("artifact", "component", "radiant", "completed")
+        evals: dict[str, tuple[list[dict], list[str], int, float, float]] = {}
+        for kind in cand_kinds:
+            if kind not in self._banks:
+                continue
+            slots, matched = [], []
+            for idx, (box, patch) in enumerate(row):
+                r = self._match_in_bank(patch, kind)
+                r["slot"] = idx
+                r["bbox"] = list(box)
+                slots.append(r)
+                matched.append(r["id"] or "")
+            distinct = len({m for m in matched if m})
+            if distinct < 3:
+                continue
+            mean_s = float(np.mean([s["score"] for s in slots if s["id"]]))
+            mean_full = float(np.mean([s["full_score"] for s in slots if s["id"]]))
+            evals[kind] = (slots, matched, distinct, mean_s, mean_full)
+
+        if not evals:
+            return {**empty_res, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+
+        # Disambiguate Radiant vs Completed using full-frame (trim=0) border similarity when both match a 3-4 row.
+        if "radiant" in evals and "completed" in evals:
+            _, _, _, _, r_full = evals["radiant"]
+            _, _, _, _, c_full = evals["completed"]
+            if r_full >= c_full + 0.03:
+                evals.pop("completed", None)
+            else:
+                evals.pop("radiant", None)
+
+        best_kind = max(evals.keys(), key=lambda k: (evals[k][2], evals[k][4] if k in ("radiant", "completed") else evals[k][3], evals[k][3]))
+        slots, matched, _, _, _ = evals[best_kind]
         return {
-            "artifact_choices": choices,
-            "slots": slots if choices else [],
+            "armory_kind": best_kind,
+            "armory_choices": matched,
+            "artifact_choices": matched if best_kind == "artifact" else [],
+            "slots": slots,
             "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
         }

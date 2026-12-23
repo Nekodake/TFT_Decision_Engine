@@ -1,11 +1,12 @@
 """Scheme B Frosted Glass auxiliary dialogs: Augment Helper, Comp Plan, Settings, Diagnostics."""
 from datetime import datetime
+import json
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+    QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QProgressBar, QPushButton, QScrollArea,
     QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -770,6 +771,11 @@ class QtSettingsDialog(QDialog):
         upd_btn.setToolTip("检查是否有新版程序，支持一键下载并原地自动升级")
         upd_btn.clicked.connect(lambda: self.app_ref.open_update_dialog(parent=self))
         brow.addWidget(upd_btn)
+        log_btn = QPushButton("更新日志")
+        log_btn.setProperty("variant", "ghost")
+        log_btn.setToolTip("离线查看各版本更新内容（无需访问 GitHub）")
+        log_btn.clicked.connect(lambda: self.app_ref.open_changelog_dialog(parent=self))
+        brow.addWidget(log_btn)
         brow.addStretch(1)
         sl.addLayout(brow)
         dl.addWidget(scard)
@@ -1687,6 +1693,116 @@ class QtCompPoolDialog(QDialog):
         if self.on_save:
             self.on_save(self.result_pool())
         self.accept()
+
+
+def load_local_changelog() -> list[dict]:
+    """Load bundled offline release changelog from tft_assistant/assets/changelog.json."""
+    from ..data import ASSETS
+
+    path = ASSETS / "changelog.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return [row for row in data if isinstance(row, dict)] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+class QtChangelogDialog(QDialog):
+    """Offline-accessible in-app release changelog viewer so non-GitHub users can read every update."""
+
+    def __init__(self, *, on_check_update=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"版本更新日志 — TDE v{APP_VERSION}")
+        self.resize(620, 520)
+        self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
+        apply_dark_titlebar(self)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
+
+        top = QHBoxLayout()
+        title = QLabel(f"TDE 版本更新日志（当前 v{APP_VERSION}）")
+        title.setFont(qfont(14, True))
+        title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        top.addWidget(title)
+        top.addStretch(1)
+        sub = QLabel("本地内置 · 无需访问 GitHub")
+        sub.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        top.addWidget(sub)
+        root.addLayout(top)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        host = QWidget()
+        vlay = QVBoxLayout(host)
+        vlay.setContentsMargins(0, 0, 6, 0)
+        vlay.setSpacing(10)
+
+        entries = load_local_changelog()
+        if not entries:
+            empty = QLabel("暂无内置更新日志。")
+            empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 12px;")
+            vlay.addWidget(empty)
+        else:
+            for idx, entry in enumerate(entries):
+                ver = str(entry.get("version") or "").strip()
+                dt = str(entry.get("date") or "").strip()
+                heading = str(entry.get("title") or "").strip()
+                items = entry.get("items") or []
+
+                card = GlassCard(radius=12, clickable=False)
+                cl = QVBoxLayout(card)
+                cl.setContentsMargins(14, 12, 14, 12)
+                cl.setSpacing(6)
+
+                hrow = QHBoxLayout()
+                hrow.setSpacing(8)
+                is_cur = (ver == APP_VERSION) or (idx == 0 and not any(e.get("version") == APP_VERSION for e in entries))
+                badge_txt = f"v{ver} · 当前" if ver == APP_VERSION else f"v{ver}"
+                hrow.addWidget(pill_badge(badge_txt, GOLD_BRIGHT_HEX if is_cur else FG_SOFT_HEX))
+                if heading:
+                    hl = QLabel(heading)
+                    hl.setFont(qfont(11, True))
+                    hl.setStyleSheet(f"color: {FG_HEX};")
+                    hl.setWordWrap(True)
+                    hrow.addWidget(hl, 1)
+                else:
+                    hrow.addStretch(1)
+                if dt:
+                    dl = QLabel(dt)
+                    dl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10.5px;")
+                    hrow.addWidget(dl)
+                cl.addLayout(hrow)
+
+                for line in items:
+                    lbl = QLabel(f"• {line}")
+                    lbl.setWordWrap(True)
+                    lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                    lbl.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px; line-height: 1.45;")
+                    cl.addWidget(lbl)
+                vlay.addWidget(card)
+
+        vlay.addStretch(1)
+        scroll.setWidget(host)
+        root.addWidget(scroll, 1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        if on_check_update:
+            chk_btn = QPushButton("检查软件更新")
+            chk_btn.setProperty("variant", "gold")
+            chk_btn.clicked.connect(lambda: (self.accept(), on_check_update()))
+            footer.addWidget(chk_btn)
+        footer.addStretch(1)
+        close_btn = QPushButton("关闭")
+        close_btn.setProperty("variant", "ghost")
+        close_btn.clicked.connect(self.accept)
+        footer.addWidget(close_btn)
+        root.addLayout(footer)
 
 
 class QtUpdateDialog(QDialog):

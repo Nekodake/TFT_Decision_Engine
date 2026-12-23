@@ -1024,7 +1024,8 @@ class QtSchemeBTests(unittest.TestCase):
                 self.assertTrue(sample_draft["id"].startswith("custom:"))
 
                 ed = QtCustomCompEditorDialog(cat)
-                u_ids = list(cat.entities["champions"].keys())[:3]
+                # Skip dual-form Akali duplicate so u_ids[1] (core) and u_ids[2] (early) are distinct shop cards.
+                u_ids = [u for u in cat.entities["champions"].keys() if u != "DA_Akali_TrueDamage19"][:3]
                 idx0 = ed.board.place_champion(u_ids[0], preferred_index=21)
                 idx1 = ed.board.place_champion(u_ids[1], preferred_index=3)
                 self.assertEqual((idx0, idx1), (21, 3))
@@ -1756,7 +1757,7 @@ class QtSchemeBTests(unittest.TestCase):
             "inventory_components": {"DA_Component_NeedlesslyLargeRod": 1, "DA_Component_TearOfTheGoddess": 1},
         }, cat)
         self.assertEqual({s["slot"]: s["tag"] for s in guide["shop_slots"]}, {0: "★ 对子", 1: "带法装打工"})
-        for parts, tag in [({}, "单刷吃利息"), ({"DA_Component_ChainVest": 2}, "带肉装前排")]:
+        for parts, tag in [({}, "优质前排"), ({"DA_Component_ChainVest": 2}, "带肉装前排")]:
             front = build_stage1_opener_guide({
                 "stage": "1-1", "inventory_components": parts, "shop_units": ["DA_Taric19"],
             }, cat)

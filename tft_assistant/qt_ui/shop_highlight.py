@@ -41,6 +41,59 @@ def _make_click_through(widget):
         pass
 
 
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+def _monitor_physical_rect(window_handle=None, px: int | None = None, py: int | None = None):
+    """Return Win32 physical monitor rect (left, top, right, bottom) for the game window or point."""
+    try:
+        user = ctypes.windll.user32
+        hmon = None
+        if window_handle:
+            user.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+            user.MonitorFromWindow.restype = wintypes.HMONITOR
+            hmon = user.MonitorFromWindow(wintypes.HWND(window_handle), 2)  # MONITOR_DEFAULTTONEAREST
+        elif px is not None and py is not None:
+            user.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+            user.MonitorFromPoint.restype = wintypes.HMONITOR
+            hmon = user.MonitorFromPoint(wintypes.POINT(int(px), int(py)), 2)
+        if not hmon:
+            return None
+        mi = _MONITORINFO()
+        mi.cbSize = ctypes.sizeof(_MONITORINFO)
+        user.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+        user.GetMonitorInfoW.restype = wintypes.BOOL
+        if not user.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            return None
+        r = mi.rcMonitor
+        return int(r.left), int(r.top), int(r.right), int(r.bottom)
+    except Exception:
+        return None
+
+
+def _set_window_physical_rect(widget, x: int, y: int, w: int, h: int) -> bool:
+    """Pin an overlay window to exact Win32 physical screen pixels across multi-monitor mixed-DPI setups."""
+    try:
+        hwnd = int(widget.winId())
+        user = ctypes.windll.user32
+        user.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user.SetWindowPos.restype = wintypes.BOOL
+        # HWND_TOPMOST (-1), SWP_NOACTIVATE (0x0010) | SWP_NOOWNERZORDER (0x0200) | SWP_SHOWWINDOW (0x0040)
+        return bool(user.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), int(x), int(y), int(w), int(h), 0x0250))
+    except Exception:
+        return False
+
+
 def _client_screen_rect(window_handle):
     try:
         user = ctypes.windll.user32
@@ -94,30 +147,58 @@ class QtShopHighlightOverlay(QWidget):
         _make_click_through(self)
 
     @staticmethod
-    def _physical_to_logical(x: int, y: int, w: int, h: int) -> tuple[int, int, int, int, float]:
-        """Convert Win32 physical screen pixels into Qt logical DIP coordinates for multi-DPI safety."""
+    def _physical_to_logical(
+        x: int,
+        y: int,
+        w: int,
+        h: int,
+        *,
+        window_handle=None,
+        screens=None,
+        monitor_rect=None,
+    ) -> tuple[int, int, int, int, float]:
+        """Convert Win32 physical screen pixels into Qt6 logical DIP coordinates for multi-monitor mixed-DPI safety.
+
+        In Qt6 on Windows, QScreen.geometry().topLeft() is in native physical screen pixels (never multiplied by DPR),
+        while width() and height() are in logical DIPs (physical / DPR).
+        """
+        mon_rect = monitor_rect if monitor_rect is not None else _monitor_physical_rect(
+            window_handle=window_handle, px=round(x + w / 2.0), py=round(y + h / 2.0),
+        )
+        cand_screens = list(screens) if screens is not None else list(QApplication.screens())
         screen = None
+        cx_mid, cy_mid = x + w / 2.0, y + h / 2.0
         try:
-            for cand in QApplication.screens():
-                dpr = max(1.0, float(cand.devicePixelRatio()))
-                g = cand.geometry()
-                px0, py0 = g.x() * dpr, g.y() * dpr
-                px1, py1 = px0 + g.width() * dpr, py0 + g.height() * dpr
-                if px0 <= x + w / 2 <= px1 and py0 <= y + h / 2 <= py1:
-                    screen = cand
-                    break
+            if mon_rect is not None:
+                mx0, my0, _, _ = mon_rect
+                for cand in cand_screens:
+                    g = cand.geometry()
+                    if g.x() == mx0 and g.y() == my0:
+                        screen = cand
+                        break
             if screen is None:
-                screen = QApplication.screenAt(QPoint(x, y)) or QApplication.primaryScreen()
+                for cand in cand_screens:
+                    dpr = max(1.0, float(cand.devicePixelRatio()))
+                    g = cand.geometry()
+                    px0, py0 = float(g.x()), float(g.y())
+                    px1, py1 = px0 + g.width() * dpr, py0 + g.height() * dpr
+                    if px0 <= cx_mid <= px1 and py0 <= cy_mid <= py1:
+                        screen = cand
+                        break
+            if screen is None and screens is None:
+                screen = QApplication.screenAt(QPoint(round(cx_mid), round(cy_mid))) or QApplication.primaryScreen()
         except Exception:
             screen = None
         dpr = max(1.0, float(screen.devicePixelRatio())) if screen else 1.0
-        if abs(dpr - 1.0) < 0.01:
-            return x, y, w, h, 1.0
-        g = screen.geometry()
-        lx = g.x() + round((x - g.x() * dpr) / dpr)
-        ly = g.y() + round((y - g.y() * dpr) / dpr)
-        lw = round(w / dpr)
-        lh = round(h / dpr)
+        g = screen.geometry() if screen else None
+        phys_ox = mon_rect[0] if mon_rect is not None else (g.x() if g is not None else 0)
+        phys_oy = mon_rect[1] if mon_rect is not None else (g.y() if g is not None else 0)
+        qt_ox = g.x() if g is not None else phys_ox
+        qt_oy = g.y() if g is not None else phys_oy
+        lx = qt_ox + round((x - phys_ox) / dpr)
+        ly = qt_oy + round((y - phys_oy) / dpr)
+        lw = max(1, round(w / dpr))
+        lh = max(1, round(h / dpr))
         return lx, ly, lw, lh, dpr
 
     def update_highlights(self, window_handle, slots, *, enabled=True, sound=False, game_active=False, calibration=None):
@@ -146,8 +227,10 @@ class QtShopHighlightOverlay(QWidget):
         if strip_w < 100 or strip_h < 40:
             return
 
-        lx, ly, lw, lh, dpr = self._physical_to_logical(strip_x, strip_y, strip_w, strip_h)
-        geom = (lx, ly, lw, lh)
+        lx, ly, lw, lh, dpr = self._physical_to_logical(
+            strip_x, strip_y, strip_w, strip_h, window_handle=window_handle,
+        )
+        geom = (strip_x, strip_y, strip_w, strip_h)
         slots_sig = tuple(
             (s.get("slot"), s.get("id"), bool(s.get("priority")), s.get("style") or "", s.get("tag") or "")
             for s in slots
@@ -160,12 +243,13 @@ class QtShopHighlightOverlay(QWidget):
             self._last_slots_sig = slots_sig
             self.setGeometry(lx, ly, lw, lh)
             show_overlay_noactivate(self)
+            _set_window_physical_rect(self, strip_x, strip_y, strip_w, strip_h)
             _make_click_through(self)
             self.visible = True
             self.update()
             debug.record("shop_highlight.shown", slots=[s.get("name") or s.get("id") for s in slots],
                          styles=[s.get("style") or ("priority" if s.get("priority") else "core") for s in slots],
-                         rect=list(geom), dpr=dpr)
+                         rect=[lx, ly, lw, lh], phys_rect=list(geom), dpr=dpr)
 
         if sound:
             core_slots = [s for s in slots if s.get("style") not in _LOW_KEY_STYLES]

@@ -371,7 +371,19 @@ def _resolve_shop_champion(text, catalog):
         return hit
     stripped = re.sub(r"[\s.·。•…,:;、\-_~]+$", "", cleaned)
     stripped = re.sub(r"^[\s.·。•…,:;、\-_~]+", "", stripped)
-    return catalog.resolve(stripped, "champions") if stripped else None
+    if not stripped:
+        return None
+    hit = catalog.resolve(stripped, "champions")
+    if hit:
+        return hit
+    # S19 dual-form Akali shares one shop card name ("阿卡丽") across K/DA & True Damage forms.
+    if stripped == "阿卡丽":
+        champs = catalog.entities.get("champions") or {}
+        if "DA_AkaliKDA19" in champs:
+            return "DA_AkaliKDA19"
+        if "DA_Akali_TrueDamage19" in champs:
+            return "DA_Akali_TrueDamage19"
+    return None
 
 
 def _enhance_shop_label(bgr):
@@ -798,12 +810,21 @@ class FastBoardScanner:
                 timings["pillar_ms"] = pillar_res.get("elapsed_ms", 0.0)
             except Exception:
                 pass
-        # Detect 4-choice Artifact Anvil (Ornn Armory) modal (<4ms on non-armory frames).
+        # Detect 3-5 choice Armory modals (Artifact / Radiant / Completed / Component, <4ms on normal frames).
         anvil_choices = []
+        armory_kind = None
+        armory_choices = []
+        shop_active = sum(1 for u in (result.get("shop_units") or ()) if u) >= 2
         if self.anvil is not None and not result.get("augment_choices"):
             try:
                 anvil_res = self.anvil.read(image)
-                anvil_choices = list(anvil_res.get("artifact_choices") or [])
+                ak = anvil_res.get("armory_kind")
+                ac = list(anvil_res.get("armory_choices") or [])
+                # Anvil/Armory modals replace the bottom shop strip; guard non-artifact armories if normal shop is visible.
+                if ac and (ak == "artifact" or not shop_active):
+                    armory_kind = ak
+                    armory_choices = ac
+                    anvil_choices = list(anvil_res.get("artifact_choices") or [])
                 timings["anvil_ms"] = anvil_res.get("elapsed_ms", 0.0)
             except Exception:
                 pass
@@ -816,6 +837,8 @@ class FastBoardScanner:
                       pillar_augments=list(pillar_res.get("augments") or []),
                       pillar_count=int(pillar_res.get("count") or 0),
                       artifact_choices=anvil_choices,
+                      armory_kind=armory_kind,
+                      armory_choices=armory_choices,
                       timings=timings, api_calls=0)
         result["summary"] = self._summary(result)
         result["elapsed_ms"] = round((perf_counter() - start) * 1000, 1)

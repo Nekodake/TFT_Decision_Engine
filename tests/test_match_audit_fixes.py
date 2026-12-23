@@ -525,19 +525,295 @@ class MatchAuditRegressionTests(unittest.TestCase):
         self.assertNotIn("DA_Morellonomicon", ap_missing)
         self.assertIn("DA_SpearOfShojin", ap_missing)
 
-        # 2) Stage 1 PvE solo creep 1-cost interest hint (奥拉夫/塔里克/莉莉娅/凯南)
+        # 2) Stage 1 PvE solo creep 1-cost interest hint (only Kennen tagged 单刷1-4; Olaf stays 优质前排)
         s1_scan = {
             "stage": "1-3", "level": 3, "gold": 4,
             "traits": [], "equipped_items": [], "inventory_items": [], "inventory_components": {},
-            "shop_units": ["DA_Olaf19", "DA_Zoe19", "DA_Gnar19", "DA_Varus19", "DA_Elise19"],
+            "shop_units": ["DA_Kennen19", "DA_Olaf19", "DA_Zoe19", "DA_Gnar19", "DA_Varus19"],
             "recap_units": [],
         }
         opener = build_stage1_opener_guide(s1_scan, self.catalog)
         self.assertIsNotNone(opener)
-        self.assertIn("单刷吃利息", opener["banner_line"])
-        olaf_slot = next((s for s in opener["shop_slots"] if s["id"] == "DA_Olaf19"), None)
-        self.assertIsNotNone(olaf_slot)
-        self.assertEqual(olaf_slot["tag"], "单刷吃利息")
+        self.assertIn("单刷1-4吃利息：凯南", opener["banner_line"])
+        slot_tags = {s["id"]: s["tag"] for s in opener["shop_slots"]}
+        self.assertEqual(slot_tags.get("DA_Kennen19"), "单刷1-4")
+        self.assertEqual(slot_tags.get("DA_Olaf19"), "优质前排")
+
+    def test_dual_monitor_mixed_dpi_shop_highlight_coordinates(self):
+        from PySide6.QtCore import QRect
+        from tft_assistant.qt_ui.shop_highlight import QtShopHighlightOverlay
+
+        class _FakeScreen:
+            def __init__(self, x, y, w, h, dpr):
+                self._geo = QRect(x, y, w, h)
+                self._dpr = dpr
+            def geometry(self):
+                return self._geo
+            def devicePixelRatio(self):
+                return self._dpr
+
+        # Scenario 1: Primary 2560x1440 @ 150% + Secondary RIGHT 2560x1440 @ 125% (Qt6 native physical origin x=2560)
+        screens_r = [
+            _FakeScreen(0, 0, 1707, 960, 1.5),
+            _FakeScreen(2560, 0, 2048, 1152, 1.25),
+        ]
+        # Game maximized on Secondary: shop strip at physical (3160, 1200, 1280, 190)
+        lx, ly, lw, lh, dpr = QtShopHighlightOverlay._physical_to_logical(
+            3160, 1200, 1280, 190,
+            screens=screens_r,
+            monitor_rect=(2560, 0, 5120, 1440),
+        )
+        self.assertEqual(dpr, 1.25)
+        self.assertEqual((lx, ly, lw, lh), (3040, 960, 1024, 152))
+        # Verify Qt6 inverse physical mapping recovers exact (3160, 1200, 1280, 190)!
+        self.assertEqual(2560 + round((lx - 2560) * dpr), 3160)
+        self.assertEqual(round(lw * dpr), 1280)
+
+        # Scenario 2: Secondary LEFT 1920x1080 @ 125% (x=-1920) + Primary RIGHT 2560x1440 @ 150%
+        screens_l = [
+            _FakeScreen(-1920, 0, 1536, 864, 1.25),
+            _FakeScreen(0, 0, 1707, 960, 1.5),
+        ]
+        lx2, ly2, lw2, lh2, dpr2 = QtShopHighlightOverlay._physical_to_logical(
+            -1420, 900, 1000, 150,
+            screens=screens_l,
+            monitor_rect=(-1920, 0, 0, 1080),
+        )
+        self.assertEqual(dpr2, 1.25)
+        self.assertEqual((lx2, ly2, lw2, lh2), (-1520, 720, 800, 120))
+        self.assertEqual(-1920 + round((lx2 - (-1920)) * dpr2), -1420)
+
+        # Scenario 3: Secondary RIGHT 1920x1080 @ 100% while Primary is 150%
+        screens_100 = [
+            _FakeScreen(0, 0, 1707, 960, 1.5),
+            _FakeScreen(2560, 0, 1920, 1080, 1.0),
+        ]
+        lx3, ly3, lw3, lh3, dpr3 = QtShopHighlightOverlay._physical_to_logical(
+            3060, 920, 1000, 150,
+            screens=screens_100,
+            monitor_rect=(2560, 0, 4480, 1080),
+        )
+        self.assertEqual(dpr3, 1.0)
+        self.assertEqual((lx3, ly3, lw3, lh3), (3060, 920, 1000, 150))
+
+    def test_kda_seraphine_emblem_recommends_seraphine_not_ekko(self):
+        from tft_assistant.comp_library import CompLibrary
+
+        mt = CompLibrary(self.catalog, "metatft")
+        if "431035" not in mt.comps:
+            return
+        scan = {
+            "stage": "3-2", "level": 6, "gold": 30, "traits": [],
+            "equipped_items": ["DA_KDA19_Emblem"], "inventory_items": [],
+            "inventory_components": {}, "shop_units": [None] * 5, "recap_units": [],
+        }
+        p = build_overlay_payload(scan, self.catalog, target_comp="431035", library=mt)
+        self.assertIn("给萨勒芬妮", p.get("emblem_line") or "")
+        self.assertNotIn("给艾克", p.get("emblem_line") or "")
+        # Detail panel's static emblem hint should also recommend Seraphine (not a unit already having K/DA or Ekko)
+        emblem_tip = (p.get("detail") or {}).get("late_cap", {}).get("emblem_line", "")
+        self.assertIn("萨勒芬妮", emblem_tip)
+
+    def test_match8_synth_gold_locked_comp_akali_shop_unique_trait_and_augment_height(self):
+        from tft_assistant.board_scanner import _resolve_shop_champion
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.overlay_model import _shop_highlight_slots
+
+        mt = CompLibrary(self.catalog, "metatft")
+        target = "431035" if "431035" in mt.comps else next(iter(mt.comps))
+
+        # 1. SYNTH_GOLD_21 with a locked comp must NOT crash with KeyError('pace_bias')
+        res = compare_augments(
+            self.catalog,
+            ["DA_CryMeARiver", "DA_MoneyHungryPlus", "SYNTH_GOLD_21"],
+            stage="3-2",
+            target=target,
+            bridge_academy=True,
+            owned_augments=["DA_URF"],
+        )
+        self.assertEqual(len(res["choices"]), 3)
+        gold_row = next(c for c in res["choices"] if c["id"] == "SYNTH_GOLD_21")
+        self.assertEqual(gold_row["name"], "获得21金币")
+
+        # 2. Dual-form S19 Akali resolves in shop OCR and highlights for both K/DA and True Damage comps
+        self.assertEqual(_resolve_shop_champion("阿卡丽·.", self.catalog), "DA_AkaliKDA19")
+        self.assertEqual(_resolve_shop_champion("阿卡丽", self.catalog), "DA_AkaliKDA19")
+        shop_scan = {"shop_units": [None, None, None, None, "DA_AkaliKDA19"], "recap_units": []}
+        kda_hl = _shop_highlight_slots(shop_scan, ["DA_AkaliKDA19"], [], self.catalog)
+        td_hl = _shop_highlight_slots(shop_scan, ["DA_Akali_TrueDamage19"], [], self.catalog)
+        self.assertEqual([s["slot"] for s in kda_hl], [4])
+        self.assertEqual([s["slot"] for s in td_hl], [4])
+        self.assertEqual(td_hl[0]["id"], "DA_Akali_TrueDamage19")
+
+        # 3. Active evolved Seraphine unique traits (明日新星 / 超级巨星) infer Seraphine on board
+        if "431035" in mt.comps:
+            for trait_id in ("DA_Seraphine19_RisingStarTrait", "DA_Seraphine19_SuperstarTrait"):
+                scan = {
+                    "stage": "4-6", "level": 7, "gold": 12,
+                    "traits": [{"id": trait_id, "name": "明日新星", "count": 1, "active": True}],
+                    "equipped_items": [], "inventory_items": [],
+                    "inventory_components": {}, "shop_units": [None] * 5, "recap_units": [],
+                }
+                p = build_overlay_payload(scan, self.catalog, target_comp="431035", library=mt)
+                sera = next((u for u in p.get("roster", []) if u["id"] == "DA_Seraphine19_Indie"), None)
+                self.assertIsNotNone(sera)
+                self.assertTrue(sera["owned"], f"Expected Seraphine owned=True when {trait_id} is active")
+
+        # 4. Switching overlay from locked -> augments must keep expanded height (not squished to ~52px)
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.qt_ui.overlay import QtAdviceOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = QtAdviceOverlay(lambda: None)
+        try:
+            locked_payload = build_overlay_payload(
+                {
+                    "stage": "4-1", "level": 7, "gold": 20, "traits": [],
+                    "equipped_items": [], "inventory_items": [],
+                    "inventory_components": {}, "shop_units": [None] * 5, "recap_units": [],
+                },
+                self.catalog,
+                target_comp=target,
+                library=mt,
+            )
+            ov.update_structured(locked_payload, show=True, catalog=self.catalog)
+            app.processEvents()
+            aug_payload = build_overlay_payload(
+                {
+                    "stage": "4-2", "level": 7, "gold": 20, "traits": [],
+                    "equipped_items": [], "inventory_items": [],
+                    "inventory_components": {}, "shop_units": [None] * 5, "recap_units": [],
+                    "augment_choices": ["DA_MoneyMonsoon", "DA_CryMeARiver", "SYNTH_GOLD_21"],
+                },
+                self.catalog,
+                target_comp=target,
+                library=mt,
+            )
+            ov.update_structured(aug_payload, show=True, catalog=self.catalog)
+            app.processEvents()
+            self.assertGreaterEqual(ov.height(), 150)
+        finally:
+            ov.close_overlay()
+
+    def test_scarce_carry_component_caution_and_instant_augment_reroll_drain(self):
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.overlay_model import craftable_and_carousel
+
+        mt = CompLibrary(self.catalog, "metatft")
+        # Construct a clean synthetic comp where 主C needs Guinsoo (Bow+Rod) and 主坦 needs Sunfire (Vest+Belt) + Titans (Bow+Vest).
+        # Holding 1 Bow + 1 Vest -> crafting Titans for 主坦 consumes the scarce Bow needed by 主C's Guinsoo!
+        details = {
+            "id": "synthetic_guard",
+            "name": "测试防手滑阵",
+            "pace_badge": "速8",
+            "gear": [
+                {
+                    "primary": True,
+                    "unit": {"id": "DA_Jinx19", "name": "金克丝"},
+                    "summary": [{
+                        "id": "DA_GuinsoosRageblade",
+                        "name": "鬼索的狂暴之刃",
+                        "components": [
+                            {"id": "DA_Component_RecurveBow", "name": "反曲之弓"},
+                            {"id": "DA_Component_NeedlesslyLargeRod", "name": "无用大棒"},
+                        ],
+                    }],
+                },
+                {
+                    "unit": {"id": "DA_Yorick19", "name": "约里克"},
+                    "summary": [{
+                        "id": "DA_TitansResolve",
+                        "name": "泰坦的坚决",
+                        "components": [
+                            {"id": "DA_Component_RecurveBow", "name": "反曲之弓"},
+                            {"id": "DA_Component_ChainVest", "name": "锁子甲"},
+                        ],
+                    }],
+                },
+            ],
+        }
+        scan = {
+            "stage": "2-5", "level": 5, "gold": 20,
+            "inventory_components": {"DA_Component_RecurveBow": 1, "DA_Component_ChainVest": 1},
+            "equipped_items": [], "inventory_items": [],
+        }
+        hints = craftable_and_carousel(scan, details, self.catalog)
+        self.assertTrue(hints["craftable_now"])
+        self.assertIn("防手滑", hints.get("craft_caution_line") or "")
+        self.assertIn("鬼索的狂暴之刃", hints.get("craft_caution_line") or "")
+        self.assertIn("反曲之弓", hints.get("craft_caution_line") or "")
+
+        # Verify instant augment reroll drain updates active augment session & last_board_scan without full scan
+        from tft_assistant.qt_ui.app import QtApp
+        import queue
+
+        dummy = QtApp.__new__(QtApp)
+        dummy.closed = False
+        dummy.capture_generation = 7
+        dummy.aug_reroll_busy = True
+        dummy.aug_reroll_results = queue.Queue()
+        dummy._active_aug_session = {"stage": "3-2", "choices": ["DA_URF", "DA_CryMeARiver", "DA_MoneyMonsoon"]}
+        dummy._recent_modal_choices = set()
+        dummy.last_board_scan = {"stage": "3-2", "augment_choices": ["DA_URF", "DA_CryMeARiver", "DA_MoneyMonsoon"]}
+        dummy.last_board_scan_time = 0.0
+        dummy.ranking_catalog = self.catalog
+        dummy.catalog = self.catalog
+        updated = []
+        dummy.update_overlay = lambda: updated.append(True)
+
+        rerolled = ["DA_URF", "DA_19_PyramidScheme", "DA_MoneyMonsoon"]
+        dummy.aug_reroll_results.put((
+            {"augment_choices": rerolled, "augment_readings": [], "aug_raw": {}, "elapsed_ms": 92.4},
+            7, 100.0, None,
+        ))
+        dummy.drain_aug_reroll_scan()
+        self.assertFalse(dummy.aug_reroll_busy)
+        self.assertEqual(dummy._active_aug_session["choices"], rerolled)
+        self.assertEqual(dummy.last_board_scan["augment_choices"], rerolled)
+        self.assertEqual(len(updated), 1)
+
+    def test_recap_grid_interpolation_recovers_skipped_viego_and_bottom_shyvana(self):
+        import hashlib
+        from PIL import Image, ImageDraw
+        from tft_assistant.recap import RecapRecognizer, portrait_rows
+        from tft_assistant.unit_identity import reference_directory
+
+        rec = RecapRecognizer(self.catalog)
+        folder = reference_directory(self.catalog)
+        # Render a synthetic 1920x1080 dark right-side recap column with 4 champions:
+        # Karthus (row 0), Viego (row 1, NO outer border -> tests interior gap interpolation!),
+        # Olaf (row 2), Shyvana (row 3, NO outer border -> tests downward grid probing!).
+        w, h = 1920, 1080
+        canvas = Image.new("RGB", (w, h), (30, 50, 80))
+        draw = ImageDraw.Draw(canvas)
+        # Dark recap panel background on the right
+        draw.rectangle((w - 260, int(h * 0.30), w - 10, int(h * 0.72)), fill=(18, 22, 30))
+        picks = [
+            ("DA_Karthus19", True),
+            ("DA_Viego19", False),
+            ("DA_Olaf19", True),
+            ("DA_Shyvana19", False),
+        ]
+        x0 = w - round(h * 0.145)
+        size = 34
+        step = 48
+        y0 = int(h * 0.36)
+        for idx, (uid, draw_border) in enumerate(picks):
+            y = y0 + idx * step
+            p = folder / (hashlib.sha256(uid.encode()).hexdigest()[:20] + ".png")
+            icon = Image.open(p).convert("RGB").resize((size, size))
+            if draw_border:
+                draw.rectangle((x0 - 2, y - 2, x0 + size + 1, y + size + 1), outline=(210, 165, 95), width=2)
+            canvas.paste(icon, (x0, y))
+        boxes, err = portrait_rows(canvas)
+        self.assertIsNone(err)
+        self.assertGreaterEqual(len(boxes), 4)
+        res = rec.read(canvas)
+        matched_ids = {r["id"] for r in res["rows"] if r["status"] == "matched"}
+        self.assertIn("DA_Karthus19", matched_ids)
+        self.assertIn("DA_Viego19", matched_ids)
+        self.assertIn("DA_Olaf19", matched_ids)
+        self.assertIn("DA_Shyvana19", matched_ids)
 
 
 if __name__ == "__main__":

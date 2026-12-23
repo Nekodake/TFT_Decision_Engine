@@ -46,7 +46,7 @@ from ..visual_attributes import ItemIcons, base_item_id, fetch_items, item_direc
 from .calibration_dialog import QtCalibrationDialog
 from .custom_comp_editor import QtCustomCompEditorDialog
 from .dialogs import (
-    QtAugmentHelperDialog, QtCompDetailDialog, QtCompPoolDialog,
+    QtAugmentHelperDialog, QtChangelogDialog, QtCompDetailDialog, QtCompPoolDialog,
     QtDiagnosticsDialog, QtQuickAddAugmentDialog, QtSettingsDialog, QtTimelineDialog,
     QtUpdateDialog, QtWelcomeGuideDialog,
 )
@@ -194,6 +194,8 @@ class QtApp(QMainWindow):
         self.board_scan_results = queue.Queue()
         self.shop_scan_busy = False
         self.shop_scan_results = queue.Queue()
+        self.aug_reroll_busy = False
+        self.aug_reroll_results = queue.Queue()
         self._last_shop_fingerprint = None
         self._last_shop_activity_ts = 0.0
         self._pvp_confirmed_count = 0
@@ -349,9 +351,14 @@ class QtApp(QMainWindow):
         brand.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         hl.addWidget(brand)
 
-        sub = QLabel(f"TDE v{APP_VERSION}")
-        sub.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
-        hl.addWidget(sub)
+        self.version_log_btn = QPushButton(f"TDE v{APP_VERSION} · 更新日志")
+        self.version_log_btn.setProperty("variant", "ghost")
+        self.version_log_btn.setToolTip("查看各版本更新日志（本地内置，无需访问 GitHub）")
+        self.version_log_btn.setStyleSheet(
+            f"color: {MUTED_HEX}; font-size: 11px; padding: 3px 8px; border-radius: 7px;"
+        )
+        self.version_log_btn.clicked.connect(lambda: self.open_changelog_dialog())
+        hl.addWidget(self.version_log_btn)
 
         self.update_badge_btn = QPushButton("")
         self.update_badge_btn.setProperty("variant", "gold")
@@ -1147,14 +1154,26 @@ class QtApp(QMainWindow):
         """Check whether physical screen point (px, py) falls inside TDE's own overlay or detail popup."""
         if not self.overlay:
             return False
+        user = getattr(getattr(ctypes, "windll", None), "user32", None)
         for w in (self.overlay, getattr(self.overlay, "detail_popup", None)):
             if not w or not w.isVisible():
                 continue
             try:
+                if user is not None:
+                    rect = wintypes.RECT()
+                    if user.GetWindowRect(wintypes.HWND(int(w.winId())), ctypes.byref(rect)):
+                        if rect.left <= px <= rect.right and rect.top <= py <= rect.bottom:
+                            return True
+                        continue
                 dpr = float(w.devicePixelRatioF() or 1.0)
                 fg = w.frameGeometry()
-                left, top = fg.left() * dpr, fg.top() * dpr
-                right, bottom = (fg.right() + 1) * dpr, (fg.bottom() + 1) * dpr
+                scr = w.screen()
+                sg = scr.geometry() if scr else None
+                ox, oy = (sg.x(), sg.y()) if sg else (0, 0)
+                left = ox + (fg.left() - ox) * dpr
+                top = oy + (fg.top() - oy) * dpr
+                right = left + fg.width() * dpr
+                bottom = top + fg.height() * dpr
                 if left <= px <= right and top <= py <= bottom:
                     return True
             except Exception:
@@ -1166,6 +1185,67 @@ class QtApp(QMainWindow):
         if self.closed or self._active_aug_session is None or self.board_scan_busy:
             return
         self.scan_current_board(trigger="auto")
+
+    def _trigger_augment_reroll_fast_scan(self, reroll_ts=None):
+        """Ultra-fast augment-only OCR refresh (~80-150ms) right after clicking a reroll button."""
+        if self.closed or self._active_aug_session is None or self.aug_reroll_busy:
+            return
+        scanner = self.board_scanner
+        if scanner is None:
+            self._trigger_post_augment_click_scan()
+            return
+        idx = self.window_picker.currentIndex()
+        win_obj = self.windows[idx] if 0 <= idx < len(self.windows) else None
+        if not win_obj or not capture.is_foreground(win_obj):
+            return
+        self.aug_reroll_busy = True
+        generation = self.capture_generation
+        cal = dict(self.calibration)
+        context = contextvars.copy_context()
+
+        def run():
+            try:
+                img, _ = capture.capture_window(win_obj)
+                if img is None:
+                    self.aug_reroll_results.put((None, generation, reroll_ts, "no_frame"))
+                    return
+                res = scanner.scan_augment_choices_only(img, calibration=cal)
+                self.aug_reroll_results.put((res, generation, reroll_ts, None))
+            except Exception as err:
+                self.aug_reroll_results.put((None, generation, reroll_ts, str(err)))
+
+        threading.Thread(target=lambda: context.run(run), name="augment.reroll_fast_scan", daemon=True).start()
+
+    def drain_aug_reroll_scan(self):
+        try:
+            while True:
+                res, generation, reroll_ts, error = self.aug_reroll_results.get_nowait()
+                self.aug_reroll_busy = False
+                if generation != self.capture_generation or self.closed or error or not isinstance(res, dict):
+                    continue
+                if self._active_aug_session is None:
+                    continue
+                new_choices = list(res.get("augment_choices") or [])
+                if not new_choices or sum(1 for c in new_choices if c) < 2:
+                    continue
+                prev_choices = list(self._active_aug_session.get("choices") or [])
+                if new_choices != prev_choices:
+                    self._active_aug_session["choices"] = list(new_choices)
+                    self._recent_modal_choices.update(c for c in new_choices if c)
+                    if isinstance(self.last_board_scan, dict):
+                        self.last_board_scan["augment_choices"] = list(new_choices)
+                        self.last_board_scan["augment_readings"] = list(res.get("augment_readings") or [])
+                        self.last_board_scan["aug_raw"] = dict(res.get("aug_raw") or {})
+                    self.last_board_scan_time = time.monotonic()
+                    cat = self.ranking_catalog or self.catalog
+                    debug.record(
+                        "augment.reroll_fast_scan",
+                        elapsed_ms=res.get("elapsed_ms", 0.0),
+                        choices=[cat.name(c) if (c and cat) else None for c in new_choices],
+                    )
+                    self.update_overlay()
+        except queue.Empty:
+            pass
 
     def _poll_augment_cursor(self):
         if self.closed or self._active_aug_session is None:
@@ -1216,11 +1296,12 @@ class QtApp(QMainWindow):
         except Exception:
             return
         now = time.monotonic()
-        # Reroll button row below the 3 cards (ry ~ 0.72..0.85): clicking here triggers a fast re-scan, never a pick.
-        if 0.72 < ry <= 0.86 and 0.13 <= rx <= 0.87:
-            if lbtn_pressed and (now - float(session.get("last_reroll_click_ts") or 0.0)) > 0.6:
+        # Reroll button row below the 3 cards (ry ~ 0.70..0.87): clicking here triggers instant augment-only fast re-scan, never a pick.
+        if 0.70 < ry <= 0.87 and 0.13 <= rx <= 0.87:
+            if lbtn_pressed and (now - float(session.get("last_reroll_click_ts") or 0.0)) > 0.55:
                 session["last_reroll_click_ts"] = now
-                QTimer.singleShot(500, self._trigger_post_augment_click_scan)
+                QTimer.singleShot(360, lambda ts=now: self._trigger_augment_reroll_fast_scan(ts))
+                QTimer.singleShot(780, lambda ts=now: self._trigger_augment_reroll_fast_scan(ts))
             return
         # Exclude top/bottom HUD chrome outside the 3 augment card bodies.
         if not (0.18 <= ry <= 0.72):
@@ -1266,6 +1347,8 @@ class QtApp(QMainWindow):
             self.last_board_scan.pop("augment_comparison", None)
             self.last_board_scan.pop("augment_choices", None)
             self.last_board_scan.pop("artifact_choices", None)
+            self.last_board_scan.pop("armory_choices", None)
+            self.last_board_scan.pop("armory_kind", None)
         self.update_overlay()
         self.set_status("已退出选项界面，回到当前盘面阵容推荐。")
 
@@ -2175,6 +2258,15 @@ class QtApp(QMainWindow):
             self.update_badge_btn.show()
             debug.record("release.update_available", latest=tag, current=APP_VERSION)
 
+    def open_changelog_dialog(self, *, parent=None):
+        if self.closed:
+            return
+        dlg = QtChangelogDialog(
+            on_check_update=lambda: self.open_update_dialog(self._latest_release_info),
+            parent=parent or self,
+        )
+        dlg.exec()
+
     def open_update_dialog(self, release_info=None, *, parent=None):
         if self.closed:
             return
@@ -2289,6 +2381,7 @@ class QtApp(QMainWindow):
                 pass
 
         self.drain_shop_scan()
+        self.drain_aug_reroll_scan()
         self.drain_comp_updates()
         self.drain_asset_sync()
         self.drain_release_check()
@@ -2470,7 +2563,10 @@ class QtApp(QMainWindow):
                 self._last_window_refresh = clock
                 self.refresh_windows()
         cur_stage = str((self.last_board_scan or {}).get("stage") or "")
-        in_artifact_modal = bool((self.last_board_scan or {}).get("artifact_choices"))
+        in_artifact_modal = bool(
+            (self.last_board_scan or {}).get("armory_choices")
+            or (self.last_board_scan or {}).get("artifact_choices")
+        )
         if self._active_aug_session is not None:
             # Fast polling while 3-augment modal is open: catches rerolls & modal-close in ~1s instead of 5s!
             has_blank_slot = any(not c for c in (self._active_aug_session.get("choices") or ()))
@@ -2478,7 +2574,7 @@ class QtApp(QMainWindow):
         elif in_artifact_modal:
             scan_interval = 1.2
         elif self._empty_scan_streak >= 3:
-            scan_interval = 12.0
+            scan_interval = 6.5
         elif cur_stage.startswith("1-"):
             scan_interval = 3.0
         else:

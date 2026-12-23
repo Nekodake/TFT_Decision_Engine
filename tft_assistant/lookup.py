@@ -365,6 +365,7 @@ def _analyze_augment(catalog, augment_id):
     if synth_gold is not None:
         return {
             "name": f"获得{synth_gold}金币",
+            "desc": f"获得{synth_gold}金币",
             "tags": {"econ"},
             "linked_traits": [],
             "is_emblem_or_tour": False,
@@ -373,7 +374,8 @@ def _analyze_augment(catalog, augment_id):
             "granted_items": [],
             "granted_parts": [],
             "granted_units": [],
-            "damage_bias": None,
+            "damage_bias": "neutral",
+            "pace_bias": "fast_level" if synth_gold >= 20 else "neutral",
             "is_reroll": False,
             "is_fast_level": synth_gold >= 20,
         }

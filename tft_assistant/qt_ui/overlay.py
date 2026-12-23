@@ -1072,14 +1072,23 @@ class QtAdviceOverlay(QWidget):
     def _fit_height(self):
         """Force the frameless overlay window to shrink cleanly to its current content height."""
         try:
+            self.structured_layout.invalidate()
             self.structured_layout.activate()
+            self.structured_container.adjustSize()
+            self.shell_layout.invalidate()
             self.shell_layout.activate()
             if self.layout():
+                self.layout().invalidate()
                 self.layout().activate()
             self.setMinimumHeight(0)
             self.setMaximumHeight(16777215)
             self.adjustSize()
-            hint_h = max(34, self.sizeHint().height())
+            lay_h = self.layout().sizeHint().height() if self.layout() else 0
+            hint_h = max(34, self.sizeHint().height(), lay_h)
+            if not self.collapsed and self.structured_mode and self.structured_layout.count() > 0:
+                body_h = self.structured_layout.sizeHint().height()
+                if body_h > 0:
+                    hint_h = max(hint_h, body_h + 52)
             self.resize(self.width(), hint_h)
         except RuntimeError:
             pass
@@ -1372,6 +1381,15 @@ class QtAdviceOverlay(QWidget):
             lbl.setWordWrap(True)
             lbl.setStyleSheet(f"background: rgba(72, 199, 142, 0.12); color: {SUCCESS_HEX}; border-radius: 7px; padding: 3px 8px; font-size: 10px; font-weight: 700;")
             cl.addWidget(lbl)
+        if payload.get("craft_caution_line"):
+            cc = QLabel("⚠ " + payload["craft_caution_line"])
+            cc.setWordWrap(True)
+            cc.setStyleSheet(
+                "background: rgba(255, 179, 71, 0.16); color: #FFD18A; "
+                "border: 1px solid rgba(255, 179, 71, 0.50); border-radius: 7px; "
+                "padding: 3px 8px; font-size: 10px; font-weight: 700;"
+            )
+            cl.addWidget(cc)
         if payload.get("carousel_line"):
             lbl = QLabel(payload["carousel_line"])
             lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
@@ -1508,6 +1526,13 @@ class QtAdviceOverlay(QWidget):
             sm_color = "#FF9B8A" if fit_tone == "warn" else (GOLD_BRIGHT_HEX if fit_tone == "gold" else (SUCCESS_HEX if fit_tone == "good" else FG_SOFT_HEX))
             sm.setStyleSheet(f"color: {sm_color}; font-size: 10px; font-weight: 600;")
             col.addWidget(sm)
+        if item.get("advice_line"):
+            adv_txt = str(item["advice_line"])
+            adv = QLabel(adv_txt)
+            adv.setWordWrap(True)
+            adv_color = "#FFB86C" if "⚠" in adv_txt else "#7CF0BD"
+            adv.setStyleSheet(f"color: {adv_color}; font-size: 9.5px; font-weight: 600;")
+            col.addWidget(adv)
         cl.addLayout(col, 1)
         detail = item.get("detail")
         if detail:
@@ -1643,13 +1668,13 @@ class QtAdviceOverlay(QWidget):
                 elif mode == "artifacts":
                     art_bar = QHBoxLayout()
                     art_bar.setSpacing(6)
-                    tl = QLabel(payload.get("target_line") or "奥恩神器四选一推荐")
+                    tl = QLabel(payload.get("target_line") or "装备锻造器推荐")
                     tl.setStyleSheet("color: #FFD18A; font-size: 11px; font-weight: 700;")
                     art_bar.addWidget(tl, 1)
                     if self.on_exit_augment:
-                        art_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出神器界面，回到当前盘面阵容推荐"))
+                        art_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出装备选择界面，回到当前盘面阵容推荐"))
                     self.structured_layout.addLayout(art_bar)
-                    for idx, item in enumerate(payload.get("items", [])[:4], 1):
+                    for idx, item in enumerate(payload.get("items", [])[:5], 1):
                         self._add_artifact_card(item, idx)
                 elif mode == "locked":
                     self._add_locked_card(payload)
@@ -1774,7 +1799,6 @@ class QtAdviceOverlay(QWidget):
                     ft = QLabel(payload["footer"])
                     ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
                     self.structured_layout.addWidget(ft)
-                self._apply_collapse_layout()
                 if self.detail_pinned and show:
                     refreshed = self._find_updated_detail(payload)
                     if refreshed:
@@ -1782,6 +1806,7 @@ class QtAdviceOverlay(QWidget):
                         self.detail_popup.show_for(None, self, refreshed, self._catalog, pinned=True)
             finally:
                 self.setUpdatesEnabled(True)
+            self._apply_collapse_layout()
         self._set_visible(show)
 
     def hide_overlay(self):

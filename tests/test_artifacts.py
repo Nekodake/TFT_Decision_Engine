@@ -140,6 +140,120 @@ class ArtifactIntegrationTests(unittest.TestCase):
         dlg.close()
         app.processEvents()
 
+    def test_artifact_synergy_conflict_and_unbuilt_replacement_tips(self):
+        # Holding Gargoyle Stoneplate triggers golden synergy with Lightshield Crest;
+        # holding Void Staff triggers MR-shred overlap warning on Statikk Shiv.
+        picks = [
+            "DA_Artifact_LightshieldCrest",
+            "DA_Artifact_StatikkShiv",
+            "DA_Artifact_TitanicHydra",
+            "DA_Artifact_GamblersBlade",
+        ]
+        scan_held = {
+            "stage": "4-1", "level": 8, "gold": 30,
+            "equipped_items": ["DA_GargoyleStoneplate", "DA_VoidStaff"],
+            "inventory_items": [],
+        }
+        cmp_res = compare_artifact_choices(
+            self.catalog, picks, target_comp="431001", source="metatft", scan=scan_held,
+        )
+        by_id = {c["id"]: c for c in cmp_res["choices"]}
+        self.assertIn("配已有【石像鬼石板甲】", by_id["DA_Artifact_LightshieldCrest"].get("synergy_note") or "")
+        self.assertIn("✨", by_id["DA_Artifact_LightshieldCrest"].get("advice_line") or "")
+        self.assertIn("减魔抗", by_id["DA_Artifact_StatikkShiv"].get("conflict_note") or "")
+        self.assertIn("⚠", by_id["DA_Artifact_StatikkShiv"].get("advice_line") or "")
+
+    def test_radiant_5choice_completed_and_component_anvil_detection_and_ranking(self):
+        from PIL import Image, ImageDraw
+        from tft_assistant.artifact_anvil import ArtifactAnvilRecognizer
+        from tft_assistant.artifacts import compare_armory_choices
+        from tft_assistant.visual_attributes import item_directory
+
+        rec = ArtifactAnvilRecognizer(self.catalog)
+        folder = item_directory(self.catalog)
+
+        def _render_armory(ids, xs):
+            canvas = Image.new("RGB", (1280, 720), (16, 18, 26))
+            draw = ImageDraw.Draw(canvas)
+            y = 582
+            for x, iid in zip(xs, ids):
+                draw.rectangle((x - 3, y - 3, x + 49, y + 49), outline=(235, 198, 120), width=2)
+                p = folder / (hashlib.sha256(iid.encode()).hexdigest()[:20] + ".png")
+                icon = Image.open(p).convert("RGB").resize((46, 46))
+                canvas.paste(icon, (x, y))
+            return canvas
+
+        # 1) Radiant Armory 5-choice detection & locked-comp ranking (K/DA Seraphine wants SpearOfShojin/JeweledGauntlet)
+        rad_picks = [
+            "DA_SpearOfShojinRadiant",
+            "DA_BrambleVestRadiant",
+            "DA_LastWhisperRadiant",
+            "DA_SunfireCape_Radiant",
+            "DA_QuicksilverRadiant",
+        ]
+        res_rad = rec.read(_render_armory(rad_picks, (295, 445, 595, 745, 895)))
+        self.assertEqual(res_rad["armory_kind"], "radiant")
+        self.assertEqual(res_rad["armory_choices"], rad_picks)
+        self.assertEqual(res_rad["artifact_choices"], [])
+
+        target_cid = "431035" if "431035" in self.mt.comps else "431001"
+        rad_cmp = compare_armory_choices(
+            self.catalog, "radiant", rad_picks, target_comp=target_cid,
+            scan={"equipped_items": ["DA_Morellonomicon"], "inventory_items": []},
+        )
+        by_rid = {c["id"]: c for c in rad_cmp["choices"]}
+        # Sunfire Radiant should warn on Burn overlap because Morellonomicon is already held!
+        self.assertEqual(by_rid["DA_SunfireCape_Radiant"]["fit_tone"], "warn")
+        self.assertIn("重伤", by_rid["DA_SunfireCape_Radiant"].get("advice_line") or "")
+        # Overlay payload should render all 5 radiant choices in artifacts mode
+        ov_rad = build_overlay_payload(
+            {"stage": "4-2", "armory_kind": "radiant", "armory_choices": rad_picks, "equipped_items": ["DA_Morellonomicon"]},
+            self.catalog, target_comp=target_cid, library=self.mt,
+        )
+        self.assertEqual(ov_rad["mode"], "artifacts")
+        self.assertEqual(ov_rad["armory_kind"], "radiant")
+        self.assertEqual(len(ov_rad["items"]), 5)
+        self.assertIn("光明五选一", ov_rad["hud_badge"])
+
+        # 2) Completed Item Anvil 4-choice detection & ranking
+        comp_picks = ["DA_SpearOfShojin", "DA_WarmogsArmor", "DA_LastWhisper", "DA_Morellonomicon"]
+        res_comp = rec.read(_render_armory(comp_picks, (380, 535, 690, 845)))
+        self.assertEqual(res_comp["armory_kind"], "completed")
+        self.assertEqual(res_comp["armory_choices"], comp_picks)
+
+        # 3) Component Anvil 4-choice detection & instant-craft pairing on bench
+        part_picks = [
+            "DA_Component_TearOfTheGoddess",
+            "DA_Component_ChainVest",
+            "DA_Component_NegatronCloak",
+            "DA_Component_SparringGloves",
+        ]
+        res_part = rec.read(_render_armory(part_picks, (380, 535, 690, 845)))
+        self.assertEqual(res_part["armory_kind"], "component")
+        self.assertEqual(res_part["armory_choices"], part_picks)
+        # Holding BF Sword on bench + K/DA Seraphine needing Shojin -> Tear immediately pairs to craft Shojin!
+        part_cmp = compare_armory_choices(
+            self.catalog, "component", part_picks, target_comp=target_cid,
+            scan={"inventory_components": {"DA_Component_BFSword": 1}, "equipped_items": []},
+        )
+        if target_cid == "431035":
+            self.assertEqual(part_cmp["best"]["id"], "DA_Component_TearOfTheGoddess")
+            self.assertEqual(part_cmp["best"]["fit_tag"], "立合成装")
+
+        # 4) Offscreen Qt render check for 5-card Radiant overlay + advice_line
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.qt_ui.overlay import QtAdviceOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = QtAdviceOverlay(lambda: None)
+        try:
+            ov.update_structured(ov_rad, show=True, catalog=self.catalog)
+            app.processEvents()
+            self.assertGreaterEqual(ov.height(), 200)
+        finally:
+            ov.close_overlay()
+
 
 if __name__ == "__main__":
     unittest.main()

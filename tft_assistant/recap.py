@@ -63,9 +63,13 @@ def _portrait_crops(image, box):
     patch = np.asarray(image.crop((x, y, x + width, y + height)).convert("RGB"))
     inner = min(width, height, round(image.height * .026))
     step = max(1, round(inner / 36))
-    variants = [(0, 0, min(width, height)), (0, 0, round(min(width, height) * .82))]
-    # The star strip can extend the contour downwards. Try shifts towards the top.
-    for dx, dy in ((0, 0), (-1, 0), (1, 0), (0, -2), (-2, -1), (2, -1)):
+    variants = [
+        (0, 0, min(width, height)),
+        (0, 0, round(min(width, height) * .88)),
+        (0, 0, round(min(width, height) * .82)),
+    ]
+    # The star strip can extend or clip the bottom contour. Try shifts towards the top.
+    for dx, dy in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, -2), (0, -3), (-2, -1), (2, -1)):
         variants.append((dx * step, dy * step, inner))
     variants.append((0, -step, inner - 2 * step))
     crops = []
@@ -73,6 +77,10 @@ def _portrait_crops(image, box):
         left, top = (width - size) // 2 + dx, (height - size) // 2 + dy
         if size >= 8 and 0 <= left <= width - size and 0 <= top <= height - size:
             crops.append(_resize_portrait(patch[top:top + size, left:left + size]))
+    # Also try a top-aligned square crop when the contour was clipped slightly shorter than wide.
+    if width > height and height >= 8:
+        left0 = (width - height) // 2
+        crops.append(_resize_portrait(patch[0:height, left0:left0 + height]))
     return crops
 
 
@@ -89,7 +97,7 @@ def portrait_rows(image):
     candidates = []
     for contour in contours:
         x, y, w, h = cv2.boundingRect(contour)
-        if .020 * height <= w <= .040 * height and .020 * height <= h <= .040 * height and .88 <= w / h <= 1.12:
+        if .020 * height <= w <= .042 * height and .019 * height <= h <= .042 * height and .82 <= w / h <= 1.22:
             candidates.append([x + left, y + top, w, h])
     candidates.sort(key=lambda b: -b[2] * b[3])
     boxes = []
@@ -105,6 +113,48 @@ def portrait_rows(image):
     boxes = [b for b in boxes if abs(anchor[0] + anchor[2]/2 - b[0] - b[2]/2) < height * .012]
     if len(boxes) < 2:
         return [], "统计头像列不完整，等待展开或清晰截图"
+    boxes.sort(key=lambda b: b[1])
+    # Keep real detected boxes intact (only expand a clipped shorter side by a few px when strongly non-square),
+    # and use the column's median square size strictly to synthesize skipped interior gaps or missed bottom rows.
+    med_x = round(float(np.median([b[0] for b in boxes])))
+    med_s = round(float(np.median([max(b[2], b[3]) for b in boxes])))
+    norm_boxes = [
+        [b[0], b[1], b[2], b[2]] if (b[2] - b[3] >= 3 and b[2] <= med_s + 2) else list(b)
+        for b in boxes
+    ]
+    raw_gaps = [norm_boxes[i + 1][1] - norm_boxes[i][1] for i in range(len(norm_boxes) - 1)]
+    unit_gaps = [g for g in raw_gaps if 1.15 * med_s <= g <= 1.75 * med_s]
+    if unit_gaps:
+        step_y = float(np.median(unit_gaps))
+        filled = [norm_boxes[0]]
+        for nxt in norm_boxes[1:]:
+            prev = filled[-1]
+            gap = nxt[1] - prev[1]
+            if 1.65 * step_y <= gap <= 3.4 * step_y:
+                n_steps = max(2, round(gap / step_y))
+                for k in range(1, n_steps):
+                    iy = round(prev[1] + gap * (k / n_steps))
+                    filled.append([med_x, iy, med_s, med_s])
+            filled.append(nxt)
+        # Probe up to 3 rows below the last detected contour if the dark recap panel continues with an icon.
+        img_rgb = np.asarray(image.convert("RGB"))
+        sx0 = max(med_x + med_s + 2, round(width - height * .080))
+        sx1 = min(width, round(width - height * .018))
+        for _ in range(3):
+            ny = round(filled[-1][1] + step_y)
+            if ny + med_s > bottom or ny + med_s >= height:
+                break
+            if sx1 > sx0 + 4:
+                bg_strip = img_rgb[ny:ny + med_s, sx0:sx1]
+                if not bg_strip.size or float(np.mean(np.max(bg_strip, axis=2) < 95)) < 0.62:
+                    break
+            slot_patch = img_rgb[ny:ny + med_s, max(0, med_x):min(width, med_x + med_s)]
+            if not slot_patch.size or float(slot_patch.std()) < 22.0 or float(slot_patch.max()) < 110:
+                break
+            filled.append([med_x, ny, med_s, med_s])
+        boxes = filled
+    else:
+        boxes = norm_boxes
     # The recap has a dark continuous background to the right of the detected portrait rows.
     # Measure strictly along the vertical span of the detected rows so early 3-5 unit boards on
     # bright arenas are never rejected by bright terrain visible below the short recap panel.
@@ -176,6 +226,7 @@ class RecapRecognizer:
         accepted = (
             (margin >= .12 and (best["score"] >= .78 or (best["score"] >= .40 and best["robust"] >= .88)))
             or (margin >= .20 and best["score"] >= .64 and best["robust"] >= .76)
+            or (margin >= .24 and best["score"] >= .54 and best["robust"] >= .66)
         )
         return {**best, "bbox": box, "margin": margin,
                 "status": "matched" if accepted else "unconfirmed", "method": "local_portrait_template",
