@@ -3380,7 +3380,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         }
 
     stage_str = scan.get("stage") or ""
-    owned_aug_names = [catalog.name(a) for a in owned_augs if a]
+    owned_aug_names = [catalog.display_name(a) for a in owned_augs if a]
     owned_aug_line = ("已选海克斯：" + " / ".join(owned_aug_names[-4:])) if owned_aug_names else None
     auto_round = last_auto_aug_round if isinstance(last_auto_aug_round, dict) else {}
     auto_picked = auto_round.get("picked")
@@ -3390,12 +3390,12 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         if not aid:
             continue
         switch_choices = (
-            [{"id": cid, "name": catalog.name(cid)} for cid in auto_choices]
+            [{"id": cid, "name": catalog.display_name(cid)} for cid in auto_choices]
             if (aid == auto_picked and len(auto_choices) >= 2) else []
         )
         owned_augment_chips.append({
             "id": aid,
-            "name": catalog.name(aid),
+            "name": catalog.display_name(aid),
             "switch_choices": switch_choices,
         })
     held_emblems = sorted(detect_held_emblems(scan, catalog), key=lambda e: e["item_id"])

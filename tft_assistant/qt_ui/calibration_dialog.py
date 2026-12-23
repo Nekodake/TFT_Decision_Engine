@@ -5,9 +5,10 @@ from PIL import Image
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
-    QSlider, QVBoxLayout, QWidget,
+    QFileDialog, QFrame, QHBoxLayout, QSlider, QVBoxLayout, QWidget,
 )
+from .localized import QDialog, QLabel, QPushButton
+from ..tw_text import ui_text
 
 from .. import capture
 from ..calibration import (
@@ -114,7 +115,7 @@ class _CalibrationCanvas(QWidget):
                 lbl_y = max(oy, ry - 16)
                 painter.fillRect(QRectF(rx, lbl_y, lbl_w, 15), QColor(12, 14, 20, 215))
                 painter.setPen(col)
-                painter.drawText(QRectF(rx + 4, lbl_y, lbl_w - 4, 15), Qt.AlignmentFlag.AlignVCenter, box["label"])
+                painter.drawText(QRectF(rx + 4, lbl_y, lbl_w - 4, 15), Qt.AlignmentFlag.AlignVCenter, ui_text(box["label"]))
         painter.end()
 
 
@@ -334,6 +335,9 @@ class QtCalibrationDialog(QDialog):
             self.status_hint.setText("未检测到《云顶之弈》游戏窗口，请先打开游戏或点击「加载本地截图」。")
             self.status_hint.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px;")
             return
+        if win_obj.standalone:
+            self._finish_capture(win_obj)
+            return
         self.hide()
         if self.app_ref.isVisible():
             self.app_ref.showMinimized()
@@ -342,7 +346,7 @@ class QtCalibrationDialog(QDialog):
 
     def _finish_capture(self, win_obj):
         try:
-            img = capture.capture(win_obj, foreground_only=True)
+            img = capture.capture(win_obj, foreground_only=not win_obj.standalone)
             self.set_preview_image(img)
             self.status_hint.setText("已抓取当前游戏画面，正在运行识别自检…")
             self.status_hint.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; font-weight: 700;")
@@ -366,9 +370,9 @@ class QtCalibrationDialog(QDialog):
         try:
             scanner = self.app_ref._get_board_scanner(catalog)
             scan = scanner.scan(self._image, calibration=self.cfg)
-            shop_names = [catalog.name(u) if u else "—" for u in (scan.get("shop_units") or [])]
+            shop_names = [catalog.display_name(u) if u else "—" for u in (scan.get("shop_units") or [])]
             trait_names = [f"{t['name']}({t['count']})" for t in (scan.get("traits") or [])[:6]]
-            augs = [catalog.name(a) for a in (scan.get("augment_choices") or []) if a]
+            augs = [catalog.display_name(a) for a in (scan.get("augment_choices") or []) if a]
             layout_tag = "标准排位 / 匹配布局"
             lines = [
                 f"• 画面模式：{layout_tag}   |   耗时：{scan.get('elapsed_ms', 0):.0f} ms",

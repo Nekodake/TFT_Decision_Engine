@@ -334,9 +334,10 @@ class CompLibrary:
         if guide.get("tier") != "X":
             return None
         primary_id = guide["builds"][0].get("unit") if guide.get("builds") else None
-        unit_name = self.catalog.name(primary_id) if primary_id else ""
-        augments = [self.catalog.name(key) for key in guide.get("required_augments", [])]
-        items = [self.catalog.name(key) for key in guide.get("required_items", [])]
+        unit_name = self.catalog.display_name(primary_id) if primary_id else ""
+        source_unit = self.catalog.name(primary_id) if primary_id else ""
+        augments = [self.catalog.display_name(key) for key in guide.get("required_augments", [])]
+        items = [self.catalog.display_name(key) for key in guide.get("required_items", [])]
         if augments:
             badge = f"{unit_name}特殊强化" if unit_name else "特殊强化"
             label = f"{badge}「{' / '.join(augments)}」"
@@ -351,6 +352,7 @@ class CompLibrary:
             kind, names = "conditional", []
         # A MetaTFT entry may inherit this gate. Display names alone can be ambiguous.
         return {"badge": badge, "label": label, "kind": kind, "unit": unit_name, "names": names,
+                "source_unit": source_unit,
                 "inferred": inferred, "source": "TFT Academy X 级指南",
                 "required_augments": list(guide.get("required_augments", [])),
                 "required_items": list(guide.get("required_items", [])),
@@ -438,6 +440,18 @@ class CompLibrary:
                  *entry["traits"], *entry["required_conditions"],
                  *((special["badge"], special["label"]) if special else ())]
         terms.extend(unit["name"] for unit in entry["units"])
+        if getattr(self.catalog, 'tw_names', None):
+            if special:
+                from .tw_text import ui_text
+                terms.extend([ui_text(special['label']), ui_text(special['badge'])])
+                if special['unit']:
+                    terms.append(special['label'].replace(special['unit'], special['source_unit'], 1))
+            terms.extend(self.catalog.display_name(u) for u in comp.get('units', []))
+            terms.extend(self.catalog.display_name(i) for build in comp.get('builds', []) for i in build.get('items', []))
+            for trait in entry['traits']:
+                tid = self.catalog.resolve(trait, 'traits')
+                if tid:
+                    terms.append(self.catalog.display_name(tid))
         terms.extend(self.catalog.name(item) for build in comp.get("builds", []) for item in build.get("items", []))
         for group in entry["gear"]:
             for item in group["choices"] + group["conditional"]:

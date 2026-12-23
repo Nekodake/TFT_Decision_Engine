@@ -2,9 +2,10 @@
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget,
 )
+from .localized import QLabel, QPushButton
+from ..tw_text import ui_text
 
 from .. import diagnostics as debug
 from ..overlay_model import DEFAULT_OVERLAY_PREFS, load_overlay_prefs, save_overlay_prefs
@@ -842,7 +843,7 @@ class QtAdviceOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setWindowTitle("云顶即时建议")
+        self.setWindowTitle(ui_text("云顶即时建议"))
 
         self.on_close = on_close
         self.on_lock_comp = on_lock_comp

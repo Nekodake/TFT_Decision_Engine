@@ -8,7 +8,11 @@ from PySide6.QtGui import (
     QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath,
     QPen, QPixmap, QPolygonF,
 )
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip, QWidget
+from PySide6.QtWidgets import (
+    QFrame, QHBoxLayout, QToolTip, QWidget,
+)
+from .localized import QCheckBox, QLabel, QPushButton
+from ..tw_text import ui_text
 
 from ..unit_identity import reference_directory
 from ..visual_attributes import item_directory
@@ -307,7 +311,7 @@ class ChampionPortrait(QWidget):
         w = size + (8 if show_name else 0)
         h = size + (16 if show_name else 0)
         self.setFixedSize(w, h)
-        self.setToolTip(unit.get("name", ""))
+        self.setToolTip(ui_text(unit.get("name", "")))
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -340,7 +344,7 @@ class ChampionPortrait(QWidget):
         else:
             painter.setPen(QColor(MUTED_HEX if self.dim else FG_HEX))
             painter.setFont(qfont(8, True))
-            painter.drawText(outer, Qt.AlignmentFlag.AlignCenter, (self.unit.get("name") or "?")[:2])
+            painter.drawText(outer, Qt.AlignmentFlag.AlignCenter, ui_text(self.unit.get("name") or "?")[:2])
 
         if self.is_star:
             fade = QLinearGradient(0, s - 16, 0, s - 1)
@@ -373,7 +377,7 @@ class ChampionPortrait(QWidget):
             name_color = SUCCESS_HEX if self.in_shop else (GOLD_BRIGHT_HEX if self.is_star else (MUTED_HEX if self.dim else FG_SOFT_HEX))
             painter.setPen(QColor(name_color))
             painter.setFont(qfont(7, self.in_shop))
-            painter.drawText(QRectF(0, s + 1, self.width(), 14), Qt.AlignmentFlag.AlignCenter, (self.unit.get("name") or "")[:4])
+            painter.drawText(QRectF(0, s + 1, self.width(), 14), Qt.AlignmentFlag.AlignCenter, ui_text(self.unit.get("name") or "")[:4])
         painter.end()
 
 
@@ -397,7 +401,7 @@ class HexBoardWidget(QWidget):
                     label = unit.get("tooltip") or unit.get("name", "")
                 else:
                     label = unit.get("name", "") + (" ★★★（优先追三）" if (unit.get("is_three_star") or unit.get("stars") == 3) else "")
-                QToolTip.showText(event.globalPosition().toPoint(), label, self)
+                QToolTip.showText(event.globalPosition().toPoint(), ui_text(label), self)
                 return
         QToolTip.hideText()
         super().mouseMoveEvent(event)
@@ -473,7 +477,7 @@ class HexBoardWidget(QWidget):
                 painter.setBrush(QColor(GOLD_BRIGHT_HEX))
                 painter.drawPolygon(diamond)
 
-                short_lbl = str(unit.get("short_label") or unit.get("name") or "")[:2]
+                short_lbl = ui_text(unit.get("name") or unit.get("short_label") or "")[:2]
                 lbl_rect = QRectF(cx - radius * 0.85, y - radius * 0.18, radius * 1.70, radius * 0.92)
                 painter.setPen(QColor("#FFF8EE"))
                 painter.setFont(qfont(8 if step < 44 else 9, True))
@@ -547,7 +551,7 @@ class ComponentTile(QWidget):
         self.pixmap = icon_cache.get(identifier, 28, item=True, radius=6) if icon_cache else None
         self.setFixedSize(34, 34)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(f"{name}（左键 +1 / 右键 -1）")
+        self.setToolTip(ui_text(f"{name}（左键 +1 / 右键 -1）"))
 
     def set_count(self, count):
         if self.count != count:
@@ -585,7 +589,7 @@ class ComponentTile(QWidget):
         else:
             painter.setPen(QColor(FG_HEX))
             painter.setFont(qfont(7, True))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.comp_name[:2])
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, ui_text(self.comp_name)[:2])
         border = QColor(GOLD_BRIGHT_HEX) if (self.count > 0 or self._hover) else QColor(229, 197, 122, 58)
         painter.setPen(QPen(border, 1.6 if self.count > 0 else 1.0))
         painter.drawPath(path)

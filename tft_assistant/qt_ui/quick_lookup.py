@@ -2,9 +2,10 @@
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
+from .localized import QLabel, QLineEdit, QPushButton
+from ..tw_text import ui_text
 
 from ..board_directions import recommend_directions
 from ..comp_library import CompLibrary, core_gear, secondary_gear
@@ -28,7 +29,7 @@ from .widgets import (
 )
 
 
-QUICK_LOOKUP_TITLE = "云顶高胜率快查"
+QUICK_LOOKUP_TITLE = ui_text("云顶高胜率快查")
 SOURCES = {"metatft": "MetaTFT 胜率榜", "academy": "TFT Academy 专家榜", "custom": "我的阵容"}
 GOALS = {"win": "吃鸡优先", "top4": "前四优先", "placement": "均衡排序"}
 
@@ -1304,7 +1305,7 @@ class QtQuickLookupOverlay(QWidget):
     def __init__(self, catalog, **actions):
         super().__init__(None, Qt.WindowType.Window | Qt.WindowType.WindowStaysOnTopHint)
         self.setObjectName("QuickLookupOverlay")
-        self.setWindowTitle(f"{QUICK_LOOKUP_TITLE}  ·  {QUICK_LOOKUP_HOTKEY} / Esc 收起")
+        self.setWindowTitle(ui_text(f"{QUICK_LOOKUP_TITLE}  ·  {QUICK_LOOKUP_HOTKEY} / Esc 收起"))
         self.setWindowIcon(app_icon())
         self.setStyleSheet(f"QWidget#QuickLookupOverlay {{ background-color: {BG_HEX}; }}")
         screen = QApplication.primaryScreen()

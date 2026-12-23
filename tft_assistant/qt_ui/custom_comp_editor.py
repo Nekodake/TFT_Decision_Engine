@@ -4,9 +4,10 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
 )
+from .localized import QDialog, QLabel, QLineEdit, QPushButton
+from ..tw_text import ui_text
 
 from ..comp_library import CompLibrary
 from ..custom_comps import (
@@ -212,9 +213,9 @@ class InteractiveHexBoardWidget(QWidget):
                 if it_names:
                     tip += f"\n装备：{it_names}"
                 tip += "\n左键拖拽换位 · 右键移出"
-                self.setToolTip(tip)
+                self.setToolTip(ui_text(tip))
             else:
-                self.setToolTip("点击空白格可移动当前选中棋子 · 右键已放棋子可移出")
+                self.setToolTip(ui_text("点击空白格可移动当前选中棋子 · 右键已放棋子可移出"))
             self.update()
         super().mouseMoveEvent(event)
 
@@ -290,7 +291,7 @@ class InteractiveHexBoardWidget(QWidget):
                 painter.setPen(QColor(FG_HEX))
                 painter.setFont(qfont(8, True))
                 name = self.catalog.name(uid) if self.catalog else uid
-                painter.drawText(QRectF(cx - r, cy - 10, r * 2, 20), Qt.AlignmentFlag.AlignCenter, name[:3])
+                painter.drawText(QRectF(cx - r, cy - 10, r * 2, 20), Qt.AlignmentFlag.AlignCenter, ui_text(name)[:3])
             painter.restore()
 
             # Hex border (cost color, or glowing bright gold if selected)
@@ -340,6 +341,15 @@ class InteractiveHexBoardWidget(QWidget):
             painter.drawPolygon(poly)
 
         painter.end()
+
+
+class _PaceCombo(QComboBox):
+    def setCurrentText(self, text):
+        index = self.findData(text)
+        if index >= 0:
+            self.setCurrentIndex(index)
+        else:
+            super().setCurrentText(text)
 
 
 class QtCustomCompEditorDialog(QDialog):
@@ -430,8 +440,9 @@ class QtCustomCompEditorDialog(QDialog):
         pl = QLabel("节奏")
         pl.setStyleSheet(f"color: {GOLD_HEX}; font-size: 11.5px; font-weight: 700;")
         meta_row.addWidget(pl)
-        self.pace_combo = QComboBox()
-        self.pace_combo.addItems(list(PACE_CHOICES))
+        self.pace_combo = _PaceCombo()
+        for pace in PACE_CHOICES:
+            self.pace_combo.addItem(ui_text(pace), pace)
         if initial and initial.get("pace_badge") in PACE_CHOICES:
             self.pace_combo.setCurrentText(initial["pace_badge"])
         else:
@@ -530,7 +541,7 @@ class QtCustomCompEditorDialog(QDialog):
         nlay.addWidget(self.tempo_input)
 
         self.notes_edit = QTextEdit()
-        self.notes_edit.setPlaceholderText("自由填写开局条件、海克斯偏好、站位对位、转职去向或后期变阵笔记…")
+        self.notes_edit.setPlaceholderText(ui_text("自由填写开局条件、海克斯偏好、站位对位、转职去向或后期变阵笔记…"))
         self.notes_edit.setMinimumHeight(92)
         self.notes_edit.setStyleSheet(
             f"QTextEdit {{ background: rgba(255,255,255,0.045); border: 1px solid rgba(229,197,122,0.22); "
@@ -670,7 +681,7 @@ class QtCustomCompEditorDialog(QDialog):
     def _populate_templates(self):
         self.template_combo.clear()
         self._template_choices = []
-        self.template_combo.addItem("选择热门阵容克隆微调…")
+        self.template_combo.addItem(ui_text("选择热门阵容克隆微调…"))
         self._template_choices.append(("", "", ""))
         if not self.catalog:
             return
@@ -680,7 +691,7 @@ class QtCustomCompEditorDialog(QDialog):
                 for entry in lib.entries("win", "", False, limit=18):
                     lbl = f"[{prefix}] {entry['name']}"
                     self._template_choices.append((lbl, src, str(entry["id"])))
-                    self.template_combo.addItem(lbl)
+                    self.template_combo.addItem(ui_text(lbl))
             except Exception:
                 pass
 
@@ -966,7 +977,7 @@ class QtCustomCompEditorDialog(QDialog):
                     continue
                 nm = info.get("name", uid)
                 en = (champs_meta.get(uid) or {}).get("en_name", "")
-                if query and query not in normalized(nm + " " + en + " " + uid):
+                if query and query not in normalized(nm + " " + en + " " + uid + " " + ui_text(nm)):
                     continue
                 rows.append((cost, nm, uid))
             rows.sort(key=lambda r: (r[0], r[1]))
@@ -1017,7 +1028,7 @@ class QtCustomCompEditorDialog(QDialog):
                 continue
             if self._item_cat_filter == "emblem" and not is_emblem:
                 continue
-            if query and query not in normalized(nm + " " + iid):
+            if query and query not in normalized(nm + " " + iid + " " + ui_text(nm)):
                 continue
             items.append((is_emblem, nm, iid))
         items.sort(key=lambda r: (r[0], r[1]))
@@ -1055,7 +1066,7 @@ class QtCustomCompEditorDialog(QDialog):
             "id": self._editing_id,
             "season": self.catalog.season if self.catalog else None,
             "name": self.name_input.text().strip() or "未命名自建阵容",
-            "pace_badge": self.pace_combo.currentText(),
+            "pace_badge": self.pace_combo.currentData(),
             "tempo_note": self.tempo_input.text().strip(),
             "notes": self.notes_edit.toPlainText().strip(),
             "position_units": list(self._final_cells),

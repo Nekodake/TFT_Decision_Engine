@@ -1,5 +1,8 @@
 """Win32 client-area capture. No game process memory is accessed."""
 import ctypes
+import os
+import threading
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 
@@ -13,11 +16,41 @@ class Window:
     title: str
     width: int
     height: int
+    standalone: bool = False
+
+
+def _tft_pids():
+    # Enumerate process names without opening the game process.
+    class Entry(ctypes.Structure):
+        _fields_ = [(key, wintypes.DWORD) for key in ('size', 'usage', 'pid')] + [
+            ('heap', ctypes.c_size_t), ('module', wintypes.DWORD), ('threads', wintypes.DWORD),
+            ('parent', wintypes.DWORD), ('priority', wintypes.LONG), ('flags', wintypes.DWORD),
+            ('exe', wintypes.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
+    pids = set()
+    if snapshot == ctypes.c_void_p(-1).value:
+        return pids
+    handle = wintypes.HANDLE(snapshot)
+    try:
+        entry = Entry()
+        entry.size = ctypes.sizeof(entry)
+        valid = kernel.Process32FirstW(handle, ctypes.byref(entry))
+        while valid:
+            if entry.exe.casefold() in ('tftclient-win64-shipping.exe', 'tftclient.exe'):
+                pids.add(entry.pid)
+            valid = kernel.Process32NextW(handle, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(handle)
+    return pids
 
 
 def windows() -> list[Window]:
     user = ctypes.windll.user32
     result = []
+    game_pids = _tft_pids() if os.getenv('TDE_TW') == '1' else set()
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     @callback_type
@@ -29,11 +62,14 @@ def windows() -> list[Window]:
             rect = wintypes.RECT()
             user.GetClientRect(handle, ctypes.byref(rect))
             if rect.right >= 800 and rect.bottom >= 500:
-                result.append(Window(int(handle), buffer.value, rect.right, rect.bottom))
+                pid = wintypes.DWORD()
+                if game_pids:
+                    user.GetWindowThreadProcessId(wintypes.HWND(handle), ctypes.byref(pid))
+                result.append(Window(int(handle), buffer.value, rect.right, rect.bottom, pid.value in game_pids))
         return True
 
     user.EnumWindows(visit, 0)
-    return sorted(result, key=lambda window: (not any(word in window.title.lower() for word in ("league", "云顶", "teamfight", "tft")), window.title))
+    return sorted(result, key=lambda window: (not window.standalone, not any(word in window.title.lower() for word in ("league", "云顶", "teamfight", "tft")), window.title))
 
 
 def foreground_handle():
@@ -45,6 +81,8 @@ def foreground_handle():
 def resolve_target(selected: Window, available: list[Window], foreground: int | None) -> Window | None:
     """Reattach only to the selected title; prefer its current foreground instance."""
     matches = [window for window in available if window.title.strip().casefold() == selected.title.strip().casefold()]
+    if selected.standalone:
+        matches = [window for window in available if window.standalone]
     active = next((window for window in matches if window.handle == foreground), None)
     current = next((window for window in matches if window.handle == selected.handle), None)
     return active or current or (matches[0] if len(matches) == 1 else None)
@@ -123,6 +161,105 @@ def capture_subrect(window: Window, rel_box: tuple[float, float, float, float]):
     return image, (w, h)
 
 
+class GameFrames:
+    """Keep one WGC session across foreground scans. Copy only requested frames."""
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._session = None
+        self._shutdown = False
+        self.target = None
+        self.last_request = 0.0
+
+    def _open(self, window):
+        from windows_capture import WindowsCapture
+        source = WindowsCapture(window_hwnd=window.handle, cursor_capture=False)
+        pending = self._pending = []
+        closed = self._closed = threading.Event()
+
+        @source.event
+        def on_frame_arrived(frame, control):
+            if not pending:
+                return
+            ready, result, x, y, w, h = pending.pop()
+            try:
+                if x >= 0 and y >= 0 and x + w <= frame.width and y + h <= frame.height:
+                    pixels = frame.frame_buffer[y:y+h, x:x+w, :3]
+                    result.append(Image.fromarray(pixels[:, :, ::-1].copy()))
+            finally:
+                ready.set()
+
+        @source.event
+        def on_closed():
+            closed.set()
+            if pending:
+                pending.pop()[0].set()
+
+        self._session = source.start_free_threaded()
+        self.target = window
+
+    def _stop(self):
+        session, self._session = self._session, None
+        self.target = None
+        if session is not None:
+            try:
+                session.stop()
+            except Exception as exc:
+                debug.record('capture.stop_failed', error=str(exc))
+
+    def close(self):
+        with self._lock:
+            self._stop()
+
+    def shutdown(self):
+        with self._lock:
+            self._shutdown = True
+            self._stop()
+
+    def grab(self, window, width, height):
+        with self._lock:
+            if self._shutdown:
+                raise ValueError('捕获服务已关闭')
+            hwnd = wintypes.HWND(window.handle)
+            bounds, origin = wintypes.RECT(), wintypes.POINT()
+            if (ctypes.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(bounds), ctypes.sizeof(bounds))
+                    or not ctypes.windll.user32.ClientToScreen(hwnd, ctypes.byref(origin))):
+                raise ValueError('无法确定游戏窗口边界')
+            if self.target != window or self._closed.is_set():
+                self._stop()
+                self._open(window)
+            self.last_request = time.monotonic()
+            ready, frames = threading.Event(), []
+            self._pending.append((ready, frames, origin.x - bounds.left, origin.y - bounds.top, width, height))
+            if not ready.wait(1.5) or not frames:
+                self._stop()
+                raise ValueError('未取得完整的游戏窗口，请恢复游戏窗口后重试')
+            return frames[0]
+
+    def foreground_frame(self, window):
+        if not is_foreground(window):
+            raise ValueError('请切回游戏窗口')
+        try:
+            image = self.grab(window, window.width, window.height)
+            debug.record('capture.backend', backend='WindowsCapture', size=list(image.size))
+        except Exception as exc:
+            if self._shutdown:
+                raise
+            debug.record('capture.backend_fallback', backend='ImageGrab', error=str(exc))
+            return _visible_capture(window, window.width, window.height)
+        if not is_foreground(window):
+            self.close()
+            raise ValueError('截图期间切出了游戏，已丢弃该画面')
+        return image
+
+
+def _capture_standalone(window, width, height):
+    frames = GameFrames()
+    try:
+        return frames.grab(window, width, height)
+    finally:
+        frames.close()
+
+
 def capture(window: Window, foreground_only=False) -> Image.Image:
     user, gdi = ctypes.windll.user32, ctypes.windll.gdi32
     handle = wintypes.HWND(window.handle)
@@ -147,6 +284,11 @@ def capture(window: Window, foreground_only=False) -> Image.Image:
     gdi.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
     user.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
     user.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    if window.standalone:
+        try:
+            return _capture_standalone(window, width, height)
+        except Exception as error:
+            debug.record('capture.backend_fallback', backend='WindowsCapture', error=str(error))
     source = user.GetDC(handle)
     target = gdi.CreateCompatibleDC(source)
     bitmap = gdi.CreateCompatibleBitmap(source, width, height)

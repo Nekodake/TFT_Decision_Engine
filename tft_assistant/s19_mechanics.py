@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .data import ASSETS, DATA
+from .tw_text import ui_text
 from .team_planner import encode_team_code
 
 DEFAULT_MECHANICS_PATH = DATA / "config" / "s19_mechanics.json"
@@ -601,7 +602,7 @@ def list_unlockable_champions(
         cond = str(un.get("condition") or "")
         lvl = un.get("level_required")
         haystack = f"{c.get('name', '')} {c.get('en_name', '')} {' '.join(trait_names)} {cond}".lower()
-        if q and q not in haystack:
+        if q and q not in haystack and q not in ui_text(haystack).lower():
             continue
         st = unit_stats.get(cid) if isinstance(unit_stats, dict) else None
         rows.append({

@@ -163,7 +163,10 @@ def _gear_fit(entry, comp, finished, parts, recipes, core_items=None, carry_item
 class BoardScanStabilizer:
     """Anti-occlusion buffer so combat VFX / carousel never drop items/units/traits mid-match."""
 
-    def __init__(self, window_frames: int = 3, max_age_seconds: float = 18.0, equipped_ttl: float = 180.0):
+    def __init__(self, window_frames: int = 3, max_age_seconds: float = 18.0, equipped_ttl: float = 180.0,
+                 *, remember_rageblade=False):
+        self.remember_rageblade = remember_rageblade
+        self._rageblade_count = 0
         self.window_frames = max(1, int(window_frames))
         self.max_age_seconds = float(max_age_seconds)
         self.equipped_ttl = float(equipped_ttl)
@@ -178,6 +181,7 @@ class BoardScanStabilizer:
     def reset(self):
         self._frames.clear()
         self._match_equipped.clear()
+        self._rageblade_count = 0
         self._match_unit_stars.clear()
         self._combat_stage = None
 
@@ -224,6 +228,29 @@ class BoardScanStabilizer:
                     for item, cnt in prev_eq.items():
                         if cnt > merged_eq[item]:
                             merged_eq[item] = cnt
+        if self.remember_rageblade:
+            # Require two independent raw sightings. Never use carried frames
+            # as evidence, or count a move to bench/inventory as a second copy.
+            family = 'DA_GuinsoosRageblade'
+            def count_blades(frame):
+                return sum(base_item_id(item) == family
+                           for field in ('equipped_items', 'bench_equipped_items', 'inventory_items')
+                           for item in frame.get(field) or ())
+
+            visible = count_blades(scan)
+            if visible and recent:
+                confirmed = min(visible, max(map(count_blades, recent)))
+                self._rageblade_count = max(self._rageblade_count, confirmed)
+            for item in list(merged_eq):
+                if base_item_id(item) == family:
+                    merged_eq[item] = cur_eq[item]
+            saved = max((n for item, (n, _) in self._match_equipped.items()
+                         if base_item_id(item) == family), default=0)
+            carried = max(0, max(saved, self._rageblade_count) - visible)
+            if carried:
+                merged_eq[family] += carried
+            out['rageblade_visible'] = visible
+            out['rageblade_carried'] = carried
         if merged_eq.total() > cur_eq.total():
             out["equipped_items"] = list(merged_eq.elements())
 

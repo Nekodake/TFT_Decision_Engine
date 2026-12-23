@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from .. import diagnostics as debug
 from ..calibration import shop_strip_rect
+from ..tw_text import ui_text
 from .theme import GOLD_BRIGHT_HEX, SUCCESS_HEX, configure_overlay_win32, qfont, show_overlay_noactivate
 
 
@@ -281,7 +282,7 @@ class QtShopHighlightOverlay(QWidget):
             style = entry.get("style") or ("priority" if entry.get("priority") else "core")
             color_hex, default_tag = _HIGHLIGHT_STYLES.get(style, _HIGHLIGHT_STYLES["core"])
             color = QColor(color_hex)
-            tag = entry.get("tag") or default_tag
+            tag = ui_text(entry.get("tag") or default_tag)
             low_key = style in _LOW_KEY_STYLES
 
             # Soft outer glow + crisp 2.4px rounded frame

@@ -198,7 +198,10 @@ class QuickLookupTests(unittest.TestCase):
         mt = CompLibrary(c, source="metatft")
         entry = mt.entries("win")[0]
         self.assertIsNotNone(entry["special_condition"])
-        self.assertEqual(entry["special_condition"]["badge"], "阿狸特殊强化")
+        expected = "阿璃特殊强化" if c.tw_names else "阿狸特殊强化"
+        self.assertEqual(entry["special_condition"]["badge"], expected)
+        if c.tw_names:
+            self.assertEqual([row["id"] for row in mt.entries(query="阿璃特殊強化")], ["1"])
         self.assertIn("经济强化", entry["special_condition"]["label"])
         self.assertTrue(entry["special_condition"]["inferred"])
         self.assertEqual([row["id"] for row in mt.entries(query="阿狸特殊强化")], ["1"])

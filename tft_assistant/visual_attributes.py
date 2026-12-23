@@ -129,12 +129,37 @@ class ItemIcons:
                     self.templates.append((identifier, np.asarray(source.convert("RGB").resize((32, 32)))))
             except (OSError, ValueError):
                 pass
+        self.rageblade_templates = []
+        if getattr(catalog, 'tw_names', None):
+            self.rageblade_templates = [pixels for key, pixels in self.templates
+                                        if base_item_id(key) == 'DA_GuinsoosRageblade']
         self.matrices = {}
         for trim in (0, 3, 4):
             if self.templates:
                 values = np.stack([pixels[trim:32-trim, trim:32-trim].astype(np.float32).ravel() for _, pixels in self.templates])
                 values -= values.mean(axis=1, keepdims=True)
                 self.matrices[trim] = values / np.maximum(np.linalg.norm(values, axis=1, keepdims=True), 1e-5)
+
+    def locate_rageblade(self, region, size, step):
+        """Find displaced icons in the three slots, even when slot one is obscured."""
+        if not self.rageblade_templates:
+            return []
+        candidates = []
+        for side in sorted({round(size * scale) for scale in (.78, .89, 1.0)}):
+            if side < 8 or min(region.shape[:2]) < side:
+                continue
+            for template in self.rageblade_templates:
+                scaled = cv2.resize(template, (side, side), interpolation=cv2.INTER_AREA)
+                scores = cv2.matchTemplate(region, scaled, cv2.TM_CCOEFF_NORMED)
+                for index in range(3):
+                    x0 = max(0, round(5 + (index - .35) * step))
+                    x1 = min(scores.shape[1], round(5 + (index + .5) * step))
+                    if x1 <= x0:
+                        continue
+                    _, peak, _, (x, y) = cv2.minMaxLoc(scores[:, x0:x1])
+                    if peak >= .67:
+                        candidates.append((peak, x+x0, y, side))
+        return sorted(candidates, reverse=True)
 
     def identify(self, image, box):
         rect = pixel_box(box, image)
@@ -310,6 +335,21 @@ def scan_unit_slots(image, icons):
             if (match.get("status") == "matched" and match.get("score", 0) >= .80
                     and not is_consumable(match["id"])):
                 matches.append(match)
+        # Re-check local template peaks against the entire catalog and its
+        # distinct-family margin before accepting any additional equipment.
+        if getattr(icons, 'rageblade_templates', None) and len(matches) < 3:
+            for _, dx, dy, side in icons.locate_rageblade(region, size, step):
+                sx, sy = left + dx, top + dy
+                if any(abs(sx - coord) < size * .5 for coord in confirmed_x):
+                    continue
+                box = normalized_box((sx, sy, sx + side, sy + side), image)
+                match = icons.identify(image, box)
+                if (match.get('status') == 'matched' and match['score'] >= .80
+                        and base_item_id(match['id']) == 'DA_GuinsoosRageblade'):
+                    matches.append(match)
+                    confirmed_x.append(sx)
+                    if len(matches) >= 3:
+                        break
         for match in sorted(matches, key=lambda item: -item["score"]):
             if not any(abs(match["bbox"][0]-old["bbox"][0])*width/1000 < size*.5 for old in equipment):
                 equipment.append(match)

@@ -251,6 +251,16 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
         return None, 0
 
     aug_entities = catalog.entities.get("augments") or {}
+    if getattr(catalog, 'tw_names', None):
+        for candidate in exact_candidates:
+            if len(catalog._aliases['augments'].get(normalized(candidate), ())) > 1:
+                return None, 0
+            hit = catalog.resolve(candidate, 'augments')
+            if not hit and '金幣' in candidate:
+                hit = catalog.resolve(candidate.replace('獲得', '获得').replace('金幣', '金币'), 'augments')
+            if hit:
+                return hit, 3
+
     # 0a. Dynamic pure-gold cashout augment cards (e.g. "获得21金币", "获得28金币")
     for cand_txt in exact_candidates:
         m_gold = re.fullmatch(r"(?:立刻|立即)?获得\s*(\d{1,3})\s*金币", cand_txt)
@@ -362,9 +372,31 @@ _TRAD_TO_SIMP = str.maketrans(
 )
 
 
+_TW_YONE_LABELS = frozenset(('犽凝', '狂凝', '牙凝', '狡凝', '狩凝', '犸凝'))
+
+
+def _shop_reading(text, score, catalog):
+    if not text:
+        return None
+    # On TW the rare first glyph of Yone is consistently scored poorly.
+    # Keep the regular threshold for all other names, including single glyphs.
+    threshold = .72
+    if getattr(catalog, 'tw_names', None) and text.strip() in _TW_YONE_LABELS:
+        threshold = .55
+    return _resolve_shop_champion(text, catalog) if (score or 0) >= threshold else None
+
+
 def _resolve_shop_champion(text, catalog):
     if not text:
         return None
+    if getattr(catalog, 'tw_names', None):
+        # TW uses a full-width dot in Renata's name. OCR also reads it as · or .
+        label = re.sub(r'[．.·•。]', '', str(text)).strip()
+        if label in _TW_YONE_LABELS and 'DA_Yone19' in catalog.entities['champions']:
+            return 'DA_Yone19'
+        hit = catalog.resolve(label, 'champions')
+        if hit:
+            return hit
     cleaned = str(text).translate(_TRAD_TO_SIMP).strip()
     hit = catalog.resolve(cleaned, "champions")
     if hit:
@@ -377,7 +409,7 @@ def _resolve_shop_champion(text, catalog):
     if hit:
         return hit
     # S19 dual-form Akali shares one shop card name ("阿卡丽") across K/DA & True Damage forms.
-    if stripped == "阿卡丽":
+    if stripped in ("阿卡丽", "阿卡莉"):
         champs = catalog.entities.get("champions") or {}
         if "DA_AkaliKDA19" in champs:
             return "DA_AkaliKDA19"
@@ -549,12 +581,14 @@ class FastBoardScanner:
         level_alt_val = None
         hud_raw = {}
         shop, shop_raw, traits = [None] * 5, [""] * 5, {}
+        shop_scores = [0.0] * 5
         raw_choices = {}
         for field, text, score in zip(crops, batch.txts, batch.scores):
             if field in values or field in ("level_alt", "stage_alt", "stage_s1"):
                 hud_raw[field] = {"text": text or "", "score": round(float(score or 0), 3)}
             if field.startswith("shop_"):
                 shop_raw[int(field[-1]) - 1] = text or ""
+                shop_scores[int(field[-1]) - 1] = round(float(score or 0), 3)
             if field.startswith("trait_"):
                 trait = _parse_trait(text, score, self.catalog)
                 if trait:
@@ -586,8 +620,8 @@ class FastBoardScanner:
                     level_alt_val = _parse_hud_number(text, "level")
             elif field in ("level", "gold") and text and score >= .78:
                 values[field] = _parse_hud_number(text, field)
-            elif field.startswith("shop_") and text and score >= .72:
-                shop[int(field[-1])-1] = _resolve_shop_champion(text, self.catalog)
+            elif field.startswith("shop_"):
+                shop[int(field[-1])-1] = _shop_reading(text, score, self.catalog)
             elif field == "stage" and text and score >= .88:
                 values[field] = _parse_hud_number(text, field)
         if values["stage"] is None and stage_s1_val is not None:
@@ -616,6 +650,7 @@ class FastBoardScanner:
         aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
                    for k, v in raw_choices.items() if v.get("raw")}
         return {**values, "hud_raw": hud_raw, "aug_raw": aug_raw, "shop_units": shop, "shop_raw": shop_raw,
+                "shop_scores": shop_scores,
                 "layout": layout, "auto_shop_dx": auto_shop_dx, "prep_confirmed": False,
                 "traits": list(traits.values()), "augment_choices": augment_choices, "augment_readings": augment_readings}
 
@@ -743,8 +778,7 @@ class FastBoardScanner:
             batch = self._recognize([it[1] for it in items])
             for (idx, _), text, score in zip(items, batch.txts, batch.scores):
                 raw_texts[idx] = text or ""
-                if text and score >= 0.72:
-                    shop[idx] = _resolve_shop_champion(text, self.catalog)
+                shop[idx] = _shop_reading(text, score, self.catalog)
 
         manual_override = abs(shop_dx) >= 1e-4
         layout = "custom" if manual_override else "pvp"
@@ -767,7 +801,7 @@ class FastBoardScanner:
         crop_box = (round(rel_box[0] * w), round(rel_box[1] * h), round(rel_box[2] * w), round(rel_box[3] * h))
         return self.scan_shop_strip(image.crop(crop_box), (w, h), rel_box, calibration=cal)
 
-    def scan(self, image, calibration=None, scan_augments=True):
+    def scan(self, image, calibration=None, scan_augments=True, *, pillar_choices=()):
         """Scan a PIL client-area screenshot without assigning recap units to current slots."""
         start = perf_counter()
         # Decode lazy images before sharing the read-only pixels between workers.
@@ -806,7 +840,8 @@ class FastBoardScanner:
             and not st_str.startswith("1-")
         ):
             try:
-                pillar_res = self.pillar.read(image, stage=result.get("stage"))
+                hints = {'prefer_ids': set(pillar_choices)} if pillar_choices else {}
+                pillar_res = self.pillar.read(image, stage=result.get("stage"), **hints)
                 timings["pillar_ms"] = pillar_res.get("elapsed_ms", 0.0)
             except Exception:
                 pass
@@ -836,6 +871,7 @@ class FastBoardScanner:
                       recap_units=units, recap_specials=specials,
                       pillar_augments=list(pillar_res.get("augments") or []),
                       pillar_count=int(pillar_res.get("count") or 0),
+                      pillar_slots=pillar_res.get('slots', []) if pillar_choices else [],
                       artifact_choices=anvil_choices,
                       armory_kind=armory_kind,
                       armory_choices=armory_choices,

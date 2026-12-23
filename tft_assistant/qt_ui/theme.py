@@ -1,5 +1,6 @@
 """Scheme B (曜石毛玻璃) palette, QSS stylesheet, and Win32 DWM/overlay helpers."""
 import ctypes
+import os
 from ctypes import wintypes
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import QWidget
 
 
-FONT_FAMILY = "Microsoft YaHei UI"
+FONT_FAMILY = "Microsoft JhengHei UI" if os.getenv('TDE_TW') == '1' else "Microsoft YaHei UI"
 
 # Scheme B: Frosted Obsidian Glass + Crisp White + Liquid Champagne Gold
 BG_HEX = "#0C0E13"

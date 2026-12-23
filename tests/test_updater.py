@@ -230,7 +230,7 @@ class UpdaterTests(unittest.TestCase):
         }
         dlg = QtUpdateDialog(release_info=info)
         self.assertIn("v1.3.0", dlg.title_label.text())
-        self.assertIn("网盘", dlg.open_page_btn.text())
+        self.assertIn("網盤" if os.getenv('TDE_TW') == '1' else "网盘", dlg.open_page_btn.text())
         # In source-mode (non-frozen), install button must be safely disabled
         self.assertFalse(dlg.install_btn.isEnabled())
         dlg.close()
@@ -240,7 +240,7 @@ class UpdaterTests(unittest.TestCase):
         self.assertGreaterEqual(len(entries), 8)
         self.assertEqual(entries[0]["version"], "1.2.7")
         cdlg = QtChangelogDialog(on_check_update=lambda: None)
-        self.assertIn("更新日志", cdlg.windowTitle())
+        self.assertIn("更新記錄" if os.getenv('TDE_TW') == '1' else "更新日志", cdlg.windowTitle())
         cdlg.close()
         app.processEvents()
 

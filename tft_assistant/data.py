@@ -3,6 +3,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from contextvars import copy_context
 import json
+import os
+from functools import lru_cache
 import re
 import sys
 import threading
@@ -99,6 +101,11 @@ _S19_SUPPLEMENTAL_EMBLEMS: dict[str, dict] = {
 }
 
 
+@lru_cache(maxsize=1)
+def _tw_dictionary():
+    return json.loads((ASSETS / 'zh_TW.json').read_text(encoding='utf8'))
+
+
 class Catalog:
     def __init__(self, pack: dict):
         self.pack = pack
@@ -113,11 +120,19 @@ class Catalog:
             for eid, einfo in _S19_SUPPLEMENTAL_EMBLEMS.items():
                 if eid not in items_map:
                     items_map[eid] = dict(einfo)
+        tw = _tw_dictionary() if os.getenv('TDE_TW') == '1' else {}
+        self.tw_names = tw['names'] if tw.get('season') == self.season else {}
+        self.tw_descriptions = tw.get('augment_text', {}) if self.tw_names and tw.get('version') == self.version else {}
         self._aliases = {}
         for kind, entries in self.entities.items():
             index = {}
             for identifier, entry in entries.items():
-                for text in [identifier, api_alias(identifier, self.season), entry["name"]]:
+                aliases = self.tw_names.get(kind, {}).get(identifier, ())
+                if aliases and identifier == 'DA_GuinsoosRageblade':
+                    aliases = [*aliases, '鬼索之刃', '鬼索', '羊刀']
+                if aliases and kind == 'champions':
+                    aliases = [*aliases, *(name.replace('．', '') for name in aliases)]
+                for text in [identifier, api_alias(identifier, self.season), entry["name"], *aliases]:
                     index.setdefault(normalized(text), set()).add(identifier)
                 if kind == "champions" and entry["name"] == "卡蜜尔":
                     index.setdefault(normalized("卡密尔"), set()).add(identifier)
@@ -143,6 +158,12 @@ class Catalog:
         if not found:
             found = self._aliases[kind].get(api_alias(text, self.season), set())
         return next(iter(found)) if len(found) == 1 else None
+
+    def display_name(self, identifier):
+        for names in self.tw_names.values():
+            if identifier in names:
+                return names[identifier][0]
+        return self.name(identifier)
 
     def name(self, identifier: str) -> str:
         if isinstance(identifier, str) and identifier.startswith("SYNTH_GOLD_"):

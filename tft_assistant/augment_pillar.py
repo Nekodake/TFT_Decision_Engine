@@ -296,6 +296,11 @@ class AugmentPillarRecognizer:
             g2, e2 = _icon_features(patches, template_inset=0.14)
             self._gray_mats = (g1, g2)
             self._edge_mats = (e1, e2)
+            # Extra scales only for pending TW picks. The pedestal detector can
+            # include the entire frame or crop right up to the inner glyph.
+            self._offer_scales = []
+            if getattr(self.catalog, 'tw_names', None):
+                self._offer_scales = [_icon_features(patches, template_inset=f) for f in (0, .05, .19)]
             self._gray_mat = g1
             self._edge_mat = e1
         return len(self.templates)
@@ -327,7 +332,10 @@ class AugmentPillarRecognizer:
 
         g_vecs, e_vecs = _icon_features(crops)
         raw_sim = np.full(len(self.templates), -1.0, dtype=np.float32)
-        for g_mat, e_mat in zip(self._gray_mats, self._edge_mats):
+        scales = list(zip(self._gray_mats, self._edge_mats))
+        if prefer_ids:
+            scales.extend(self._offer_scales)
+        for g_mat, e_mat in scales:
             g_sim = (g_vecs @ g_mat.T).max(axis=0)
             e_sim = (e_vecs @ e_mat.T).max(axis=0)
             raw_sim = np.maximum(raw_sim, 0.68 * g_sim + 0.32 * e_sim)

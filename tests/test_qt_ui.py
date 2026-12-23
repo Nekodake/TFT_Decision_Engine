@@ -1,4 +1,5 @@
 """Automated tests for the PySide6 Frosted Obsidian Glass UI (方案 B)."""
+import os
 import sys
 import unittest
 from unittest.mock import patch
@@ -54,7 +55,8 @@ class QtSchemeBTests(unittest.TestCase):
                     win.quick_lookup.source_switch.set_value("metatft", emit=True)
                     self.qapp.processEvents()
 
-                # F7 toggles the compact advice overlay cleanly even when main window is minimized
+                # A real TFT window may have triggered auto-show during setup.
+                win._close_overlay()
                 win.showMinimized()
                 self.qapp.processEvents()
                 win.toggle_advice_overlay()
@@ -922,7 +924,8 @@ class QtSchemeBTests(unittest.TestCase):
                     win.toggle_pool_comp(subset[0], "metatft")
                     self.assertTrue(win.comp_pool["enabled"])
                     self.assertIn(subset[0], win.comp_pool["metatft"])
-                    self.assertIn("推荐池 (1)", win.pool_button.text())
+                    expected_pool = "推薦池 (1)" if os.getenv('TDE_TW') == '1' else "推荐池 (1)"
+                    self.assertIn(expected_pool, win.pool_button.text())
                     win.toggle_pool_comp(subset[0], "metatft")
                     self.assertNotIn(subset[0], win.comp_pool["metatft"])
 

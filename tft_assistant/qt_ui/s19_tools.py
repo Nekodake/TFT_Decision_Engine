@@ -9,10 +9,10 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QSplitter, QStackedWidget,
-    QVBoxLayout, QWidget,
+    QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QScrollArea, QSplitter, QStackedWidget, QVBoxLayout, QWidget,
 )
+from .localized import QDialog, QLabel, QLineEdit, QPushButton
+from ..tw_text import ui_text
 
 from ..s19_mechanics import (
     SMEECH_ID,
@@ -310,7 +310,7 @@ class QtS19ToolsDialog(QDialog):
         self.level_combo = QComboBox()
         self.level_combo.setFixedWidth(74)
         for lv in (7, 8, 9, 10):
-            self.level_combo.addItem(f"{lv} 级", lv)
+            self.level_combo.addItem(ui_text(f"{lv} 级"), lv)
         self.level_combo.setCurrentIndex(2)  # 9 级
         self.level_combo.currentIndexChanged.connect(self._on_level_changed)
         bar.addWidget(self.level_combo)
@@ -353,7 +353,7 @@ class QtS19ToolsDialog(QDialog):
         ]
         nu_traits.sort(key=lambda t: t["name"])
         for t in nu_traits:
-            self.emblem_combo.addItem(t["name"], t["id"])
+            self.emblem_combo.addItem(ui_text(t["name"]), t["id"])
         emb_row.addWidget(self.emblem_combo)
 
         add_emb_btn = QPushButton("+ 纹章")
@@ -1370,7 +1370,7 @@ class QtS19ToolsDialog(QDialog):
             if query:
                 champ_names = " ".join(self.catalog.name(u) for u in r.get("champions") or ())
                 hay = f"{r['name']} {r['tag']} {r['tip']} {champ_names}".casefold()
-                if query not in hay:
+                if query not in hay and query not in ui_text(hay).casefold():
                     continue
             visible.append(r)
 

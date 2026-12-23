@@ -857,7 +857,9 @@ def augment_search(catalog, query="", stage=None, target=None, limit=120, *,
     rows = []
     for identifier, entry in catalog.entities["augments"].items():
         description = re.sub(r"<[^>]+>", "", entry.get("description", ""))
-        haystack = normalized(entry["name"] + " " + description)
+        aliases = getattr(catalog, 'tw_names', {}).get('augments', {}).get(identifier, ())
+        tw_description = re.sub(r'<[^>]+>', '', catalog.tw_descriptions.get(identifier, ''))
+        haystack = normalized(' '.join([entry['name'], description, tw_description, *aliases]))
         if not all(term in haystack for term in terms):
             continue
         rating = augment_rating(catalog, identifier, stage)
@@ -867,8 +869,8 @@ def augment_search(catalog, query="", stage=None, target=None, limit=120, *,
         ) if (profile or owned_augments or scan) else {"delta": 0.0, "fit_tag": None, "fit_tone": None, "fit_summary": None, "reasons": []}
         rows.append({
             "id": identifier,
-            "name": entry["name"],
-            "description": description,
+            "name": catalog.display_name(identifier),
+            "description": tw_description or description,
             "rating": rating,
             "related": identifier in direct_preferred,
             "comp_delta": adj["delta"],
@@ -966,7 +968,7 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
         rows.append({
             "slot": index + 1,
             "id": identifier,
-            "name": catalog.name(identifier),
+            "name": catalog.display_name(identifier),
             "status": "matched",
             "rating": rating,
             "related": related,

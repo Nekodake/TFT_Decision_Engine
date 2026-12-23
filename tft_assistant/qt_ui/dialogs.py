@@ -6,10 +6,10 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QProgressBar, QPushButton, QScrollArea,
-    QSlider, QTabWidget, QVBoxLayout, QWidget,
+    QComboBox, QFileDialog, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QProgressBar, QScrollArea, QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
+from .localized import QDialog, QLabel, QLineEdit, QPushButton
+from ..tw_text import ui_text
 
 from .. import APP_VERSION, ISSUES_URL, RELEASES_URL, diagnostics as debug
 from ..comp_library import CompLibrary
@@ -254,9 +254,9 @@ class QtQuickAddAugmentDialog(QDialog):
             if aid in self.owned_ids:
                 continue
             norm_nm = name.replace("丶", "").replace("灬", "").replace("犭王", "狂").casefold()
-            if q and (q not in name.casefold()) and (q not in norm_nm) and (q not in aid.casefold()):
+            if q and (q not in name.casefold()) and (q not in norm_nm) and (q not in aid.casefold()) and q not in self.catalog.display_name(aid).casefold():
                 continue
-            item = QListWidgetItem(name)
+            item = QListWidgetItem(self.catalog.display_name(aid))
             item.setData(Qt.ItemDataRole.UserRole, aid)
             self.list_widget.addItem(item)
             count += 1
@@ -303,7 +303,7 @@ class QtAugmentHelperDialog(QDialog):
         self.target_pairs = [(None, "保持灵活（无固定目标）"), *comp_choices(catalog)]
         self.target_box = QComboBox()
         for _, label in self.target_pairs:
-            self.target_box.addItem(label)
+            self.target_box.addItem(ui_text(label))
         cur_idx = next((i for i, (cid, _) in enumerate(self.target_pairs) if cid == target_comp), 0)
         self.target_box.setCurrentIndex(cur_idx)
         self.target_box.currentIndexChanged.connect(self._target_changed)
@@ -311,7 +311,7 @@ class QtAugmentHelperDialog(QDialog):
 
         top.addWidget(QLabel("阶段"))
         self.stage_box = QComboBox()
-        self.stage_box.addItems(["自动", "2-1", "3-2", "4-2"])
+        self.stage_box.addItems([ui_text("自动"), "2-1", "3-2", "4-2"])
         self.stage_box.currentTextChanged.connect(lambda _: (self.compare(), self.search()))
         top.addWidget(self.stage_box)
 
@@ -366,7 +366,7 @@ class QtAugmentHelperDialog(QDialog):
 
     def _current_stage(self):
         val = self.stage_box.currentText()
-        return None if val == "自动" else val
+        return None if val == ui_text("自动") else val
 
     def set_target(self, target_comp):
         idx = next((i for i, (cid, _) in enumerate(self.target_pairs) if cid == target_comp), 0)
@@ -455,7 +455,7 @@ class QtAugmentHelperDialog(QDialog):
                 fs = QLabel(row["fit_summary"])
                 fs.setStyleSheet(f"color: {'#FF9B8A' if fit_tone == 'warn' else SUCCESS_HEX}; font-size: 10.5px; font-weight: 600;")
                 cl.addWidget(fs)
-            desc = QLabel(row.get("description") or "")
+            desc = QLabel.verbatim(row.get("description") or "")
             desc.setWordWrap(True)
             desc.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
             cl.addWidget(desc)
@@ -780,7 +780,7 @@ class QtSettingsDialog(QDialog):
         sl.addLayout(brow)
         dl.addWidget(scard)
         dl.addStretch(1)
-        self.tabs.addTab(data_tab, "悬浮窗 · 热键 · 赛季数据")
+        self.tabs.addTab(data_tab, ui_text("悬浮窗 · 热键 · 赛季数据"))
 
         # Tab 2: Granular Shop Highlight & Helper Toggle Switches
         toggles_tab = QWidget()
@@ -883,7 +883,7 @@ class QtSettingsDialog(QDialog):
         tl_outer.addLayout(tfoot)
 
         self._sync_toggle_dependencies()
-        self.tabs.addTab(toggles_tab, "商店高亮与提醒开关")
+        self.tabs.addTab(toggles_tab, ui_text("商店高亮与提醒开关"))
 
     def _sync_toggle_dependencies(self):
         hl_on = bool(self.pref_toggles["shop_highlight"].isChecked())

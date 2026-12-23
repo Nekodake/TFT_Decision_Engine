@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import unittest
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
@@ -257,7 +258,10 @@ class ArtifactIntegrationTests(unittest.TestCase):
         from tft_assistant.qt_ui.overlay import QtAdviceOverlay
 
         app = QApplication.instance() or QApplication([])
-        ov = QtAdviceOverlay(lambda: None)
+        from tft_assistant.overlay_model import DEFAULT_OVERLAY_PREFS
+        with patch('tft_assistant.qt_ui.overlay.load_overlay_prefs',
+                   return_value=dict(DEFAULT_OVERLAY_PREFS, collapsed=False)):
+            ov = QtAdviceOverlay(lambda: None)
         try:
             ov.update_structured(ov_rad, show=True, catalog=self.catalog)
             app.processEvents()
