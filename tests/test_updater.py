@@ -19,6 +19,7 @@ from tft_assistant.updater import (
     compute_file_sha256,
     download_release_zip,
     fetch_latest_release_info,
+    launch_updater_script,
     stage_and_build_updater_script,
     validate_portable_zip,
 )
@@ -187,19 +188,17 @@ class UpdaterTests(unittest.TestCase):
             script = staged["script_path"]
             self.assertTrue(script.is_file())
 
-            # Execute generated PowerShell updater against Chinese+space sandbox install folder!
-            res = subprocess.run(
-                ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-                capture_output=True,
-                text=True,
-                timeout=20,
-            )
-            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            # Execute via the real launch_updater_script() detached launcher (catches Win11 DETACHED_PROCESS + CREATE_NO_WINDOW bugs!).
+            proc = launch_updater_script(script)
+            rc = proc.wait(timeout=25)
+            self.assertEqual(rc, 0)
 
-            # New binary, new runtime DLL, updated pack data installed; stale DLL removed!
+            # New binary, new runtime DLL, updated pack data installed; stale DLL removed; updater.log recorded!
             self.assertEqual((install / "TDE.exe").read_bytes(), b"NEW_EXE_V120")
             self.assertTrue((install / "_internal" / "new_runtime.dll").is_file())
             self.assertFalse((install / "_internal" / "stale_old.dll").exists())
+            self.assertTrue((install / "data" / "logs" / "updater.log").is_file())
+            self.assertIn("Replaced TDE.exe OK", (install / "data" / "logs" / "updater.log").read_text(encoding="utf-8"))
             self.assertEqual(json.loads((install / "data" / "current.json").read_text(encoding="utf-8"))["patch"], "19.3")
 
             # CRITICAL: User custom comps & logs MUST be 100% preserved untouched!
@@ -233,8 +232,8 @@ class UpdaterTests(unittest.TestCase):
 
         from tft_assistant.qt_ui.dialogs import QtChangelogDialog, load_local_changelog
         entries = load_local_changelog()
-        self.assertGreaterEqual(len(entries), 5)
-        self.assertEqual(entries[0]["version"], "1.2.4")
+        self.assertGreaterEqual(len(entries), 6)
+        self.assertEqual(entries[0]["version"], "1.2.5")
         cdlg = QtChangelogDialog(on_check_update=lambda: None)
         self.assertIn("更新日志", cdlg.windowTitle())
         cdlg.close()

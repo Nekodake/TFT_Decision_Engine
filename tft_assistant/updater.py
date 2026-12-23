@@ -432,8 +432,10 @@ def stage_and_build_updater_script(
 
     wait_pid = int(pid if pid is not None else os.getpid())
     script_path = base_tmp / f"apply_update_{run_id}.ps1"
+    log_path = install_dir / "data" / "logs" / "updater.log"
     preserved_arr = ", ".join(_ps_single_quote(d) for d in PRESERVED_DATA_DIRS)
     launch_block = (
+        'Log "Relaunching TDE.exe"\r\n'
         'Start-Process -FilePath (Join-Path $Dst "TDE.exe") -WorkingDirectory $Dst\r\n'
         if launch_exe
         else ""
@@ -445,56 +447,84 @@ def stage_and_build_updater_script(
         f"$Dst = {_ps_single_quote(str(install_dir))}\r\n"
         f"$Stage = {_ps_single_quote(str(staging_dir))}\r\n"
         f"$ZipFile = {_ps_single_quote(str(zip_path))}\r\n"
+        f"$LogFile = {_ps_single_quote(str(log_path))}\r\n"
+        f"$RunId = {_ps_single_quote(run_id)}\r\n"
         f"$WaitPid = {wait_pid}\r\n"
         f"$Preserved = @({preserved_arr})\r\n"
-        "for ($i = 0; $i -lt 40; $i++) {\r\n"
-        "    if (-not (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue)) { break }\r\n"
+        "function Log($msg) {\r\n"
+        "    try {\r\n"
+        "        $dir = Split-Path -Parent $LogFile\r\n"
+        "        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }\r\n"
+        "        Add-Content -LiteralPath $LogFile -Value ((Get-Date -Format 's') + ' ' + $msg) -Encoding UTF8\r\n"
+        "    } catch {}\r\n"
+        "}\r\n"
+        "try {\r\n"
+        "    Log \"Updater started wait_pid=$WaitPid dst=$Dst\"\r\n"
+        "    for ($i = 0; $i -lt 50; $i++) {\r\n"
+        "        if (-not (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue)) { break }\r\n"
+        "        Start-Sleep -Milliseconds 300\r\n"
+        "    }\r\n"
         "    Start-Sleep -Milliseconds 350\r\n"
-        "}\r\n"
-        "Start-Sleep -Milliseconds 250\r\n"
-        "# 1. Replace _internal cleanly (removes stale runtime DLLs/PYDs)\r\n"
-        "$SrcInt = Join-Path $Src '_internal'\r\n"
-        "$DstInt = Join-Path $Dst '_internal'\r\n"
-        "if (Test-Path $SrcInt) {\r\n"
-        "    if (Test-Path $DstInt) {\r\n"
-        "        for ($r = 0; $r -lt 8; $r++) {\r\n"
-        "            try { Remove-Item -LiteralPath $DstInt -Recurse -Force; break }\r\n"
-        "            catch { Start-Sleep -Milliseconds 400 }\r\n"
+        "    # 1. Replace _internal safely via atomic rename-aside + copy (never nests _internal\\_internal)\r\n"
+        "    $SrcInt = Join-Path $Src '_internal'\r\n"
+        "    $DstInt = Join-Path $Dst '_internal'\r\n"
+        "    $OldInt = Join-Path $Dst (\"_internal.old_\" + $RunId)\r\n"
+        "    if (Test-Path $SrcInt) {\r\n"
+        "        if (Test-Path $DstInt) {\r\n"
+        "            $moved = $false\r\n"
+        "            for ($r = 0; $r -lt 12; $r++) {\r\n"
+        "                try { Move-Item -LiteralPath $DstInt -Destination $OldInt -Force; $moved = $true; break }\r\n"
+        "                catch { Start-Sleep -Milliseconds 400 }\r\n"
+        "            }\r\n"
+        "            if (-not $moved) {\r\n"
+        "                for ($r = 0; $r -lt 8; $r++) {\r\n"
+        "                    try { Remove-Item -LiteralPath $DstInt -Recurse -Force; break }\r\n"
+        "                    catch { Start-Sleep -Milliseconds 400 }\r\n"
+        "                }\r\n"
+        "            }\r\n"
+        "        }\r\n"
+        "        Copy-Item -LiteralPath $SrcInt -Destination $DstInt -Recurse -Force\r\n"
+        "        if (Test-Path $OldInt) { Remove-Item -LiteralPath $OldInt -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
+        "        Log 'Replaced _internal OK'\r\n"
+        "    }\r\n"
+        "    # 2. Merge data directory while strictly preserving user config/logs/recaps\r\n"
+        "    $SrcData = Join-Path $Src 'data'\r\n"
+        "    $DstData = Join-Path $Dst 'data'\r\n"
+        "    if (Test-Path $SrcData) {\r\n"
+        "        if (-not (Test-Path $DstData)) { New-Item -ItemType Directory -Path $DstData -Force | Out-Null }\r\n"
+        "        Get-ChildItem -LiteralPath $SrcData -Force | ForEach-Object {\r\n"
+        "            if ($Preserved -contains $_.Name) { return }\r\n"
+        "            $target = Join-Path $DstData $_.Name\r\n"
+        "            if ($_.PSIsContainer) {\r\n"
+        "                if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }\r\n"
+        "                Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force\r\n"
+        "            } else {\r\n"
+        "                Copy-Item -LiteralPath $_.FullName -Destination $target -Force\r\n"
+        "            }\r\n"
+        "        }\r\n"
+        "        Log 'Merged data OK'\r\n"
+        "    }\r\n"
+        "    # 3. Replace TDE.exe and top-level docs with retry\r\n"
+        "    foreach ($fname in @('TDE.exe', 'README.md', 'USER_GUIDE.md', 'LICENSE')) {\r\n"
+        "        $sf = Join-Path $Src $fname\r\n"
+        "        if (Test-Path $sf) {\r\n"
+        "            $df = Join-Path $Dst $fname\r\n"
+        "            for ($r = 0; $r -lt 12; $r++) {\r\n"
+        "                try { Copy-Item -LiteralPath $sf -Destination $df -Force; break }\r\n"
+        "                catch { Start-Sleep -Milliseconds 400 }\r\n"
+        "            }\r\n"
         "        }\r\n"
         "    }\r\n"
-        "    Copy-Item -LiteralPath $SrcInt -Destination $DstInt -Recurse -Force\r\n"
+        "    Log 'Replaced TDE.exe OK'\r\n"
+        f"    {launch_block}"
+        "} catch {\r\n"
+        "    Log ('ERROR: ' + $_.Exception.Message)\r\n"
+        "    throw\r\n"
+        "} finally {\r\n"
+        "    Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue\r\n"
+        "    Remove-Item -LiteralPath $ZipFile -Force -ErrorAction SilentlyContinue\r\n"
+        "    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\r\n"
         "}\r\n"
-        "# 2. Merge data directory while strictly preserving user config/logs/recaps\r\n"
-        "$SrcData = Join-Path $Src 'data'\r\n"
-        "$DstData = Join-Path $Dst 'data'\r\n"
-        "if (Test-Path $SrcData) {\r\n"
-        "    if (-not (Test-Path $DstData)) { New-Item -ItemType Directory -Path $DstData -Force | Out-Null }\r\n"
-        "    Get-ChildItem -LiteralPath $SrcData -Force | ForEach-Object {\r\n"
-        "        if ($Preserved -contains $_.Name) { return }\r\n"
-        "        $target = Join-Path $DstData $_.Name\r\n"
-        "        if ($_.PSIsContainer) {\r\n"
-        "            if (Test-Path $target) { Remove-Item -LiteralPath $target -Recurse -Force }\r\n"
-        "            Copy-Item -LiteralPath $_.FullName -Destination $target -Recurse -Force\r\n"
-        "        } else {\r\n"
-        "            Copy-Item -LiteralPath $_.FullName -Destination $target -Force\r\n"
-        "        }\r\n"
-        "    }\r\n"
-        "}\r\n"
-        "# 3. Replace TDE.exe and top-level docs with retry\r\n"
-        "foreach ($fname in @('TDE.exe', 'README.md', 'USER_GUIDE.md', 'LICENSE')) {\r\n"
-        "    $sf = Join-Path $Src $fname\r\n"
-        "    if (Test-Path $sf) {\r\n"
-        "        $df = Join-Path $Dst $fname\r\n"
-        "        for ($r = 0; $r -lt 8; $r++) {\r\n"
-        "            try { Copy-Item -LiteralPath $sf -Destination $df -Force; break }\r\n"
-        "            catch { Start-Sleep -Milliseconds 400 }\r\n"
-        "        }\r\n"
-        "    }\r\n"
-        "}\r\n"
-        f"{launch_block}"
-        "Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue\r\n"
-        "Remove-Item -LiteralPath $ZipFile -Force -ErrorAction SilentlyContinue\r\n"
-        "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\r\n"
     )
     # UTF-8 with BOM ensures Windows PowerShell 5.1 reads Chinese paths without garbling!
     script_path.write_text(script_body, encoding="utf-8-sig")
@@ -505,12 +535,17 @@ def stage_and_build_updater_script(
     }
 
 
-def launch_updater_script(script_path: Path) -> None:
-    """Spawn the generated Windows PowerShell update script detached from the current process."""
+def launch_updater_script(script_path: Path) -> subprocess.Popen:
+    """Spawn the generated Windows PowerShell update script detached from the current process.
+
+    IMPORTANT: On Windows 11, combining DETACHED_PROCESS with CREATE_NO_WINDOW causes
+    powershell.exe to exit immediately (rc=0) without executing -File. Use ONLY
+    CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW with DEVNULL stdio handles.
+    """
     flags = 0
-    for attr in ("CREATE_NEW_PROCESS_GROUP", "DETACHED_PROCESS", "CREATE_NO_WINDOW"):
+    for attr in ("CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW"):
         flags |= getattr(subprocess, attr, 0)
-    subprocess.Popen(
+    return subprocess.Popen(
         [
             "powershell.exe",
             "-NoProfile",
@@ -522,6 +557,9 @@ def launch_updater_script(script_path: Path) -> None:
             "-File",
             str(script_path),
         ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         creationflags=flags,
         close_fds=True,
     )
