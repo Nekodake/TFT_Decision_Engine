@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach TDE_Win64_Portable.zip (e.g. v1.2.2)"
+        description: "Release tag to build and attach TDE_Win64_Portable.zip (e.g. v1.2.3)"
         required: true
-        default: "v1.2.2"
+        default: "v1.2.3"
 
 permissions:
   contents: write

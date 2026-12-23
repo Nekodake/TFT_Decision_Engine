@@ -1756,7 +1756,7 @@ class QtSchemeBTests(unittest.TestCase):
             "inventory_components": {"DA_Component_NeedlesslyLargeRod": 1, "DA_Component_TearOfTheGoddess": 1},
         }, cat)
         self.assertEqual({s["slot"]: s["tag"] for s in guide["shop_slots"]}, {0: "★ 对子", 1: "带法装打工"})
-        for parts, tag in [({}, "优质前排"), ({"DA_Component_ChainVest": 2}, "带肉装前排")]:
+        for parts, tag in [({}, "单刷吃利息"), ({"DA_Component_ChainVest": 2}, "带肉装前排")]:
             front = build_stage1_opener_guide({
                 "stage": "1-1", "inventory_components": parts, "shop_units": ["DA_Taric19"],
             }, cat)

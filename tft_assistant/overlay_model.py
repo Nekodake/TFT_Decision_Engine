@@ -618,22 +618,46 @@ def craftable_and_carousel(scan, details, catalog):
             continue
         missing.append((item_id, item_name, unit_name, role))
 
-    # Pass 2: Deduct high-winrate alternative items already owned for a role that still has open core slots,
-    # preferring to replace a missing BiS item that shares a component (e.g. owned Shojin replaces Blue Buff).
+    # Pass 1.5: Team-wide functional utility equivalence (cross-role).
+    # Holding Evenshroud on a tank satisfies Armor Sunder (Last Whisper) for the team;
+    # Ionic Spark / Blighting Jewel / Statikk Shiv satisfies MR Shred (Void Staff);
+    # Sunfire Cape / Red Buff / Morellonomicon satisfies team-wide Burn/Wound.
+    held_all_set = {iid for iid, cnt in held_finished.items() if cnt > 0}
+    if missing and held_all_set:
+        still_missing = []
+        for row in missing:
+            m_id = base_item_id(row[0])
+            utility_group = next((grp for grp in _TEAM_UTILITY_GROUPS if m_id in grp), None)
+            matched_util = next((u for u in (utility_group or ()) if u != m_id and u in held_all_set), None)
+            if matched_util:
+                if remaining_held[matched_util] > 0:
+                    remaining_held[matched_util] -= 1
+                continue
+            still_missing.append(row)
+        missing = still_missing
+
+    # Pass 2: Deduct functionally compatible substitute items already owned (using both
+    # _STRICT_SLOT_RULES—matching the UI "平替" table—and MetaTFT's per-role choices[:10]).
     for item_id in list(remaining_held.elements()):
         if not missing:
             break
-        candidates = [
-            idx for idx, row in enumerate(missing)
-            if item_id in role_alt_pool.get(row[3], ())
-        ]
-        if not candidates:
+        base_owned = base_item_id(item_id)
+        owned_rec = set(recipes.get(base_owned) or ())
+        scored_cands = []
+        for idx, row in enumerate(missing):
+            m_base = base_item_id(row[0])
+            rule = _STRICT_SLOT_RULES.get(m_base)
+            same_role_alt = item_id in role_alt_pool.get(row[3], ())
+            is_strict = bool(rule and base_owned in rule[0])
+            is_sec = bool(rule and base_owned in rule[1])
+            if not (is_strict or (is_sec and (same_role_alt or not role_alt_pool.get(row[3]))) or same_role_alt):
+                continue
+            tier_rank = 3 if is_strict else (2 if is_sec else 1)
+            shared = len(owned_rec & set(recipes.get(m_base) or ()))
+            scored_cands.append((tier_rank, 1 if same_role_alt else 0, shared, -idx, idx))
+        if not scored_cands:
             continue
-        owned_rec = set(recipes.get(item_id) or ())
-        best_idx = max(
-            candidates,
-            key=lambda idx: (len(owned_rec & set(recipes.get(missing[idx][0]) or ())), idx),
-        )
+        best_idx = max(scored_cands)[-1]
         missing.pop(best_idx)
         remaining_held[item_id] -= 1
 
@@ -2044,6 +2068,9 @@ _OPENER_ECONOMY = {
 _OPENER_FRONTLINE = {
     "DA_Taric19", "DA_Lillia19", "DA_Nasus19", "DA_Gragas19", "DA_Annie19", "DA_Jax19", "DA_Olaf19",
 }
+# Verified S19 1-cost champions that can reliably solo Stage 1-3/1-4 PvE minions naked to make 10g interest.
+_OPENER_SOLO_PVE = frozenset({"DA_Olaf19", "DA_Taric19", "DA_Lillia19", "DA_Kennen19"})
+_OPENER_SOLO_PVE_SHOP = frozenset({"DA_Olaf19", "DA_Taric19", "DA_Lillia19"})
 _OPENER_HOLDERS = {
     "ad": ({"DA_Ashe19", "DA_Gnar19", "DA_Samira19", "DA_Yunara19", "DA_Renekton19",
             "DA_Ezreal19", "DA_Kayn19"}, "带物装打工"),
@@ -2150,9 +2177,20 @@ def build_stage1_opener_guide(scan, catalog, *, top_comps=None, slams=None, pref
         elif allow_holder and uid in holders:
             slots.append({**slot, "priority": False, "style": "holder", "tag": holder_tag})
         elif allow_frontline and uid in _OPENER_FRONTLINE:
-            frontline.append({**slot, "priority": False, "style": "early", "tag": "优质前排"})
+            is_solo = uid in _OPENER_SOLO_PVE_SHOP
+            frontline.append({
+                **slot,
+                "priority": False,
+                "style": "early",
+                "tag": "单刷吃利息" if is_solo else "优质前排",
+                "_solo": is_solo,
+            })
     if allow_frontline and len(slots) < 2:
-        slots.extend(frontline[:max(0, 2 - len(slots))])
+        frontline.sort(key=lambda r: (0 if r.get("_solo") else 1, r["slot"]))
+        slots.extend(
+            {k: v for k, v in r.items() if k != "_solo"}
+            for r in frontline[:max(0, 2 - len(slots))]
+        )
     # Keep Stage 1 highlights crisp & uncluttered: at most 2 highest-priority shop picks (pairs/2★ > econ > holder > frontline).
     _style_prio = {"pair": 0, "econ": 1, "holder": 2, "early": 3}
     if len(slots) > 2:
@@ -2167,6 +2205,7 @@ def build_stage1_opener_guide(scan, catalog, *, top_comps=None, slams=None, pref
             slots = top2
     slots.sort(key=lambda row: row["slot"])
 
+    solo_hint = " · 单刷吃利息：奥拉夫/塔里克/莉莉娅/凯南" if stage in ("1-1", "1-2", "1-3") else ""
     if bias:
         direction, augments = {
             "ad": ("物理攻速", "战力/攻速"),
@@ -2178,6 +2217,7 @@ def build_stage1_opener_guide(scan, catalog, *, top_comps=None, slams=None, pref
         names = [c["name"] for c in (top_comps or ())[:2] if c.get("name")]
         if names:
             banner += "，关注 " + " / ".join(names)
+        banner += solo_hint
     else:
         hints = []
         if allow_pair:
@@ -2187,7 +2227,7 @@ def build_stage1_opener_guide(scan, catalog, *, top_comps=None, slams=None, pref
         if allow_frontline:
             hints.append("优质前排")
         hint_txt = "、".join(hints) if hints else "高价值过渡卡"
-        banner = f"{stage} 野怪开局：暂不锁阵 · 优先留{hint_txt}"
+        banner = f"{stage} 野怪开局：暂不锁阵 · 优先留{hint_txt}{solo_hint}"
 
     labels = dict.fromkeys(f"{s['name']}({s['tag'].replace(' ', '')})" for s in slots)
     bought_badges = [
@@ -2423,6 +2463,11 @@ _STRICT_SLOT_RULES = {
         "前排坦度变阵",
     ),
 }
+_TEAM_UTILITY_GROUPS: tuple[frozenset[str], ...] = (
+    frozenset({"DA_LastWhisper", "DA_Evenshroud"}),
+    frozenset({"DA_VoidStaff", "DA_IonicSpark", "DA_Artifact_BlightingJewel", "DA_Artifact_StatikkShiv"}),
+    frozenset({"DA_Morellonomicon", "DA_RedBuff", "DA_SunfireCape"}),
+)
 _PROTECTED_CORE_IDS = {
     "DA_InfinityEdge", "DA_JeweledGauntlet", "DA_GuinsoosRageblade",
     "DA_SpearOfShojin", "DA_BlueBuff", "DA_GargoyleStoneplate",

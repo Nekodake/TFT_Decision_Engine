@@ -82,7 +82,7 @@ def portrait_rows(image):
     if width / height < 1.4:
         return [], "当前窗口比例不在已支持的PC横屏范围"
     left, top = max(0, round(width - height * .20)), round(height * .28)
-    right, bottom = round(width - height * .08), round(height * .76)
+    right, bottom = round(width - height * .08), round(height * .84)
     region = np.asarray(image.crop((left, top, right, bottom)).convert("RGB"))
     gray = cv2.cvtColor(region, cv2.COLOR_RGB2GRAY)
     contours, _ = cv2.findContours(cv2.Canny(gray, 40, 110), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
@@ -105,10 +105,19 @@ def portrait_rows(image):
     boxes = [b for b in boxes if abs(anchor[0] + anchor[2]/2 - b[0] - b[2]/2) < height * .012]
     if len(boxes) < 2:
         return [], "统计头像列不完整，等待展开或清晰截图"
-    # The recap has a dark continuous background to the right of the icon column.
-    sample = np.asarray(image.crop((round(width - height * .055), round(height * .34),
-                                    round(width - height * .018), round(height * .72))).convert("RGB"))
-    if not sample.size or np.mean(np.max(sample, axis=2) < 90) < .65:
+    # The recap has a dark continuous background to the right of the detected portrait rows.
+    # Measure strictly along the vertical span of the detected rows so early 3-5 unit boards on
+    # bright arenas are never rejected by bright terrain visible below the short recap panel.
+    band_top = max(top, min(b[1] for b in boxes))
+    band_bot = min(bottom, max(b[1] + b[3] for b in boxes))
+    col_right = max(b[0] + b[2] for b in boxes)
+    sample_x0 = max(col_right + 2, round(width - height * .080))
+    sample_x1 = min(width, round(width - height * .018))
+    if sample_x1 <= sample_x0 + 4:
+        sample_x0 = round(width - height * .055)
+        sample_x1 = round(width - height * .018)
+    sample = np.asarray(image.crop((sample_x0, band_top, sample_x1, max(band_top + 4, band_bot))).convert("RGB"))
+    if not sample.size or np.mean(np.max(sample, axis=2) < 95) < .60:
         return [], "尚未确认输出统计面板已展开"
     return sorted(boxes, key=lambda b: b[1])[:14], None
 
@@ -164,7 +173,10 @@ class RecapRecognizer:
         best = {key: self.templates[index][key] for key in ("id", "name", "kind")}
         best.update(score=float(scores[offsets[index], index]), robust=float(robust[offsets[index], index]))
         margin = float(peaks[index]) - (float(peaks[ranked[1]]) if len(ranked) > 1 else 0)
-        accepted = margin >= .12 and (best["score"] >= .78 or (best["score"] >= .40 and best["robust"] >= .88))
+        accepted = (
+            (margin >= .12 and (best["score"] >= .78 or (best["score"] >= .40 and best["robust"] >= .88)))
+            or (margin >= .20 and best["score"] >= .64 and best["robust"] >= .76)
+        )
         return {**best, "bbox": box, "margin": margin,
                 "status": "matched" if accepted else "unconfirmed", "method": "local_portrait_template",
                 "reason": "头像与模板匹配，分数不是正确概率" if accepted else "匹配分数或候选差距不足",

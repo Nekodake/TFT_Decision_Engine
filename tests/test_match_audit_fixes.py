@@ -454,6 +454,91 @@ class MatchAuditRegressionTests(unittest.TestCase):
             win.close()
             app.processEvents()
 
+    def test_substitute_item_deduction_utility_equivalence_and_stage1_solo_pve(self):
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.overlay_model import craftable_and_carousel
+
+        # 1) Cross-role Armor Sunder equivalence: building 薄暮法袍 (Evenshroud) must deduct 最后的轻语 (Last Whisper)!
+        fake_det = {
+            "id": "test:sunder",
+            "name": "物理测试阵",
+            "provider": "TFT Academy",
+            "gear": [
+                {
+                    "unit": {"id": "DA_Vayne19", "name": "薇恩"},
+                    "primary": True,
+                    "summary": [
+                        {"id": "DA_InfinityEdge", "name": "无尽之刃", "components": []},
+                        {"id": "DA_LastWhisper", "name": "最后的轻语", "components": []},
+                        {"id": "DA_Bloodthirster", "name": "饮血剑", "components": []},
+                    ],
+                    "choices": [],
+                },
+                {
+                    "unit": {"id": "DA_Braum19", "name": "布隆"},
+                    "summary": [
+                        {"id": "DA_WarmogsArmor", "name": "狂徒铠甲", "components": [{"id": "DA_Component_GiantsBelt"}]},
+                        {"id": "DA_GargoyleStoneplate", "name": "石像鬼石板甲", "components": [{"id": "DA_Component_ChainVest"}]},
+                    ],
+                    "choices": [],
+                },
+            ],
+        }
+        base_scan = {"stage": "3-5", "level": 7, "gold": 30, "equipped_items": [], "inventory_items": [], "inventory_components": {}}
+        g0 = craftable_and_carousel(base_scan, fake_det, self.catalog)
+        self.assertIn("DA_LastWhisper", [m["id"] for m in g0["missing_items"]])
+        self.assertIn("DA_Bloodthirster", [m["id"] for m in g0["missing_items"]])
+
+        # Equipped 薄暮法袍 (tank sunder) + 正义之手 (sustain strict sub) -> BOTH 最后的轻语 & 饮血剑 are deducted!
+        sub_scan = {**base_scan, "equipped_items": ["DA_Evenshroud", "DA_HandOfJustice"]}
+        g1 = craftable_and_carousel(sub_scan, fake_det, self.catalog)
+        missing_ids_1 = [m["id"] for m in g1["missing_items"]]
+        self.assertNotIn("DA_LastWhisper", missing_ids_1)
+        self.assertNotIn("DA_Bloodthirster", missing_ids_1)
+        self.assertIn("DA_InfinityEdge", missing_ids_1)
+
+        # Cross-role MR Shred & Burn equivalence: 离子火花 -> 虚空之杖, 日炎斗篷 -> 莫雷洛秘典
+        ap_det = {
+            "id": "test:ap_util",
+            "name": "法系测试阵",
+            "provider": "TFT Academy",
+            "gear": [
+                {
+                    "unit": {"id": "DA_Mel19", "name": "梅尔"},
+                    "primary": True,
+                    "summary": [
+                        {"id": "DA_SpearOfShojin", "name": "朔极之矛", "components": []},
+                        {"id": "DA_VoidStaff", "name": "虚空之杖", "components": []},
+                        {"id": "DA_Morellonomicon", "name": "莫雷洛秘典", "components": []},
+                    ],
+                    "choices": [],
+                },
+            ],
+        }
+        g_ap = craftable_and_carousel(
+            {**base_scan, "equipped_items": ["DA_IonicSpark", "DA_SunfireCape"]},
+            ap_det,
+            self.catalog,
+        )
+        ap_missing = [m["id"] for m in g_ap["missing_items"]]
+        self.assertNotIn("DA_VoidStaff", ap_missing)
+        self.assertNotIn("DA_Morellonomicon", ap_missing)
+        self.assertIn("DA_SpearOfShojin", ap_missing)
+
+        # 2) Stage 1 PvE solo creep 1-cost interest hint (奥拉夫/塔里克/莉莉娅/凯南)
+        s1_scan = {
+            "stage": "1-3", "level": 3, "gold": 4,
+            "traits": [], "equipped_items": [], "inventory_items": [], "inventory_components": {},
+            "shop_units": ["DA_Olaf19", "DA_Zoe19", "DA_Gnar19", "DA_Varus19", "DA_Elise19"],
+            "recap_units": [],
+        }
+        opener = build_stage1_opener_guide(s1_scan, self.catalog)
+        self.assertIsNotNone(opener)
+        self.assertIn("单刷吃利息", opener["banner_line"])
+        olaf_slot = next((s for s in opener["shop_slots"] if s["id"] == "DA_Olaf19"), None)
+        self.assertIsNotNone(olaf_slot)
+        self.assertEqual(olaf_slot["tag"], "单刷吃利息")
+
 
 if __name__ == "__main__":
     unittest.main()
