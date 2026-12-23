@@ -83,7 +83,7 @@ jobs:
         run: |
           python scripts/package_release.py --write-manifest
 
-      - name: Upload TDE_Win64_Portable.zip to GitHub Release
+      - name: Upload TDE_Win64_Portable.zip & TDE_Patch.zip to GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -98,18 +98,21 @@ jobs:
           $exists = ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($relJson))
           $ErrorActionPreference = $prevEap
 
+          $assetsToUpload = @("dist/TDE_Win64_Portable.zip")
+          if (Test-Path "dist/TDE_Patch.zip") { $assetsToUpload += "dist/TDE_Patch.zip" }
+
           if ($exists) {
             $rel = $relJson | ConvertFrom-Json
             foreach ($asset in $rel.assets) {
-              if ($asset.name -eq "TDE_Win64_Portable.zip") {
-                Write-Host "Removing existing asset id=$($asset.id) state=$($asset.state)"
+              if ($asset.name -eq "TDE_Win64_Portable.zip" -or $asset.name -eq "TDE_Patch.zip") {
+                Write-Host "Removing existing asset id=$($asset.id) name=$($asset.name) state=$($asset.state)"
                 gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$($asset.id)" | Out-Null
               }
             }
-            gh release upload $tag dist/TDE_Win64_Portable.zip --clobber
+            gh release upload $tag @assetsToUpload --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
           } else {
-            gh release create $tag dist/TDE_Win64_Portable.zip --title "云顶决策助手 TDE $tag 正式便携版（S19 棱彩音乐盛典）" --generate-notes --latest
+            gh release create $tag @assetsToUpload --title "云顶决策助手 TDE $tag 正式便携版（S19 棱彩音乐盛典）" --generate-notes --latest
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
           }
 

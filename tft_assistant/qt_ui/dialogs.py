@@ -1969,7 +1969,12 @@ class QtUpdateDialog(QDialog):
         self._worker_thread.start()
 
     def _render_release_info(self, info: dict | None):
-        from ..updater import build_download_candidates, is_frozen_portable
+        from ..updater import (
+            build_download_candidates,
+            current_install_dir,
+            is_frozen_portable,
+            select_download_plan,
+        )
 
         self._release_info = info
         if not info:
@@ -1983,8 +1988,14 @@ class QtUpdateDialog(QDialog):
 
         tag = str(info.get("tag") or "")
         is_newer = bool(info.get("is_newer"))
-        size_b = int(info.get("size") or 0)
-        size_txt = f" · 压缩包约 {size_b / (1024 * 1024):.1f} MB" if size_b > 0 else ""
+        plan = select_download_plan(info, current_install_dir() if is_frozen_portable() else None)
+        size_b = int(plan.get("size") or info.get("size") or 0)
+        if plan.get("patch_mode") and size_b > 0:
+            size_txt = f" · 极速增量包约 {size_b / (1024 * 1024):.1f} MB"
+        elif size_b > 0:
+            size_txt = f" · 压缩包约 {size_b / (1024 * 1024):.1f} MB"
+        else:
+            size_txt = ""
         if info.get("pan_url"):
             self.open_page_btn.setText("打开网盘 / 发布页")
         else:
@@ -2000,7 +2011,7 @@ class QtUpdateDialog(QDialog):
         notes = str(info.get("notes") or "").strip() or "包含最新功能优化与问题修复。"
         self.notes_label.setText(notes)
 
-        has_dl = bool(build_download_candidates(info))
+        has_dl = bool(build_download_candidates(plan["info"]) or build_download_candidates(info))
         if not is_newer:
             self.install_btn.setEnabled(False)
             self.status_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px;")
@@ -2016,7 +2027,10 @@ class QtUpdateDialog(QDialog):
         else:
             self.install_btn.setEnabled(True)
             self.status_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px;")
-            self.status_label.setText("已就绪：点击「立即一键更新」将自动下载、校验并原地升级重启。")
+            if plan.get("patch_mode"):
+                self.status_label.setText("已匹配轻量增量更新包（自动竞速多节点，预计数秒即可完成升级重启）。")
+            else:
+                self.status_label.setText("已就绪：点击「立即一键更新」将自动竞速选最快节点并原地升级重启。")
 
     def _start_download(self):
         if self._busy or not self._release_info:
@@ -2027,6 +2041,7 @@ class QtUpdateDialog(QDialog):
             UpdateCancelledError,
             current_install_dir,
             download_release_zip,
+            select_download_plan,
             stage_and_build_updater_script,
         )
 
@@ -2039,25 +2054,49 @@ class QtUpdateDialog(QDialog):
         self.progress_bar.setValue(0)
         self.progress_bar.show()
         self.status_label.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11.5px;")
-        self.status_label.setText("正在准备下载...")
+        self.status_label.setText("正在并发测速选择最快节点...")
 
         info = dict(self._release_info)
         install_dir = current_install_dir()
+        plan = select_download_plan(info, install_dir)
 
         def on_progress(dl_bytes, total_bytes, speed_bps, label):
             self._queue.put(("progress", dl_bytes, total_bytes, speed_bps, label))
 
         def run():
             try:
-                tmp_zip = Path(_tempfile.gettempdir()) / "tde_update" / f"TDE_{info.get('version') or 'latest'}.zip"
-                download_release_zip(
-                    info,
-                    tmp_zip,
-                    progress_cb=on_progress,
-                    cancel_event=self._cancel_event,
+                use_patch = bool(plan.get("patch_mode"))
+                ver = info.get("version") or "latest"
+                tmp_zip = Path(_tempfile.gettempdir()) / "tde_update" / (
+                    f"TDE_Patch_{ver}.zip" if use_patch else f"TDE_{ver}.zip"
                 )
+                try:
+                    download_release_zip(
+                        plan["info"],
+                        tmp_zip,
+                        progress_cb=on_progress,
+                        cancel_event=self._cancel_event,
+                        min_bytes=int(plan["min_bytes"]),
+                        patch_mode=use_patch,
+                    )
+                except UpdateCancelledError:
+                    raise
+                except Exception:
+                    if not use_patch:
+                        raise
+                    # Gracefully fall back to full portable zip if incremental patch fails!
+                    use_patch = False
+                    self._queue.put(("progress", 0, int(info.get("size") or 0), 0.0, "增量包拉取失败，自动回退完整便携包..."))
+                    tmp_zip = Path(_tempfile.gettempdir()) / "tde_update" / f"TDE_{ver}.zip"
+                    download_release_zip(
+                        info,
+                        tmp_zip,
+                        progress_cb=on_progress,
+                        cancel_event=self._cancel_event,
+                        patch_mode=False,
+                    )
                 self._queue.put(("progress", 1, 1, 0.0, "校验通过，正在解压并准备重启更新..."))
-                staged = stage_and_build_updater_script(tmp_zip, install_dir)
+                staged = stage_and_build_updater_script(tmp_zip, install_dir, patch_mode=use_patch)
                 self._queue.put(("ready", staged["script_path"]))
             except UpdateCancelledError:
                 self._queue.put(("cancelled",))

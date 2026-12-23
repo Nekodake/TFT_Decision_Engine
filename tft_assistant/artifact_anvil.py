@@ -20,6 +20,37 @@ from .data import DATA
 from .visual_attributes import item_directory
 
 
+def _radiant_gold_ratios(patch_rgb: np.ndarray) -> tuple[float, float]:
+    """Measure Radiant golden inner-ring & bottom-right golden emblem pixel ratios.
+
+    Across all 36 S19 Radiant items vs 36 standard completed items (even inside a 2px gold card frame):
+      - Radiant:  gold_ring ~ 0.15-0.25, gold_br ~ 0.29-0.36
+      - Standard: gold_ring ~ 0.00-0.04, gold_br ~ 0.00-0.03
+    """
+    if patch_rgb is None or patch_rgb.size == 0:
+        return 0.0, 0.0
+    h, w = patch_rgb.shape[:2]
+    if h < 16 or w < 16:
+        return 0.0, 0.0
+    # Trim outermost 4% so an external card frame outline cannot inflate the icon's own gold ring.
+    t = max(1, round(min(h, w) * 0.04))
+    sub = patch_rgb[t:h - t, t:w - t].astype(np.float32)
+    sh, sw = sub.shape[:2]
+    if sh < 12 or sw < 12:
+        return 0.0, 0.0
+    r, g, b = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
+    gold = (r > 180.0) & (g > 140.0) & (b < 140.0) & ((r - b) > 55.0)
+    bw = max(2, round(min(sh, sw) * 0.15))
+    ring_mask = np.zeros((sh, sw), dtype=bool)
+    ring_mask[:bw, :] = True
+    ring_mask[-bw:, :] = True
+    ring_mask[:, :bw] = True
+    ring_mask[:, -bw:] = True
+    br_mask = np.zeros((sh, sw), dtype=bool)
+    br_mask[int(sh * 0.68):, int(sw * 0.68):] = True
+    return float(gold[ring_mask].mean()), float(gold[br_mask].mean())
+
+
 def _rgb_features(patches: list[np.ndarray], trim: int = 3, *, mask_br: bool = True) -> np.ndarray:
     """Compute normalized RGB descriptors (optionally masking the bottom-right Ornn swirl badge)."""
     size = 32 - 2 * trim
@@ -256,8 +287,14 @@ class ArtifactAnvilRecognizer:
         if not row:
             return {**empty_res, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
 
-        # Candidate order: 5-icon rows are Radiant Armories (or 5-choice Artifacts); 3-4 rows can be any of the 4 banks.
-        cand_kinds = ("radiant", "artifact") if len(row) >= 5 else ("artifact", "component", "radiant", "completed")
+        # Measure Radiant golden border + bottom-right golden emblem across the detected row.
+        # Separates Radiant Armories (both 5-choice & 4-choice) from normal Completed Anvils with ~30x margin.
+        gold_stats = [_radiant_gold_ratios(patch) for _, patch in row]
+        med_gold_ring = float(np.median([g[0] for g in gold_stats])) if gold_stats else 0.0
+        med_gold_br = float(np.median([g[1] for g in gold_stats])) if gold_stats else 0.0
+        has_radiant_gold = (med_gold_ring >= 0.10 and med_gold_br >= 0.20)
+
+        cand_kinds = ("artifact", "component", "radiant" if has_radiant_gold else "completed")
         evals: dict[str, tuple[list[dict], list[str], int, float, float]] = {}
         for kind in cand_kinds:
             if kind not in self._banks:
@@ -279,16 +316,7 @@ class ArtifactAnvilRecognizer:
         if not evals:
             return {**empty_res, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
 
-        # Disambiguate Radiant vs Completed using full-frame (trim=0) border similarity when both match a 3-4 row.
-        if "radiant" in evals and "completed" in evals:
-            _, _, _, _, r_full = evals["radiant"]
-            _, _, _, _, c_full = evals["completed"]
-            if r_full >= c_full + 0.03:
-                evals.pop("completed", None)
-            else:
-                evals.pop("radiant", None)
-
-        best_kind = max(evals.keys(), key=lambda k: (evals[k][2], evals[k][4] if k in ("radiant", "completed") else evals[k][3], evals[k][3]))
+        best_kind = max(evals.keys(), key=lambda k: (evals[k][2], evals[k][3]))
         slots, matched, _, _, _ = evals[best_kind]
         return {
             "armory_kind": best_kind,

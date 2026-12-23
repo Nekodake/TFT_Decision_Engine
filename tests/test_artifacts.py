@@ -183,7 +183,7 @@ class ArtifactIntegrationTests(unittest.TestCase):
                 canvas.paste(icon, (x, y))
             return canvas
 
-        # 1) Radiant Armory 5-choice detection & locked-comp ranking (K/DA Seraphine wants SpearOfShojin/JeweledGauntlet)
+        # 1) Radiant Armory 5-choice & 4-choice detection (both recognized via golden border + bottom-right gold emblem)
         rad_picks = [
             "DA_SpearOfShojinRadiant",
             "DA_BrambleVestRadiant",
@@ -195,6 +195,9 @@ class ArtifactIntegrationTests(unittest.TestCase):
         self.assertEqual(res_rad["armory_kind"], "radiant")
         self.assertEqual(res_rad["armory_choices"], rad_picks)
         self.assertEqual(res_rad["artifact_choices"], [])
+        res_rad4 = rec.read(_render_armory(rad_picks[:4], (380, 535, 690, 845)))
+        self.assertEqual(res_rad4["armory_kind"], "radiant")
+        self.assertEqual(res_rad4["armory_choices"], rad_picks[:4])
 
         target_cid = "431035" if "431035" in self.mt.comps else "431001"
         rad_cmp = compare_armory_choices(
@@ -215,11 +218,19 @@ class ArtifactIntegrationTests(unittest.TestCase):
         self.assertEqual(len(ov_rad["items"]), 5)
         self.assertIn("光明五选一", ov_rad["hud_badge"])
 
-        # 2) Completed Item Anvil 4-choice detection & ranking
+        # 2) Completed Item Anvil 4-choice detection (must NEVER misclassify as Radiant even on dark frame!)
         comp_picks = ["DA_SpearOfShojin", "DA_WarmogsArmor", "DA_LastWhisper", "DA_Morellonomicon"]
         res_comp = rec.read(_render_armory(comp_picks, (380, 535, 690, 845)))
         self.assertEqual(res_comp["armory_kind"], "completed")
         self.assertEqual(res_comp["armory_choices"], comp_picks)
+
+        # 2b) Completed Anvil with 1 extra stray 5th square contour nearby must STILL classify as completed, not radiant!
+        canvas_stray = _render_armory(comp_picks, (295, 445, 595, 745))
+        draw_s = ImageDraw.Draw(canvas_stray)
+        draw_s.rectangle((895 - 3, 582 - 3, 895 + 49, 582 + 49), fill=(40, 46, 62), outline=(235, 198, 120), width=2)
+        res_stray = rec.read(canvas_stray)
+        self.assertEqual(res_stray["armory_kind"], "completed")
+        self.assertEqual([x for x in res_stray["armory_choices"] if x], comp_picks)
 
         # 3) Component Anvil 4-choice detection & instant-craft pairing on bench
         part_picks = [

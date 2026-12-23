@@ -1,13 +1,14 @@
 """Unit tests for tft_assistant.updater and QtUpdateDialog."""
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -17,10 +18,14 @@ from tft_assistant.updater import (
     UpdateError,
     build_download_candidates,
     compute_file_sha256,
+    compute_runtime_fingerprint,
     download_release_zip,
     fetch_latest_release_info,
     launch_updater_script,
+    rank_download_candidates,
+    select_download_plan,
     stage_and_build_updater_script,
+    validate_patch_zip,
     validate_portable_zip,
 )
 
@@ -232,12 +237,152 @@ class UpdaterTests(unittest.TestCase):
 
         from tft_assistant.qt_ui.dialogs import QtChangelogDialog, load_local_changelog
         entries = load_local_changelog()
-        self.assertGreaterEqual(len(entries), 7)
-        self.assertEqual(entries[0]["version"], "1.2.6")
+        self.assertGreaterEqual(len(entries), 8)
+        self.assertEqual(entries[0]["version"], "1.2.7")
         cdlg = QtChangelogDialog(on_check_update=lambda: None)
         self.assertIn("更新日志", cdlg.windowTitle())
         cdlg.close()
         app.processEvents()
+
+    def test_incremental_patch_plan_abi_guard_and_inplace_apply(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            install = root / "TDE_Patch_Test"
+            (install / "_internal" / "tft_assistant" / "assets").mkdir(parents=True)
+            (install / "data" / "config").mkdir(parents=True)
+            (install / "TDE.exe").write_bytes(b"OLD_EXE_V127")
+            (install / "_internal" / "python312.dll").write_bytes(b"PY312_BINARY_STUB" * 100)
+            (install / "_internal" / "qt6core.dll").write_bytes(b"QT6_BINARY_STUB" * 100)
+            (install / "_internal" / "tft_assistant" / "assets" / "changelog.json").write_text("[]", encoding="utf-8")
+            (install / "data" / "config" / "custom_comps.json").write_text('{"comps": ["keep"]}', encoding="utf-8")
+
+            rhash = compute_runtime_fingerprint(install)
+            self.assertEqual(len(rhash), 16)
+            # Asset edits must NOT invalidate the runtime ABI fingerprint
+            (install / "_internal" / "tft_assistant" / "assets" / "changelog.json").write_text('[{"v":"1"}]', encoding="utf-8")
+            self.assertEqual(compute_runtime_fingerprint(install), rhash)
+
+            # Build a lightweight patch zip (only TDE.exe + assets + README, NO runtime DLLs)
+            patch_zip = root / "TDE_Patch.zip"
+            with zipfile.ZipFile(patch_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("TDE/TDE.exe", b"NEW_EXE_V128_PATCH")
+                zf.writestr("TDE/_internal/tft_assistant/assets/changelog.json", '[{"version": "1.2.8"}]')
+                zf.writestr("TDE/README.md", "# TDE v1.2.8\n")
+            patch_sha = compute_file_sha256(patch_zip)
+            self.assertEqual(validate_patch_zip(patch_zip), "TDE")
+
+            info = {
+                "tag": "v1.2.8",
+                "version": "1.2.8",
+                "size": 160 * 1024 * 1024,
+                "sha256": "f" * 64,
+                "download_urls": ["https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.2.8/TDE_Win64_Portable.zip"],
+                "patch": {
+                    "filename": "TDE_Patch.zip",
+                    "runtime_hash": rhash,
+                    "size": patch_zip.stat().st_size,
+                    "sha256": patch_sha,
+                    "download_urls": ["https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.2.8/TDE_Patch.zip"],
+                },
+            }
+            # Matching runtime hash -> selects lightweight patch plan
+            plan_ok = select_download_plan(info, install)
+            self.assertTrue(plan_ok["patch_mode"])
+            self.assertEqual(plan_ok["kind"], "patch")
+
+            # Execute real incremental patch script via launch_updater_script()
+            staged = stage_and_build_updater_script(
+                patch_zip, install, pid=999999, staging_root=root / "stg", launch_exe=False, patch_mode=True,
+            )
+            rc = launch_updater_script(staged["script_path"]).wait(timeout=25)
+            self.assertEqual(rc, 0)
+            self.assertEqual((install / "TDE.exe").read_bytes(), b"NEW_EXE_V128_PATCH")
+            self.assertIn("1.2.8", (install / "_internal" / "tft_assistant" / "assets" / "changelog.json").read_text(encoding="utf-8"))
+            # Runtime DLLs and user config MUST remain 100% untouched!
+            self.assertTrue((install / "_internal" / "python312.dll").is_file())
+            self.assertTrue((install / "_internal" / "qt6core.dll").is_file())
+            self.assertIn("keep", (install / "data" / "config" / "custom_comps.json").read_text(encoding="utf-8"))
+
+            # Mismatched runtime hash (e.g. Python 3.13 vs 3.12) -> MUST fall back to full portable zip!
+            (install / "_internal" / "python312.dll").write_bytes(b"DIFFERENT_ABI")
+            plan_full = select_download_plan(info, install)
+            self.assertFalse(plan_full["patch_mode"])
+            self.assertEqual(plan_full["kind"], "full")
+
+    def test_concurrent_node_racing_and_low_speed_failover(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pkg = root / "patch_fast.zip"
+            with zipfile.ZipFile(pkg, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("TDE/TDE.exe", b"Z" * (220 * 1024))
+            pkg_bytes = pkg.read_bytes()
+            pkg_sha = compute_file_sha256(pkg)
+
+            class RaceHandler(BaseHTTPRequestHandler):
+                def log_message(self, fmt, *args):
+                    pass
+
+                def do_GET(self):
+                    if self.path == "/html_err.zip":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html")
+                        self.end_headers()
+                        self.wfile.write(b"<html>rate limited</html>")
+                    elif self.path == "/slow.zip":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Length", str(len(pkg_bytes)))
+                        self.end_headers()
+                        # Trickle slowly so low-speed failover triggers cleanly
+                        for off in range(0, len(pkg_bytes), 32768):
+                            time.sleep(0.18)
+                            try:
+                                self.wfile.write(pkg_bytes[off:off + 32768])
+                                self.wfile.flush()
+                            except OSError:
+                                break
+                    elif self.path == "/fast.zip":
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Length", str(len(pkg_bytes)))
+                        self.end_headers()
+                        self.wfile.write(pkg_bytes)
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), RaceHandler)
+            port = srv.server_port
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                cands = [
+                    ("坏节点", f"http://127.0.0.1:{port}/html_err.zip"),
+                    ("慢节点", f"http://127.0.0.1:{port}/slow.zip"),
+                    ("快节点", f"http://127.0.0.1:{port}/fast.zip"),
+                ]
+                ranked = rank_download_candidates(cands, probe_timeout=2.0)
+                self.assertEqual(ranked[0][0], "快节点")
+
+                # Even with race=False and slow node first, low-speed failover switches to fast node!
+                info = {
+                    "sha256": pkg_sha,
+                    "size": len(pkg_bytes),
+                    "download_urls": [
+                        f"http://127.0.0.1:{port}/slow.zip",
+                        f"http://127.0.0.1:{port}/fast.zip",
+                    ],
+                }
+                dest = root / "out_patch.zip"
+                res = download_release_zip(
+                    info, dest, min_bytes=1024, patch_mode=True,
+                    race=False, min_speed_bps=800 * 1024, slow_check_after=0.15,
+                )
+                self.assertEqual(res["sha256"], pkg_sha)
+                self.assertTrue(res["patch_mode"])
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":

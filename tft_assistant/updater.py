@@ -1,6 +1,7 @@
 """Self-update check, multi-source resilient download, verification, and safe in-place upgrade for TDE."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ import zipfile
 from . import APP_VERSION, GITHUB_REPO, LATEST_RELEASE_API, RELEASES_URL, is_newer_version
 
 PORTABLE_ASSET_NAME = "TDE_Win64_Portable.zip"
+PATCH_ASSET_NAME = "TDE_Patch.zip"
 
 # Mainland China accessible manifest mirrors (jsDelivr fastly/cdn + GitHub raw fallback)
 MANIFEST_URLS = (
@@ -26,17 +28,22 @@ MANIFEST_URLS = (
     f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/latest_release.json",
 )
 
-# Fallback acceleration proxies for github.com release assets (ALWAYS verified via SHA-256 + zip integrity!)
+# Acceleration proxies for github.com release assets (ALWAYS verified via SHA-256 + zip integrity!)
 GITHUB_PROXY_PREFIXES = (
     ("国内加速节点 1", "https://gh-proxy.com/"),
     ("国内加速节点 2", "https://ghfast.top/"),
+    ("国内加速节点 3", "https://ghproxy.net/"),
+    ("国内加速节点 4", "https://gh.ddlc.top/"),
 )
 
 # Subdirectories inside <install_dir>/data that hold user-authored state and must NEVER be overwritten.
 PRESERVED_DATA_DIRS = ("config", "logs", "recaps")
 
 CHUNK_SIZE = 64 * 1024
-DEFAULT_MIN_ZIP_BYTES = 10 * 1024 * 1024  # 10 MB guard against HTML error pages
+DEFAULT_MIN_ZIP_BYTES = 10 * 1024 * 1024  # 10 MB guard against HTML error pages for full portable zip
+DEFAULT_MIN_PATCH_BYTES = 512 * 1024      # 512 KB guard for incremental patch zip
+DEFAULT_MIN_SPEED_BPS = 150 * 1024        # 150 KB/s low-speed failover threshold when backup mirrors remain
+RUNTIME_BINARY_EXTS = frozenset({".dll", ".pyd", ".onnx", ".so"})
 
 
 class UpdateError(RuntimeError):
@@ -57,6 +64,35 @@ def current_install_dir() -> Path:
     if is_frozen_portable():
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
+
+
+def compute_runtime_fingerprint(install_dir: Path) -> str:
+    """Compute a fast ABI fingerprint of `_internal` compiled runtimes (.dll/.pyd/.onnx).
+
+    Changes whenever Python / PySide6 / OpenCV / ONNX Runtime binaries change, while remaining
+    100% invariant across pure-Python / asset updates so eligible users can download a ~8 MB
+    incremental patch instead of the 152 MB full portable bundle.
+    """
+    internal = Path(install_dir) / "_internal"
+    if not internal.is_dir():
+        return ""
+    entries: list[str] = []
+    for path in internal.rglob("*"):
+        if not path.is_file():
+            continue
+        if path.suffix.lower() not in RUNTIME_BINARY_EXTS:
+            continue
+        try:
+            rel = path.relative_to(internal).as_posix().lower()
+            if rel.startswith("tft_assistant/"):
+                continue
+            entries.append(f"{rel}:{path.stat().st_size}")
+        except OSError:
+            continue
+    if not entries:
+        return ""
+    entries.sort()
+    return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()[:16]
 
 
 def _http_get_json(url: str, timeout: float = 4.0) -> dict | None:
@@ -82,31 +118,50 @@ def _parse_github_release(payload: dict) -> dict | None:
         return None
     assets = payload.get("assets") if isinstance(payload.get("assets"), list) else []
     target_asset = None
+    patch_asset = None
     for asset in assets:
         if not isinstance(asset, dict):
             continue
         aname = str(asset.get("name") or "")
-        if aname.lower() == PORTABLE_ASSET_NAME.lower() or aname.lower().endswith(".zip"):
+        low = aname.lower()
+        if low == PATCH_ASSET_NAME.lower() or ("patch" in low and low.endswith(".zip")):
+            patch_asset = asset
+            continue
+        if low == PORTABLE_ASSET_NAME.lower() or low.endswith(".zip"):
             target_asset = asset
-            if aname.lower() == PORTABLE_ASSET_NAME.lower():
-                break
+            if low == PORTABLE_ASSET_NAME.lower():
+                continue
 
-    download_urls: list[str] = []
-    size = 0
-    sha256 = ""
-    if target_asset:
-        dl = str(target_asset.get("browser_download_url") or "").strip()
+    def _extract_asset(asset_obj):
+        if not asset_obj:
+            return [], 0, ""
+        urls, sz, sha = [], 0, ""
+        dl = str(asset_obj.get("browser_download_url") or "").strip()
         if dl:
-            download_urls.append(dl)
+            urls.append(dl)
         try:
-            size = int(target_asset.get("size") or 0)
+            sz = int(asset_obj.get("size") or 0)
         except (TypeError, ValueError):
-            size = 0
-        digest = str(target_asset.get("digest") or "").strip()
-        if digest.lower().startswith("sha256:"):
-            sha256 = digest.split(":", 1)[1].strip().lower()
-        elif re.fullmatch(r"[0-9a-fA-F]{64}", digest):
-            sha256 = digest.lower()
+            sz = 0
+        dig = str(asset_obj.get("digest") or "").strip()
+        if dig.lower().startswith("sha256:"):
+            sha = dig.split(":", 1)[1].strip().lower()
+        elif re.fullmatch(r"[0-9a-fA-F]{64}", dig):
+            sha = dig.lower()
+        return urls, sz, sha
+
+    download_urls, size, sha256 = _extract_asset(target_asset)
+    patch_urls, patch_size, patch_sha = _extract_asset(patch_asset)
+    patch_info = (
+        {
+            "filename": str(patch_asset.get("name") or PATCH_ASSET_NAME),
+            "runtime_hash": "",
+            "size": patch_size,
+            "sha256": patch_sha,
+            "download_urls": patch_urls,
+        }
+        if patch_urls else None
+    )
 
     return {
         "tag": tag,
@@ -118,7 +173,35 @@ def _parse_github_release(payload: dict) -> dict | None:
         "download_urls": download_urls,
         "size": size,
         "sha256": sha256,
+        "patch": patch_info,
         "source": "github",
+    }
+
+
+def _parse_patch_dict(raw_patch) -> dict | None:
+    if not isinstance(raw_patch, dict):
+        return None
+    urls_raw = raw_patch.get("download_urls")
+    urls = [str(u).strip() for u in urls_raw if isinstance(u, str) and u.strip()] if isinstance(urls_raw, list) else []
+    single = str(raw_patch.get("download_url") or "").strip()
+    if single and single not in urls:
+        urls.insert(0, single)
+    if not urls:
+        return None
+    try:
+        sz = int(raw_patch.get("size") or 0)
+    except (TypeError, ValueError):
+        sz = 0
+    sha = str(raw_patch.get("sha256") or "").strip().lower()
+    if sha and not re.fullmatch(r"[0-9a-f]{64}", sha):
+        sha = ""
+    rhash = str(raw_patch.get("runtime_hash") or "").strip().lower()
+    return {
+        "filename": str(raw_patch.get("filename") or PATCH_ASSET_NAME).strip(),
+        "runtime_hash": rhash,
+        "size": sz,
+        "sha256": sha,
+        "download_urls": urls,
     }
 
 
@@ -152,6 +235,7 @@ def _parse_manifest_payload(payload: dict) -> dict | None:
         "download_urls": download_urls,
         "size": size,
         "sha256": sha,
+        "patch": _parse_patch_dict(payload.get("patch")),
         "source": "manifest",
     }
 
@@ -176,8 +260,15 @@ def fetch_latest_release_info(
             gh_info = _parse_github_release(gh_raw)
 
     man_info = None
-    # Query CDN manifest either when GitHub API is unreachable OR to enrich sha256/pan_url/mirrors
-    if (gh_info is None or not gh_info.get("sha256") or not gh_info.get("pan_url")) and manifest_urls:
+    # Always query CDN manifest when GitHub API fails OR to enrich sha256/pan_url/patch runtime_hash/mirrors
+    gh_patch = (gh_info or {}).get("patch") if isinstance(gh_info, dict) else None
+    need_manifest = (
+        gh_info is None
+        or not gh_info.get("sha256")
+        or not gh_info.get("pan_url")
+        or not (isinstance(gh_patch, dict) and gh_patch.get("runtime_hash"))
+    )
+    if need_manifest and manifest_urls:
         for murl in manifest_urls:
             mraw = _http_get_json(murl, timeout=min(timeout, 3.5))
             if mraw:
@@ -202,6 +293,23 @@ def fetch_latest_release_info(
                 for extra_u in man_info.get("download_urls") or []:
                     if extra_u not in chosen["download_urls"]:
                         chosen["download_urls"].append(extra_u)
+                mpatch = man_info.get("patch")
+                if isinstance(mpatch, dict):
+                    gpatch = chosen.get("patch")
+                    if not isinstance(gpatch, dict):
+                        chosen["patch"] = dict(mpatch)
+                    else:
+                        merged_p = dict(gpatch)
+                        if not merged_p.get("runtime_hash") and mpatch.get("runtime_hash"):
+                            merged_p["runtime_hash"] = mpatch["runtime_hash"]
+                        if not merged_p.get("sha256") and mpatch.get("sha256"):
+                            merged_p["sha256"] = mpatch["sha256"]
+                        if not merged_p.get("size") and mpatch.get("size"):
+                            merged_p["size"] = mpatch["size"]
+                        for pu in mpatch.get("download_urls") or []:
+                            if pu not in merged_p["download_urls"]:
+                                merged_p["download_urls"].append(pu)
+                        chosen["patch"] = merged_p
     elif gh_info:
         chosen = gh_info
     elif man_info:
@@ -242,11 +350,106 @@ def build_download_candidates(info: dict) -> list[tuple[str, str]]:
     return direct_non_gh + direct_gh + proxied_gh
 
 
-def validate_portable_zip(zip_path: Path) -> str:
-    """Validate zip integrity, reject path traversal, and verify TDE.exe + _internal layout.
+def select_download_plan(info: dict, install_dir: Path | None = None) -> dict:
+    """Choose fast incremental patch (~8 MB) when local `_internal` ABI matches, else full portable zip."""
+    patch = info.get("patch") if isinstance(info, dict) else None
+    if (
+        isinstance(patch, dict)
+        and patch.get("download_urls")
+        and patch.get("runtime_hash")
+        and patch.get("sha256")
+        and install_dir is not None
+    ):
+        local_hash = compute_runtime_fingerprint(Path(install_dir))
+        if local_hash and local_hash == str(patch["runtime_hash"]).strip().lower():
+            patch_dl_info = {
+                "tag": info.get("tag"),
+                "version": info.get("version"),
+                "size": int(patch.get("size") or 0),
+                "sha256": str(patch["sha256"]).strip().lower(),
+                "download_urls": list(patch["download_urls"]),
+            }
+            return {
+                "kind": "patch",
+                "patch_mode": True,
+                "info": patch_dl_info,
+                "size": patch_dl_info["size"],
+                "min_bytes": DEFAULT_MIN_PATCH_BYTES,
+            }
+    return {
+        "kind": "full",
+        "patch_mode": False,
+        "info": dict(info) if isinstance(info, dict) else {},
+        "size": int((info or {}).get("size") or 0),
+        "min_bytes": DEFAULT_MIN_ZIP_BYTES,
+    }
 
-    Returns the top-level prefix inside the archive (``'TDE'`` or ``''``).
-    """
+
+def _probe_download_candidate(
+    label: str,
+    url: str,
+    *,
+    timeout: float = 2.6,
+    probe_bytes: int = 65536,
+) -> tuple[bool, float, str, str]:
+    """Probe a candidate URL with a tiny ranged GET (64 KB) to measure live throughput & reachability."""
+    t0 = time.monotonic()
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": f"TDE/{APP_VERSION}",
+                "Range": f"bytes=0-{probe_bytes - 1}",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200) or 200
+            if status >= 400:
+                return False, 0.0, label, url
+            ctype = str(resp.headers.get("Content-Type") or "").lower()
+            if "text/html" in ctype:
+                return False, 0.0, label, url
+            data = resp.read(probe_bytes)
+            if not data or data[:2] != b"PK":
+                return False, 0.0, label, url
+            elapsed = max(0.02, time.monotonic() - t0)
+            return True, len(data) / elapsed, label, url
+    except Exception:
+        return False, 0.0, label, url
+
+
+def rank_download_candidates(
+    candidates: list[tuple[str, str]],
+    *,
+    probe_timeout: float = 2.6,
+    probe_bytes: int = 65536,
+) -> list[tuple[str, str]]:
+    """Concurrently race all download nodes and sort fastest reachable mirrors first."""
+    if len(candidates) <= 1:
+        return list(candidates)
+    fast: list[tuple[float, int, str, str]] = []
+    rest: list[tuple[int, str, str]] = []
+    with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+        fut_map = {
+            pool.submit(_probe_download_candidate, lbl, u, timeout=probe_timeout, probe_bytes=probe_bytes): (idx, lbl, u)
+            for idx, (lbl, u) in enumerate(candidates)
+        }
+        for fut in as_completed(fut_map):
+            idx, lbl, u = fut_map[fut]
+            try:
+                ok, bps, _, _ = fut.result()
+            except Exception:
+                ok, bps = False, 0.0
+            if ok:
+                fast.append((bps, idx, lbl, u))
+            else:
+                rest.append((idx, lbl, u))
+    fast.sort(key=lambda row: (-row[0], row[1]))
+    rest.sort(key=lambda row: row[0])
+    return [(lbl, u) for _, _, lbl, u in fast] + [(lbl, u) for _, lbl, u in rest]
+
+
+def _check_zip_common(zip_path: Path) -> set[str]:
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
             bad = zf.testzip()
@@ -270,12 +473,27 @@ def validate_portable_zip(zip_path: Path) -> str:
         if any(p == ".." for p in parts):
             raise UpdateError(f"更新包包含非法路径跳转：{raw_name}")
         norm_names.add("/".join(parts))
+    return norm_names
 
+
+def validate_portable_zip(zip_path: Path) -> str:
+    """Validate full portable zip integrity, reject path traversal, and verify TDE.exe + _internal layout."""
+    norm_names = _check_zip_common(zip_path)
     if "TDE/TDE.exe" in norm_names and any(n.startswith("TDE/_internal/") for n in norm_names):
         return "TDE"
     if "TDE.exe" in norm_names and any(n.startswith("_internal/") for n in norm_names):
         return ""
     raise UpdateError("更新包结构不完整（缺少 TDE.exe 或 _internal 运行库）")
+
+
+def validate_patch_zip(zip_path: Path) -> str:
+    """Validate incremental patch zip integrity, reject path traversal, and verify TDE.exe is present."""
+    norm_names = _check_zip_common(zip_path)
+    if "TDE/TDE.exe" in norm_names:
+        return "TDE"
+    if "TDE.exe" in norm_names:
+        return ""
+    raise UpdateError("增量补丁包结构不完整（缺少 TDE.exe）")
 
 
 def compute_file_sha256(path: Path) -> str:
@@ -297,24 +515,32 @@ def download_release_zip(
     cancel_event=None,
     timeout: float = 18.0,
     min_bytes: int = DEFAULT_MIN_ZIP_BYTES,
+    patch_mode: bool = False,
+    race: bool = True,
+    min_speed_bps: float = DEFAULT_MIN_SPEED_BPS,
+    slow_check_after: float = 6.0,
 ) -> dict:
-    """Download & verify portable zip across candidate mirrors with progress callbacks.
-
-    ``progress_cb(downloaded_bytes, total_bytes, speed_bps, status_text)`` is called periodically.
-    """
+    """Download & verify portable or patch zip with concurrent node racing & low-speed auto-failover."""
     candidates = build_download_candidates(info)
     if not candidates:
-        raise UpdateError("该版本未提供可直接下载的便携版压缩包地址")
+        raise UpdateError("该版本未提供可直接下载的更新包地址")
 
     expected_sha = str(info.get("sha256") or "").strip().lower()
     expected_size = int(info.get("size") or 0)
+    if race and len(candidates) >= 2:
+        if progress_cb:
+            progress_cb(0, expected_size, 0.0, "正在并发测速选择最快下载节点...")
+        candidates = rank_download_candidates(candidates)
+
     dest_zip.parent.mkdir(parents=True, exist_ok=True)
     part_path = dest_zip.with_name(dest_zip.name + ".part")
 
     errors: list[str] = []
-    for label, url in candidates:
+    total_cands = len(candidates)
+    for cand_idx, (label, url) in enumerate(candidates):
         if cancel_event is not None and cancel_event.is_set():
             raise UpdateCancelledError("已取消下载")
+        has_fallback = (cand_idx < total_cands - 1)
         if progress_cb:
             progress_cb(0, expected_size, 0.0, f"正在连接 {label}...")
         try:
@@ -338,9 +564,22 @@ def download_release_zip(
                         hasher.update(chunk)
                         downloaded += len(chunk)
                         now_t = time.monotonic()
+                        elapsed = max(0.05, now_t - t0)
+                        avg_spd = downloaded / elapsed
+                        # Low-speed failover: abandon sluggish mirrors (<150 KB/s after 6s) when backup nodes remain.
+                        if (
+                            has_fallback
+                            and min_speed_bps > 0
+                            and elapsed >= slow_check_after
+                            and avg_spd < min_speed_bps
+                            and (not total or downloaded < total * 0.75)
+                        ):
+                            kb_s = avg_spd / 1024.0
+                            if progress_cb:
+                                progress_cb(0, expected_size, 0.0, f"{label} 较慢（{kb_s:.0f} KB/s），自动切换下一个节点...")
+                            raise UpdateError(f"下载过慢（{kb_s:.0f} KB/s）")
                         if progress_cb and (now_t - last_emit >= 0.12 or (total and downloaded >= total)):
-                            elapsed = max(0.05, now_t - t0)
-                            progress_cb(downloaded, total, downloaded / elapsed, f"正在从 {label} 下载...")
+                            progress_cb(downloaded, total, avg_spd, f"正在从 {label} 下载...")
                             last_emit = now_t
 
             if downloaded < min_bytes:
@@ -352,7 +591,7 @@ def download_release_zip(
 
             if progress_cb:
                 progress_cb(downloaded, max(total, downloaded), 0.0, "正在校验压缩包完整性...")
-            root_prefix = validate_portable_zip(part_path)
+            root_prefix = validate_patch_zip(part_path) if patch_mode else validate_portable_zip(part_path)
 
             if dest_zip.exists():
                 dest_zip.unlink()
@@ -363,6 +602,7 @@ def download_release_zip(
                 "size": downloaded,
                 "source": label,
                 "root_prefix": root_prefix,
+                "patch_mode": patch_mode,
             }
         except UpdateCancelledError:
             if part_path.exists():
@@ -405,19 +645,15 @@ def stage_and_build_updater_script(
     pid: int | None = None,
     staging_root: Path | None = None,
     launch_exe: bool = True,
+    patch_mode: bool = False,
 ) -> dict:
-    """Safely extract zip to staging and generate a UTF-8 Windows PowerShell self-update script.
-
-    The script waits for ``pid`` to exit, updates ``TDE.exe``, mirrors ``_internal``,
-    merges ``data`` while excluding ``data/config``, ``data/logs``, and ``data/recaps``,
-    and relaunches ``TDE.exe``. Handles Chinese and space-containing paths cleanly.
-    """
+    """Safely extract full or incremental patch zip to staging and generate a UTF-8 PowerShell self-update script."""
     install_dir = Path(install_dir).resolve()
     if not install_dir.is_dir():
         raise UpdateError(f"目标安装目录不存在：{install_dir}")
     _check_dir_writable(install_dir)
 
-    root_prefix = validate_portable_zip(zip_path)
+    root_prefix = validate_patch_zip(zip_path) if patch_mode else validate_portable_zip(zip_path)
     base_tmp = Path(staging_root) if staging_root is not None else (Path(tempfile.gettempdir()) / "tde_update")
     run_id = uuid.uuid4().hex[:10]
     staging_dir = base_tmp / f"staging_{run_id}"
@@ -441,6 +677,46 @@ def stage_and_build_updater_script(
         else ""
     )
 
+    if patch_mode:
+        internal_block = (
+            "    # 1. Incremental patch: update ONLY _internal\\tft_assistant\\assets (preserve 145 MB runtime intact!)\r\n"
+            "    $SrcAssets = Join-Path $Src '_internal\\tft_assistant\\assets'\r\n"
+            "    $DstAssets = Join-Path $Dst '_internal\\tft_assistant\\assets'\r\n"
+            "    if (Test-Path $SrcAssets) {\r\n"
+            "        if (Test-Path $DstAssets) { Remove-Item -LiteralPath $DstAssets -Recurse -Force }\r\n"
+            "        $DstParent = Split-Path -Parent $DstAssets\r\n"
+            "        if (-not (Test-Path $DstParent)) { New-Item -ItemType Directory -Path $DstParent -Force | Out-Null }\r\n"
+            "        Copy-Item -LiteralPath $SrcAssets -Destination $DstAssets -Recurse -Force\r\n"
+            "        Log 'Patched _internal\\tft_assistant\\assets OK'\r\n"
+            "    }\r\n"
+        )
+    else:
+        internal_block = (
+            "    # 1. Replace _internal safely via atomic rename-aside + copy (never nests _internal\\_internal)\r\n"
+            "    $SrcInt = Join-Path $Src '_internal'\r\n"
+            "    $DstInt = Join-Path $Dst '_internal'\r\n"
+            "    $OldInt = Join-Path $Dst (\"_internal.old_\" + $RunId)\r\n"
+            "    if (Test-Path $SrcInt) {\r\n"
+            "        if (Test-Path $DstInt) {\r\n"
+            "            $moved = $false\r\n"
+            "            for ($r = 0; $r -lt 12; $r++) {\r\n"
+            "                try { Move-Item -LiteralPath $DstInt -Destination $OldInt -Force; $moved = $true; break }\r\n"
+            "                catch { Start-Sleep -Milliseconds 400 }\r\n"
+            "            }\r\n"
+            "            if (-not $moved) {\r\n"
+            "                for ($r = 0; $r -lt 8; $r++) {\r\n"
+            "                    try { Remove-Item -LiteralPath $DstInt -Recurse -Force; break }\r\n"
+            "                    catch { Start-Sleep -Milliseconds 400 }\r\n"
+            "                }\r\n"
+            "            }\r\n"
+            "        }\r\n"
+            "        Copy-Item -LiteralPath $SrcInt -Destination $DstInt -Recurse -Force\r\n"
+            "        if (Test-Path $OldInt) { Remove-Item -LiteralPath $OldInt -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
+            "        Log 'Replaced _internal OK'\r\n"
+            "    }\r\n"
+        )
+
+    mode_lbl = "patch" if patch_mode else "full"
     script_body = (
         "$ErrorActionPreference = 'Stop'\r\n"
         f"$Src = {_ps_single_quote(str(payload_dir))}\r\n"
@@ -459,34 +735,13 @@ def stage_and_build_updater_script(
         "    } catch {}\r\n"
         "}\r\n"
         "try {\r\n"
-        "    Log \"Updater started wait_pid=$WaitPid dst=$Dst\"\r\n"
+        f"    Log \"Updater started mode={mode_lbl} wait_pid=$WaitPid dst=$Dst\"\r\n"
         "    for ($i = 0; $i -lt 50; $i++) {\r\n"
         "        if (-not (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue)) { break }\r\n"
         "        Start-Sleep -Milliseconds 300\r\n"
         "    }\r\n"
         "    Start-Sleep -Milliseconds 350\r\n"
-        "    # 1. Replace _internal safely via atomic rename-aside + copy (never nests _internal\\_internal)\r\n"
-        "    $SrcInt = Join-Path $Src '_internal'\r\n"
-        "    $DstInt = Join-Path $Dst '_internal'\r\n"
-        "    $OldInt = Join-Path $Dst (\"_internal.old_\" + $RunId)\r\n"
-        "    if (Test-Path $SrcInt) {\r\n"
-        "        if (Test-Path $DstInt) {\r\n"
-        "            $moved = $false\r\n"
-        "            for ($r = 0; $r -lt 12; $r++) {\r\n"
-        "                try { Move-Item -LiteralPath $DstInt -Destination $OldInt -Force; $moved = $true; break }\r\n"
-        "                catch { Start-Sleep -Milliseconds 400 }\r\n"
-        "            }\r\n"
-        "            if (-not $moved) {\r\n"
-        "                for ($r = 0; $r -lt 8; $r++) {\r\n"
-        "                    try { Remove-Item -LiteralPath $DstInt -Recurse -Force; break }\r\n"
-        "                    catch { Start-Sleep -Milliseconds 400 }\r\n"
-        "                }\r\n"
-        "            }\r\n"
-        "        }\r\n"
-        "        Copy-Item -LiteralPath $SrcInt -Destination $DstInt -Recurse -Force\r\n"
-        "        if (Test-Path $OldInt) { Remove-Item -LiteralPath $OldInt -Recurse -Force -ErrorAction SilentlyContinue }\r\n"
-        "        Log 'Replaced _internal OK'\r\n"
-        "    }\r\n"
+        f"{internal_block}"
         "    # 2. Merge data directory while strictly preserving user config/logs/recaps\r\n"
         "    $SrcData = Join-Path $Src 'data'\r\n"
         "    $DstData = Join-Path $Dst 'data'\r\n"
@@ -532,6 +787,7 @@ def stage_and_build_updater_script(
         "script_path": script_path,
         "payload_dir": payload_dir,
         "staging_dir": staging_dir,
+        "patch_mode": patch_mode,
     }
 
 

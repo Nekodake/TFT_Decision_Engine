@@ -18,6 +18,7 @@ from tft_assistant import APP_VERSION, GITHUB_REPO
 from tft_assistant.augment_pillar import augment_icon_directory
 from tft_assistant.data import DATA, DataStore
 from tft_assistant.unit_identity import reference_directory
+from tft_assistant.updater import PATCH_ASSET_NAME, compute_runtime_fingerprint
 from tft_assistant.visual_attributes import item_directory
 
 
@@ -107,8 +108,9 @@ def main() -> int:
         shutil.rmtree(logs_dir)
     print("Smoke test PASSED!")
 
-    # 4. Pack dist/TDE -> dist/TDE_Win64_Portable.zip
-    print(f"[4/4] Creating {zip_path} ...")
+    # 4. Pack dist/TDE -> dist/TDE_Win64_Portable.zip AND lightweight incremental dist/TDE_Patch.zip
+    runtime_hash = compute_runtime_fingerprint(app_dir)
+    print(f"[4/5] Creating full portable zip {zip_path} (runtime_hash={runtime_hash}) ...")
     if zip_path.exists():
         zip_path.unlink()
     file_count = 0
@@ -123,6 +125,30 @@ def main() -> int:
     digest = _sha256_file(zip_path)
     print(f"DONE! Packed {file_count} files -> {zip_path} ({size_mb:.2f} MB)")
     print(f"      Version: v{APP_VERSION}  |  SHA-256: {digest}")
+
+    # 5. Pack lightweight incremental patch (~8 MB: TDE.exe + _internal/tft_assistant/assets + docs)
+    patch_path = dist_dir / PATCH_ASSET_NAME
+    print(f"[5/5] Creating lightweight incremental patch {patch_path} ...")
+    if patch_path.exists():
+        patch_path.unlink()
+    patch_count = 0
+    with zipfile.ZipFile(patch_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for top_name in ("TDE.exe", "README.md", "USER_GUIDE.md", "LICENSE"):
+            fp = app_dir / top_name
+            if fp.is_file():
+                zf.write(fp, (Path("TDE") / top_name).as_posix())
+                patch_count += 1
+        assets_dir = app_dir / "_internal" / "tft_assistant" / "assets"
+        if assets_dir.is_dir():
+            for fp in sorted(assets_dir.rglob("*")):
+                if fp.is_file():
+                    arcname = Path("TDE") / fp.relative_to(app_dir)
+                    zf.write(fp, arcname.as_posix())
+                    patch_count += 1
+    patch_size = patch_path.stat().st_size
+    patch_sha = _sha256_file(patch_path)
+    print(f"DONE! Packed {patch_count} files -> {patch_path} ({patch_size / (1024 * 1024):.2f} MB)")
+    print(f"      Patch SHA-256: {patch_sha}  |  runtime_hash: {runtime_hash}")
 
     if args.write_manifest:
         manifest_path = ROOT / "latest_release.json"
@@ -149,6 +175,15 @@ def main() -> int:
             "download_urls": [
                 f"https://github.com/{GITHUB_REPO}/releases/download/{tag}/TDE_Win64_Portable.zip",
             ],
+            "patch": {
+                "filename": PATCH_ASSET_NAME,
+                "runtime_hash": runtime_hash,
+                "size": patch_size,
+                "sha256": patch_sha,
+                "download_urls": [
+                    f"https://github.com/{GITHUB_REPO}/releases/download/{tag}/{PATCH_ASSET_NAME}",
+                ],
+            },
             "notes": notes,
         }
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
