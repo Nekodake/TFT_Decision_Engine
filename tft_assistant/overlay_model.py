@@ -2745,6 +2745,20 @@ def build_late_cap_and_emblem_hint(details, units, early_board, carry_id, tank_i
         champs_e = mech_e.get("champions") or {}
         traits_e = mech_e.get("traits") or {}
         tname_to_id = {str(v.get("name") or ""): k for k, v in traits_e.items() if v.get("name")}
+        # Always include a carry-preferred headline vertical emblem (e.g. K/DA Emblem for K/DA Seraphine)
+        # even when live MetaTFT conditional items fluctuate and only list a secondary tank emblem.
+        headline_tid = next(
+            (
+                tid for tname, tid in tname_to_id.items()
+                if tid in _CARRY_PREFERRED_EMBLEMS and tname
+                and (tname in comp_title or (top_traits and tname == top_traits[0]))
+            ),
+            None,
+        )
+        if headline_tid and carry_id and headline_tid not in set((champs_e.get(carry_id) or {}).get("traits") or ()):
+            hl_name = f"{(traits_e.get(headline_tid) or {}).get('name', '')}纹章"
+            if hl_name != "纹章" and hl_name not in emblem_names:
+                emblem_names.insert(0, hl_name)
         if emblem_names:
             def _strip_emb_suffix(nm):
                 s = str(nm or "").strip()
