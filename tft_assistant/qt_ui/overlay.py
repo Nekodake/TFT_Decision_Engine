@@ -1618,166 +1618,170 @@ class QtAdviceOverlay(QWidget):
         self.text = None
         signature = payload.get("signature")
         if signature != self.structured_signature:
-            # Always clear pending/hovered card refs before destroying child cards so _hover_timer never fires on deleted C++ widgets.
-            self._hover_timer.stop()
-            self._pending_hover = None
-            self._hovered_card = None
-            if not self.detail_pinned:
-                self._hide_popup_now()
-            self.structured_signature = signature
-            _clear_layout(self.structured_layout)
-            mode = payload.get("mode", "comps")
-            if mode == "augments":
-                aug_bar = QHBoxLayout()
-                aug_bar.setSpacing(6)
-                tl = QLabel(payload.get("target_line") or "海克斯三选一推荐")
-                tl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
-                aug_bar.addWidget(tl, 1)
-                if self.on_exit_augment:
-                    aug_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出海克斯界面，回到当前盘面阵容推荐"))
-                self.structured_layout.addLayout(aug_bar)
-                for idx, item in enumerate(payload.get("items", [])[:3], 1):
-                    self._add_augment_card(item, idx)
-            elif mode == "artifacts":
-                art_bar = QHBoxLayout()
-                art_bar.setSpacing(6)
-                tl = QLabel(payload.get("target_line") or "奥恩神器四选一推荐")
-                tl.setStyleSheet("color: #FFD18A; font-size: 11px; font-weight: 700;")
-                art_bar.addWidget(tl, 1)
-                if self.on_exit_augment:
-                    art_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出神器界面，回到当前盘面阵容推荐"))
-                self.structured_layout.addLayout(art_bar)
-                for idx, item in enumerate(payload.get("items", [])[:4], 1):
-                    self._add_artifact_card(item, idx)
-            elif mode == "locked":
-                self._add_locked_card(payload)
-                self._add_owned_augments_row(payload)
-            else:
-                if payload.get("has_target") and self.on_toggle_list:
-                    bar = QHBoxLayout()
-                    lbl = QLabel("当前预览 Top 3 推荐")
-                    lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                    bar.addWidget(lbl, 1)
-                    bar.addWidget(_mini_btn("返回锁阵专注", lambda: self.on_toggle_list(False), active=True))
-                    self.structured_layout.addLayout(bar)
-                elif payload.get("is_stage1") and not payload.get("stage1_compact") and self.on_toggle_list:
-                    bar = QHBoxLayout()
-                    lbl = QLabel("一阶段参考方向预览")
-                    lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                    bar.addWidget(lbl, 1)
-                    bar.addWidget(_mini_btn("返回极简", lambda: self.on_toggle_list(False), active=True))
-                    self.structured_layout.addLayout(bar)
-                if payload.get("opener_banner"):
-                    banner = QLabel(payload["opener_banner"])
-                    banner.setWordWrap(True)
-                    banner.setStyleSheet(
-                        f"background: {BG_HEX}; color: {GOLD_BRIGHT_HEX}; "
-                        f"border: 1px solid {GOLD_DIM_HEX}; border-left: 3px solid {GOLD_HEX}; "
-                        "border-radius: 7px; padding: 4px 8px; font-size: 10.5px; font-weight: 700;"
-                    )
-                    self.structured_layout.addWidget(banner)
-                bought_badges = payload.get("opener_bought_badges") or []
-                if bought_badges:
-                    brow = QHBoxLayout()
-                    brow.setSpacing(4)
-                    bl = QLabel("已购：")
-                    bl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                    brow.addWidget(bl)
-                    for b in bought_badges[:5]:
-                        pix = self.icon_cache.get(b["id"], 16, item=False, radius=4)
-                        brow.addWidget(_BoughtUnitChip(
-                            b["id"], b["name"], b["count"], pix,
-                            on_adjust=self.on_adjust_stage1_bought,
-                        ))
-                    brow.addStretch(1)
-                    self.structured_layout.addLayout(brow)
-                if payload.get("emblem_line"):
-                    em = QLabel("✦ " + payload["emblem_line"])
-                    em.setWordWrap(True)
-                    em.setStyleSheet(
-                        "background: rgba(186, 134, 252, 0.16); color: #E2C6FF; "
-                        "border: 1px solid rgba(186, 134, 252, 0.45); border-radius: 7px; "
-                        "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                    )
-                    self.structured_layout.addWidget(em)
-                if payload.get("artifact_line"):
-                    ar = QLabel("✦ " + payload["artifact_line"])
-                    ar.setWordWrap(True)
-                    ar.setStyleSheet(
-                        "background: rgba(255, 179, 71, 0.16); color: #FFD18A; "
-                        "border: 1px solid rgba(255, 179, 71, 0.55); border-radius: 7px; "
-                        "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                    )
-                    self.structured_layout.addWidget(ar)
-                items = payload.get("items", [])
-                if payload.get("stage1_compact"):
-                    if payload.get("stage1_preview_line"):
-                        prow = QHBoxLayout()
-                        prow.setSpacing(5)
-                        pl = QLabel(payload["stage1_preview_line"])
-                        pl.setWordWrap(True)
-                        pl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                        prow.addWidget(pl, 1)
-                        if self.on_toggle_list:
-                            prow.addWidget(_mini_btn(
-                                "看阵容",
-                                lambda: self.on_toggle_list(True),
-                                tooltip="提前展开 Top 3 阵容推荐",
-                            ))
-                        self.structured_layout.addLayout(prow)
-                elif not items:
-                    empty = QLabel("等待识别更多盘面线索…")
-                    empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px; padding: 10px 0;")
-                    self.structured_layout.addWidget(empty)
+            self.setUpdatesEnabled(False)
+            try:
+                # Always clear pending/hovered card refs before destroying child cards so _hover_timer never fires on deleted C++ widgets.
+                self._hover_timer.stop()
+                self._pending_hover = None
+                self._hovered_card = None
+                if not self.detail_pinned:
+                    self._hide_popup_now()
+                self.structured_signature = signature
+                _clear_layout(self.structured_layout)
+                mode = payload.get("mode", "comps")
+                if mode == "augments":
+                    aug_bar = QHBoxLayout()
+                    aug_bar.setSpacing(6)
+                    tl = QLabel(payload.get("target_line") or "海克斯三选一推荐")
+                    tl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
+                    aug_bar.addWidget(tl, 1)
+                    if self.on_exit_augment:
+                        aug_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出海克斯界面，回到当前盘面阵容推荐"))
+                    self.structured_layout.addLayout(aug_bar)
+                    for idx, item in enumerate(payload.get("items", [])[:3], 1):
+                        self._add_augment_card(item, idx)
+                elif mode == "artifacts":
+                    art_bar = QHBoxLayout()
+                    art_bar.setSpacing(6)
+                    tl = QLabel(payload.get("target_line") or "奥恩神器四选一推荐")
+                    tl.setStyleSheet("color: #FFD18A; font-size: 11px; font-weight: 700;")
+                    art_bar.addWidget(tl, 1)
+                    if self.on_exit_augment:
+                        art_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出神器界面，回到当前盘面阵容推荐"))
+                    self.structured_layout.addLayout(art_bar)
+                    for idx, item in enumerate(payload.get("items", [])[:4], 1):
+                        self._add_artifact_card(item, idx)
+                elif mode == "locked":
+                    self._add_locked_card(payload)
+                    self._add_owned_augments_row(payload)
                 else:
-                    for idx, item in enumerate(items[:3], 1):
-                        self._add_comp_card(item, idx)
-                if payload.get("excluded_count") and self.on_clear_excluded:
-                    ex_bar = QHBoxLayout()
-                    el = QLabel(f"已避开 {payload['excluded_count']} 套同行阵容")
-                    el.setStyleSheet(f"color: {WARN_HEX}; font-size: 10px; font-weight: 700;")
-                    ex_bar.addWidget(el, 1)
-                    ex_bar.addWidget(_mini_btn("全部恢复", self.on_clear_excluded))
-                    self.structured_layout.addLayout(ex_bar)
-                if payload.get("craft_line"):
-                    cl = QLabel("◆ " + payload["craft_line"])
-                    cl.setWordWrap(True)
-                    cl.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700;")
-                    self.structured_layout.addWidget(cl)
-                if payload.get("slam_line"):
-                    sl = QLabel("◆ " + payload["slam_line"])
-                    sl.setWordWrap(True)
-                    sl.setStyleSheet(f"background: rgba(72, 199, 142, 0.11); color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 10px; font-weight: 700;")
-                    self.structured_layout.addWidget(sl)
-                if payload.get("carousel_line"):
-                    cr = QLabel(payload["carousel_line"])
-                    cr.setStyleSheet(f"background: rgba(255, 255, 255, 0.045); color: {GOLD_BRIGHT_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
-                    self.structured_layout.addWidget(cr)
-                if payload.get("reforge_line"):
-                    rf = QLabel("↻ " + payload["reforge_line"])
-                    rf.setWordWrap(True)
-                    rf.setStyleSheet(
-                        "background: rgba(92, 200, 255, 0.12); color: #7ED8FF; "
-                        "border: 1px solid rgba(92, 200, 255, 0.35); border-radius: 8px; "
-                        "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                    )
-                    self.structured_layout.addWidget(rf)
-                if payload.get("shop_line"):
-                    sh = QLabel(payload["shop_line"])
-                    sh.setWordWrap(True)
-                    sh.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
-                    self.structured_layout.addWidget(sh)
-                self._add_owned_augments_row(payload)
-            if payload.get("footer"):
-                ft = QLabel(payload["footer"])
-                ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                self.structured_layout.addWidget(ft)
-            self._apply_collapse_layout()
-            if self.detail_pinned and show:
-                refreshed = self._find_updated_detail(payload)
-                if refreshed:
-                    self._active_detail = refreshed
-                    self.detail_popup.show_for(None, self, refreshed, self._catalog, pinned=True)
+                    if payload.get("has_target") and self.on_toggle_list:
+                        bar = QHBoxLayout()
+                        lbl = QLabel("当前预览 Top 3 推荐")
+                        lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                        bar.addWidget(lbl, 1)
+                        bar.addWidget(_mini_btn("返回锁阵专注", lambda: self.on_toggle_list(False), active=True))
+                        self.structured_layout.addLayout(bar)
+                    elif payload.get("is_stage1") and not payload.get("stage1_compact") and self.on_toggle_list:
+                        bar = QHBoxLayout()
+                        lbl = QLabel("一阶段参考方向预览")
+                        lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                        bar.addWidget(lbl, 1)
+                        bar.addWidget(_mini_btn("返回极简", lambda: self.on_toggle_list(False), active=True))
+                        self.structured_layout.addLayout(bar)
+                    if payload.get("opener_banner"):
+                        banner = QLabel(payload["opener_banner"])
+                        banner.setWordWrap(True)
+                        banner.setStyleSheet(
+                            f"background: {BG_HEX}; color: {GOLD_BRIGHT_HEX}; "
+                            f"border: 1px solid {GOLD_DIM_HEX}; border-left: 3px solid {GOLD_HEX}; "
+                            "border-radius: 7px; padding: 4px 8px; font-size: 10.5px; font-weight: 700;"
+                        )
+                        self.structured_layout.addWidget(banner)
+                    bought_badges = payload.get("opener_bought_badges") or []
+                    if bought_badges:
+                        brow = QHBoxLayout()
+                        brow.setSpacing(4)
+                        bl = QLabel("已购：")
+                        bl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                        brow.addWidget(bl)
+                        for b in bought_badges[:5]:
+                            pix = self.icon_cache.get(b["id"], 16, item=False, radius=4)
+                            brow.addWidget(_BoughtUnitChip(
+                                b["id"], b["name"], b["count"], pix,
+                                on_adjust=self.on_adjust_stage1_bought,
+                            ))
+                        brow.addStretch(1)
+                        self.structured_layout.addLayout(brow)
+                    if payload.get("emblem_line"):
+                        em = QLabel("✦ " + payload["emblem_line"])
+                        em.setWordWrap(True)
+                        em.setStyleSheet(
+                            "background: rgba(186, 134, 252, 0.16); color: #E2C6FF; "
+                            "border: 1px solid rgba(186, 134, 252, 0.45); border-radius: 7px; "
+                            "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                        )
+                        self.structured_layout.addWidget(em)
+                    if payload.get("artifact_line"):
+                        ar = QLabel("✦ " + payload["artifact_line"])
+                        ar.setWordWrap(True)
+                        ar.setStyleSheet(
+                            "background: rgba(255, 179, 71, 0.16); color: #FFD18A; "
+                            "border: 1px solid rgba(255, 179, 71, 0.55); border-radius: 7px; "
+                            "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                        )
+                        self.structured_layout.addWidget(ar)
+                    items = payload.get("items", [])
+                    if payload.get("stage1_compact"):
+                        if payload.get("stage1_preview_line"):
+                            prow = QHBoxLayout()
+                            prow.setSpacing(5)
+                            pl = QLabel(payload["stage1_preview_line"])
+                            pl.setWordWrap(True)
+                            pl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                            prow.addWidget(pl, 1)
+                            if self.on_toggle_list:
+                                prow.addWidget(_mini_btn(
+                                    "看阵容",
+                                    lambda: self.on_toggle_list(True),
+                                    tooltip="提前展开 Top 3 阵容推荐",
+                                ))
+                            self.structured_layout.addLayout(prow)
+                    elif not items:
+                        empty = QLabel("等待识别更多盘面线索…")
+                        empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px; padding: 10px 0;")
+                        self.structured_layout.addWidget(empty)
+                    else:
+                        for idx, item in enumerate(items[:3], 1):
+                            self._add_comp_card(item, idx)
+                    if payload.get("excluded_count") and self.on_clear_excluded:
+                        ex_bar = QHBoxLayout()
+                        el = QLabel(f"已避开 {payload['excluded_count']} 套同行阵容")
+                        el.setStyleSheet(f"color: {WARN_HEX}; font-size: 10px; font-weight: 700;")
+                        ex_bar.addWidget(el, 1)
+                        ex_bar.addWidget(_mini_btn("全部恢复", self.on_clear_excluded))
+                        self.structured_layout.addLayout(ex_bar)
+                    if payload.get("craft_line"):
+                        cl = QLabel("◆ " + payload["craft_line"])
+                        cl.setWordWrap(True)
+                        cl.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700;")
+                        self.structured_layout.addWidget(cl)
+                    if payload.get("slam_line"):
+                        sl = QLabel("◆ " + payload["slam_line"])
+                        sl.setWordWrap(True)
+                        sl.setStyleSheet(f"background: rgba(72, 199, 142, 0.11); color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 10px; font-weight: 700;")
+                        self.structured_layout.addWidget(sl)
+                    if payload.get("carousel_line"):
+                        cr = QLabel(payload["carousel_line"])
+                        cr.setStyleSheet(f"background: rgba(255, 255, 255, 0.045); color: {GOLD_BRIGHT_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
+                        self.structured_layout.addWidget(cr)
+                    if payload.get("reforge_line"):
+                        rf = QLabel("↻ " + payload["reforge_line"])
+                        rf.setWordWrap(True)
+                        rf.setStyleSheet(
+                            "background: rgba(92, 200, 255, 0.12); color: #7ED8FF; "
+                            "border: 1px solid rgba(92, 200, 255, 0.35); border-radius: 8px; "
+                            "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                        )
+                        self.structured_layout.addWidget(rf)
+                    if payload.get("shop_line"):
+                        sh = QLabel(payload["shop_line"])
+                        sh.setWordWrap(True)
+                        sh.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
+                        self.structured_layout.addWidget(sh)
+                    self._add_owned_augments_row(payload)
+                if payload.get("footer"):
+                    ft = QLabel(payload["footer"])
+                    ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                    self.structured_layout.addWidget(ft)
+                self._apply_collapse_layout()
+                if self.detail_pinned and show:
+                    refreshed = self._find_updated_detail(payload)
+                    if refreshed:
+                        self._active_detail = refreshed
+                        self.detail_popup.show_for(None, self, refreshed, self._catalog, pinned=True)
+            finally:
+                self.setUpdatesEnabled(True)
         self._set_visible(show)
 
     def hide_overlay(self):

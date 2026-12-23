@@ -165,6 +165,47 @@ class EarlyTransitionAndUnlockTests(unittest.TestCase):
                     self.assertEqual(det["related_academy"]["id"], "academy:set-19-ionic-spark")
                     self.assertEqual(len(mb["cells"]), len(det["units"]))
 
+    def test_special_board_tokens_demon_idol_and_beach_pop_props(self):
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.overlay_model import resolve_positioning
+        from tft_assistant.qt_ui.widgets import HexBoardWidget, QtIconCache
+
+        # 1) Academy Draven Kai'Sa & MetaTFT 431022 (3 Rock Demon) both show Infernal Idol at exact Academy hex 17
+        ac_pos = resolve_positioning(self.ac.details("academy:set-19-draven-kaisa"), self.catalog)
+        ac_idol = next((c for c in ac_pos["cells"] if c.get("source_id") == "TFT19_Demonvision_InfernalIdol"), None)
+        self.assertIsNotNone(ac_idol)
+        self.assertEqual(ac_idol["board_index"], 17)
+        self.assertEqual(ac_idol["name"], "恶魔偶像")
+
+        mt_pos = resolve_positioning(self.mt.details("431022"), self.catalog)
+        mt_idol = next((c for c in mt_pos["cells"] if c.get("source_id") == "TFT19_Demonvision_InfernalIdol"), None)
+        self.assertIsNotNone(mt_idol)
+        self.assertEqual(mt_idol["board_index"], 17)
+
+        # 2) Pure 7 Rock Demon comp (431018) keeps Demon Idol but drops Ocean Song Maracas (ocean=0)
+        mt_rock7 = resolve_positioning(self.mt.details("431018"), self.catalog)
+        special_sids = {c.get("source_id") for c in mt_rock7["cells"] if c.get("is_special")}
+        self.assertIn("TFT19_Demonvision_InfernalIdol", special_sids)
+        self.assertNotIn("TFT19_Maracas", special_sids)
+
+        # 3) Ocean Song comp (431006) keeps Maracas/Ukulele
+        mt_ocean = resolve_positioning(self.mt.details("431006"), self.catalog)
+        ocean_sids = {c.get("source_id") for c in mt_ocean["cells"] if c.get("is_special")}
+        self.assertIn("TFT19_Maracas", ocean_sids)
+
+        # 4) HexBoardWidget paints special tokens cleanly in Qt offscreen mode
+        app = QApplication.instance() or QApplication([])
+        ic = QtIconCache()
+        ic.sync(self.catalog)
+        w = HexBoardWidget(mt_pos["cells"], ic, height=160)
+        w.resize(320, 160)
+        pix = w.grab()
+        self.assertFalse(pix.isNull())
+        w.close()
+        app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

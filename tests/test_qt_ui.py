@@ -1778,7 +1778,8 @@ class QtSchemeBTests(unittest.TestCase):
                 continue
             checked += 1
             roster_ids = [u["id"] for u in (details.get("units") or []) if u.get("id") in cat.entities["champions"]]
-            board_ids = [cell["id"] for cell in pos["cells"]]
+            champ_cells = [cell for cell in pos["cells"] if not cell.get("is_special")]
+            board_ids = [cell["id"] for cell in champ_cells]
             board_indices = [cell["board_index"] for cell in pos["cells"]]
             self.assertEqual(
                 set(board_ids), set(roster_ids),

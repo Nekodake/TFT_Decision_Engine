@@ -365,8 +365,13 @@ _TRAD_TO_SIMP = str.maketrans(
 def _resolve_shop_champion(text, catalog):
     if not text:
         return None
-    cleaned = str(text).translate(_TRAD_TO_SIMP)
-    return catalog.resolve(cleaned, "champions")
+    cleaned = str(text).translate(_TRAD_TO_SIMP).strip()
+    hit = catalog.resolve(cleaned, "champions")
+    if hit:
+        return hit
+    stripped = re.sub(r"[\s.·。•…,:;、\-_~]+$", "", cleaned)
+    stripped = re.sub(r"^[\s.·。•…,:;、\-_~]+", "", stripped)
+    return catalog.resolve(stripped, "champions") if stripped else None
 
 
 def _enhance_shop_label(bgr):
@@ -459,7 +464,7 @@ def _text_crops(image, calibration=None, scan_augments=True):
             if _has_bright_text(patch):
                 crops[field] = _extract_title_line(patch)
             cx = aug_centers[idx]
-            p_up = hcrop(cx - 0.155, 0.422 + aug_dy, cx + 0.155, 0.484 + aug_dy)
+            p_up = hcrop(cx - 0.155, 0.402 + aug_dy, cx + 0.155, 0.484 + aug_dy)
             if _has_bright_text(p_up):
                 crops[f"{field}_u"] = _extract_title_line(p_up)
             p_lo = hcrop(cx - 0.155, 0.472 + aug_dy, cx + 0.155, 0.532 + aug_dy)
@@ -649,7 +654,7 @@ class FastBoardScanner:
             if _has_bright_text(patch):
                 crops[field] = _extract_title_line(patch)
             cx = aug_centers[idx]
-            p_up = hcrop(cx - 0.155, 0.422 + aug_dy, cx + 0.155, 0.484 + aug_dy)
+            p_up = hcrop(cx - 0.155, 0.402 + aug_dy, cx + 0.155, 0.484 + aug_dy)
             if _has_bright_text(p_up):
                 crops[f"{field}_u"] = _extract_title_line(p_up)
             p_lo = hcrop(cx - 0.155, 0.472 + aug_dy, cx + 0.155, 0.532 + aug_dy)

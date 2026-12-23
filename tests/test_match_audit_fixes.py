@@ -399,6 +399,61 @@ class MatchAuditRegressionTests(unittest.TestCase):
             ov.close_overlay()
             app.processEvents()
 
+    def test_match7_shop_trailing_dots_and_hover_augment_slot_preservation(self):
+        from tft_assistant.board_scanner import _resolve_shop_champion
+
+        # 1) Trailing punctuation speckles on shop labels must still resolve exact champions
+        self.assertEqual(_resolve_shop_champion("奈德丽.. .", self.catalog), "DA_Nidalee19")
+        self.assertEqual(_resolve_shop_champion("努努和威朗普.·", self.catalog), "DA_Nunu19")
+        self.assertEqual(_resolve_shop_champion("努努和威朗普.", self.catalog), "DA_Nunu19")
+        self.assertEqual(_resolve_shop_champion("泽丽.", self.catalog), "DA_Zeri19")
+        self.assertEqual(_resolve_shop_champion("烈娜塔·戈拉斯克", self.catalog), "DA_RenataGlasc19")
+
+        # 2) Compact augment header avoids clipping '4-2' beside the '刷新中' pill
+        aug_payload = build_overlay_payload(
+            {
+                "stage": "4-2", "level": 7, "gold": 50,
+                "augment_choices": ["DA_GainGold", "DA_DuoQueue", "DA_ArcaneViktory"],
+                "augment_comparison": compare_augments(
+                    self.catalog, ["DA_GainGold", "DA_DuoQueue", "DA_ArcaneViktory"], "4-2", "431007",
+                ),
+            },
+            self.catalog,
+        )
+        self.assertEqual(aug_payload["hud_badge"], "海克斯 4-2")
+
+        # 3) Transient blank slot from hovering an enlarged augment card preserves prior confirmed ID
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication([])
+        win = QtApp(start_hotkeys=False)
+        try:
+            win._apply_board_scan(
+                {
+                    "stage": "4-2", "level": 7, "gold": 60, "traits": [], "equipped_items": [],
+                    "inventory_items": [], "shop_units": [None] * 5, "recap_units": [],
+                    "augment_choices": ["DA_GainGold", "DA_DuoQueue", "DA_ArcaneViktory"],
+                    "elapsed_ms": 10,
+                },
+                self.catalog, restore=False, trigger="auto",
+            )
+            self.assertEqual(win._active_aug_session["choices"], ["DA_GainGold", "DA_DuoQueue", "DA_ArcaneViktory"])
+            # Next scan: slot 3 occluded by hover -> must keep DA_ArcaneViktory instead of reverting to ''
+            win._apply_board_scan(
+                {
+                    "stage": "4-2", "level": 7, "gold": 60, "traits": [], "equipped_items": [],
+                    "inventory_items": [], "shop_units": [None] * 5, "recap_units": [],
+                    "augment_choices": ["DA_GainGold", "DA_DuoQueue", ""],
+                    "elapsed_ms": 10,
+                },
+                self.catalog, restore=False, trigger="auto",
+            )
+            self.assertEqual(win._active_aug_session["choices"], ["DA_GainGold", "DA_DuoQueue", "DA_ArcaneViktory"])
+        finally:
+            win.close()
+            app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -393,7 +393,10 @@ class HexBoardWidget(QWidget):
         pos = event.position()
         for cx, cy, r, unit in self._hex_centers:
             if (pos.x() - cx) ** 2 + (pos.y() - cy) ** 2 <= (r * 0.92) ** 2:
-                label = unit.get("name", "") + (" ★★★（优先追三）" if (unit.get("is_three_star") or unit.get("stars") == 3) else "")
+                if unit.get("is_special"):
+                    label = unit.get("tooltip") or unit.get("name", "")
+                else:
+                    label = unit.get("name", "") + (" ★★★（优先追三）" if (unit.get("is_three_star") or unit.get("stars") == 3) else "")
                 QToolTip.showText(event.globalPosition().toPoint(), label, self)
                 return
         QToolTip.hideText()
@@ -435,7 +438,53 @@ class HexBoardWidget(QWidget):
                 continue
             self._hex_centers.append((cx, y, radius, unit))
 
-            is_star = bool(unit.get("is_three_star") or unit.get("stars") == 3)
+            is_special = bool(unit.get("is_special"))
+            is_star = (not is_special) and bool(unit.get("is_three_star") or unit.get("stars") == 3)
+            if is_special:
+                accent_hex = unit.get("special_accent") or GOLD_BRIGHT_HEX
+                bg_hex = unit.get("special_bg") or "#2B1622"
+                border_color = QColor(accent_hex)
+                inner_r = radius - 1.2
+                inner_poly = QPolygonF([
+                    QPointF(cx + inner_r * math.sin(i * math.pi / 3), y + inner_r * math.cos(i * math.pi / 3))
+                    for i in range(6)
+                ])
+                clip_path = QPainterPath()
+                clip_path.addPolygon(inner_poly)
+                clip_path.closeSubpath()
+
+                painter.save()
+                painter.setClipPath(clip_path)
+                grad = QLinearGradient(cx, y - inner_r, cx, y + inner_r)
+                grad.setColorAt(0.0, QColor(accent_hex).darker(180))
+                grad.setColorAt(1.0, QColor(bg_hex))
+                painter.fillPath(clip_path, QBrush(grad))
+
+                # Small crisp diamond marker near top of hex
+                dm_y = y - radius * 0.42
+                dm_r = max(2.4, radius * 0.14)
+                diamond = QPolygonF([
+                    QPointF(cx, dm_y - dm_r),
+                    QPointF(cx + dm_r, dm_y),
+                    QPointF(cx, dm_y + dm_r),
+                    QPointF(cx - dm_r, dm_y),
+                ])
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(GOLD_BRIGHT_HEX))
+                painter.drawPolygon(diamond)
+
+                short_lbl = str(unit.get("short_label") or unit.get("name") or "")[:2]
+                lbl_rect = QRectF(cx - radius * 0.85, y - radius * 0.18, radius * 1.70, radius * 0.92)
+                painter.setPen(QColor("#FFF8EE"))
+                painter.setFont(qfont(8 if step < 44 else 9, True))
+                painter.drawText(lbl_rect, Qt.AlignmentFlag.AlignCenter, short_lbl)
+                painter.restore()
+
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(border_color, 2.2))
+                painter.drawPolygon(poly)
+                continue
+
             cost_color = QColor(COST_COLORS.get(unit.get("cost"), GOLD_HEX))
             border_color = QColor(GOLD_BRIGHT_HEX) if is_star else cost_color
 

@@ -1718,6 +1718,18 @@ class QtApp(QMainWindow):
             choices = list(stabilized["augment_choices"])
             self._recent_modal_choices.update(c for c in choices if c)
             is_new_sess = (self._active_aug_session is None or self._active_aug_session.get("stage") != stage)
+            # Preserve a previously confirmed slot when hovering a card enlarges/occludes its title
+            # into a transient blank reading (never blocks real rerolls where a new ID or reroll click occurs).
+            if not is_new_sess:
+                prev_choices = list(self._active_aug_session.get("choices") or [])
+                last_rr = float(self._active_aug_session.get("last_reroll_click_ts") or 0.0)
+                if len(prev_choices) == len(choices) and (time.monotonic() - last_rr) > 3.0:
+                    merged_choices = []
+                    for prev_c, cur_c in zip(prev_choices, choices):
+                        merged_choices.append(cur_c or prev_c)
+                    if merged_choices != choices:
+                        choices = merged_choices
+                        stabilized["augment_choices"] = list(choices)
             # If the augment modal re-opens on the SAME stage shortly after an auto-capture, the player had
             # merely clicked "Hide Augments" to inspect the board — roll back that premature capture!
             if is_new_sess and isinstance(self._last_auto_aug_round, dict):

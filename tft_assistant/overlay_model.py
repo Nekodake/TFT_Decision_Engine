@@ -1011,12 +1011,85 @@ def _empirical_champion_coords(catalog):
     return coords
 
 
+SPECIAL_BOARD_TOKENS: dict[str, dict] = {
+    "TFT19_Demonvision_InfernalIdol": {
+        "id": "SPECIAL:TFT19_Demonvision_InfernalIdol",
+        "source_id": "TFT19_Demonvision_InfernalIdol",
+        "name": "恶魔偶像",
+        "short_label": "偶像",
+        "trait_id": "DA_DemonVision19",
+        "trait_name": "摇滚恶魔",
+        "min_trait": 3,
+        "accent": "#F43F5E",
+        "bg": "#3B1320",
+        "tooltip": "恶魔偶像（摇滚恶魔场地道具 · 按攻略格位摆放触发羁绊效果）",
+    },
+    "TFT19_Maracas": {
+        "id": "SPECIAL:TFT19_Maracas",
+        "source_id": "TFT19_Maracas",
+        "name": "海之歌沙锤",
+        "short_label": "沙锤",
+        "trait_id": "DA_OceanSong19",
+        "trait_name": "海之歌",
+        "min_trait": 3,
+        "accent": "#38BDF8",
+        "bg": "#112B3C",
+        "tooltip": "海之歌沙锤（海之歌场地乐器 · 按攻略格位摆放给友军增益）",
+    },
+    "TFT19_Ukelele": {
+        "id": "SPECIAL:TFT19_Ukelele",
+        "source_id": "TFT19_Ukelele",
+        "name": "海之歌尤克里里",
+        "short_label": "琴",
+        "trait_id": "DA_OceanSong19",
+        "trait_name": "海之歌",
+        "min_trait": 3,
+        "accent": "#2DD4BF",
+        "bg": "#103235",
+        "tooltip": "海之歌尤克里里（海之歌场地乐器 · 按攻略格位摆放给友军增益）",
+    },
+}
+
+
+def _special_token_for_cell(cell: dict) -> dict | None:
+    sid = cell.get("source_id")
+    if isinstance(sid, str) and sid in SPECIAL_BOARD_TOKENS:
+        return SPECIAL_BOARD_TOKENS[sid]
+    cid = cell.get("id")
+    if isinstance(cid, str) and cid.startswith("SPECIAL:"):
+        return SPECIAL_BOARD_TOKENS.get(cid[len("SPECIAL:"):])
+    return None
+
+
+def _make_special_cell(tok: dict, row: int, col: int, base: dict | None = None) -> dict:
+    return {
+        **(base or {}),
+        "id": tok["id"],
+        "source_id": tok["source_id"],
+        "name": tok["name"],
+        "short_label": tok["short_label"],
+        "board_index": row * 7 + col,
+        "row": row,
+        "column": col,
+        "is_special": True,
+        "special_accent": tok["accent"],
+        "special_bg": tok["bg"],
+        "tooltip": tok["tooltip"],
+        "trait_id": tok["trait_id"],
+        "min_trait": tok["min_trait"],
+        "is_three_star": False,
+        "stars": 0,
+        "cost": None,
+    }
+
+
 def _reconcile_bridged_cells(cells, details, catalog, target_stars):
     """Sync a bridged Academy board 1-to-1 with MetaTFT's exact roster.
 
-    Keeps every shared champion at its original Academy hex, removes Academy-only
-    extras, and places missing MetaTFT roster units into matching front/back hexes
-    (preferring vacated slots from swapped-out Academy units).
+    Keeps every shared champion at its original Academy hex, preserves trait-active
+    special placeable board tokens (e.g. Demon Idol, Beach Pop Maracas/Ukulele),
+    removes Academy-only extras, and places missing MetaTFT roster units into
+    matching front/back hexes (preferring vacated slots from swapped-out units).
     """
     known_champs = catalog.entities.get("champions") or {}
     roster_ids = []
@@ -1028,6 +1101,12 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
             roster_ids.append(uid)
     if not roster_ids:
         return cells, False
+
+    mech_champs = (load_s19_mechanics() or {}).get("champions") or {}
+    roster_trait_counts: dict[str, int] = {}
+    for uid in roster_ids:
+        for tid in (mech_champs.get(uid) or {}).get("traits") or ():
+            roster_trait_counts[tid] = roster_trait_counts.get(tid, 0) + 1
 
     kept = []
     kept_ids = set()
@@ -1043,6 +1122,16 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
                 row, col = divmod(idx, 7)
             else:
                 continue
+        if cell.get("is_special"):
+            tid = cell.get("trait_id")
+            min_t = int(cell.get("min_trait") or 3)
+            if tid and roster_trait_counts.get(tid, 0) >= min_t and cid not in kept_ids and (row, col) not in occupied:
+                kept.append(cell)
+                kept_ids.add(cid)
+                occupied.add((row, col))
+            else:
+                vacated.append((row, col))
+            continue
         if cid in seen_roster and cid not in kept_ids:
             kept.append(cell)
             kept_ids.add(cid)
@@ -1051,7 +1140,11 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
             vacated.append((row, col))
 
     missing = [uid for uid in roster_ids if uid not in kept_ids]
-    if not missing and len(kept) == len(cells):
+    needs_idol = (
+        roster_trait_counts.get("DA_DemonVision19", 0) >= 3
+        and "SPECIAL:TFT19_Demonvision_InfernalIdol" not in kept_ids
+    )
+    if not missing and not needs_idol and len(kept) == len(cells):
         return kept, False
 
     role_by_uid = {}
@@ -1069,7 +1162,6 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
             items_by_uid[uid] = [it.get("id") for it in row_its[:3] if isinstance(it, dict) and it.get("id")]
 
     emp_coords = _empirical_champion_coords(catalog)
-    mech_champs = (load_s19_mechanics() or {}).get("champions") or {}
 
     def preferred_pos(uid):
         role = role_by_uid.get(uid, "")
@@ -1142,6 +1234,16 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
             "reconciled": True,
         })
 
+    if needs_idol:
+        # Place Infernal Idol in an open center/frontline hex when Rock Demon (>=3) is active without an Academy hex.
+        idol_slot = next(
+            (pos for pos in ((2, 3), (1, 3), (0, 2), (0, 4), (1, 2), (2, 2), (3, 3)) if pos not in occupied),
+            None,
+        ) or pick_slot(1, 3, "front")
+        if idol_slot is not None:
+            occupied.add(idol_slot)
+            placed.append(_make_special_cell(SPECIAL_BOARD_TOKENS["TFT19_Demonvision_InfernalIdol"], idol_slot[0], idol_slot[1]))
+
     placed.sort(key=lambda cell: cell.get("board_index", 0))
     return placed, True
 
@@ -1156,6 +1258,13 @@ def resolve_positioning(details, catalog):
     def enrich(cells):
         enriched = []
         for cell in cells:
+            tok = _special_token_for_cell(cell)
+            if tok is not None:
+                bidx = cell.get("board_index")
+                if type(bidx) is int and 0 <= bidx < 28:
+                    r, c = divmod(bidx, 7)
+                    enriched.append(_make_special_cell(tok, r, c, base=cell))
+                continue
             cid = cell.get("id")
             if not cid or cid not in known_champs:
                 continue
@@ -2918,7 +3027,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
     if aug_comp or raw_aug_choices:
         stage = (aug_comp or {}).get("stage") or scan.get("stage") or None
         stage_lbl = stage or "?"
-        hud_badge = f"海克斯 · {stage_lbl}{stale_tag}"
+        hud_badge = f"海克斯 {stage_lbl}{stale_tag}"
 
         # Only adapt augment scoring to a comp when the player has explicitly locked target_comp.
         # When unlocked, rank purely by general tier, stage/owned-augment balance & special rules (e.g. Solo Leveling).
