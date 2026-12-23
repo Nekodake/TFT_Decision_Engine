@@ -49,16 +49,22 @@ jobs:
           from tft_assistant.augment_pillar import fetch_augment_icons
 
           store = DataStore()
+          base_cat = store.load()
+          cat = base_cat
+          print(f"Loaded repo pack: S{cat.season} patch={cat.patch} ddragon={cat.version}")
           try:
-              cat = store.sync(auto_latest=True)
-              print(f"Synced fresh pack: S{cat.season} patch={cat.patch} ddragon={cat.version}")
+              refreshed = store.refresh_comps(cat)
+              if len(((refreshed.pack.get("raw") or {}).get("items_stats") or {}).get("results") or []) > 0:
+                  cat = refreshed
+                  print(f"Refreshed live comps: S{cat.season} patch={cat.patch} ddragon={cat.version}")
+              else:
+                  print("Live refresh returned empty items_stats; keeping complete bundled repo pack.")
+                  cat = store._publish(base_cat.pack)
           except Exception as err:
-              print(f"Full sync fallback ({err}); using bundled repo pack...")
-              cat = store.load()
-              try:
-                  cat = store.refresh_comps(cat)
-              except Exception as err2:
-                  print(f"Comps refresh skipped ({err2})")
+              print(f"Live comps refresh skipped ({err}); keeping complete bundled repo pack.")
+
+          items_stats_cnt = len(((cat.pack.get("raw") or {}).get("items_stats") or {}).get("results") or [])
+          print(f"Pack stats ready: comps={len(cat.pack.get('comps') or [])}, items_stats={items_stats_cnt}, warnings={cat.pack.get('warnings')}")
 
           c_cnt = fetch_portraits(cat, DATA / "assets" / "champions")
           i_cnt = fetch_items(cat, DATA / "assets" / "items")
