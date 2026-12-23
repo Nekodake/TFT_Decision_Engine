@@ -80,6 +80,25 @@ def api_alias(identifier: str, season: int) -> str:
     return normalized(value)
 
 
+# Non-craftable S19 trait emblems omitted by Riot DataDragon tft-item.json (live in MetaTFT/in-game via Spreading Roots etc.)
+_S19_SUPPLEMENTAL_EMBLEMS: dict[str, dict] = {
+    "DA_Manager19_Emblem": {
+        "id": "DA_Manager19_Emblem",
+        "name": "经纪人纹章",
+        "image": {"full": "da_manager19_emblem.png", "group": "tft-item"},
+        "cdn_url": "https://cdn.metatft.com/file/metatft/items/da_manager19_emblem.png",
+        "_supplemental": True,
+    },
+    "DA_GlitterBomb19_Emblem": {
+        "id": "DA_GlitterBomb19_Emblem",
+        "name": "高能流行纹章",
+        "image": {"full": "da_glitterbomb19_emblem.png", "group": "tft-item"},
+        "cdn_url": "https://cdn.metatft.com/file/metatft/items/da_glitterbomb19_emblem.png",
+        "_supplemental": True,
+    },
+}
+
+
 class Catalog:
     def __init__(self, pack: dict):
         self.pack = pack
@@ -89,6 +108,11 @@ class Catalog:
         self.updated_at = pack["fetched_at"]
         self.snapshot = pack.get("snapshot")
         self.entities = pack["entities"]
+        if self.season == 19 and isinstance(self.entities.get("items"), dict):
+            items_map = self.entities["items"]
+            for eid, einfo in _S19_SUPPLEMENTAL_EMBLEMS.items():
+                if eid not in items_map:
+                    items_map[eid] = dict(einfo)
         self._aliases = {}
         for kind, entries in self.entities.items():
             index = {}
@@ -100,6 +124,16 @@ class Catalog:
             self._aliases[kind] = index
 
     def resolve(self, text: str, kind: str) -> str | None:
+        if kind == "augments" and isinstance(text, str):
+            raw_t = text.strip()
+            m_sid = re.fullmatch(r"SYNTH_GOLD_(\d{1,3})", raw_t)
+            if m_sid:
+                return f"SYNTH_GOLD_{int(m_sid.group(1))}"
+            m_cn = re.fullmatch(r"(?:立刻|立即)?获得\s*(\d{1,3})\s*金币", raw_t)
+            if m_cn:
+                amt = int(m_cn.group(1))
+                if 5 <= amt <= 200:
+                    return f"SYNTH_GOLD_{amt}"
         if text in self.entities[kind]:
             return text
         legacy_season = re.match(r"TFT(\d+)_", text)
@@ -111,6 +145,10 @@ class Catalog:
         return next(iter(found)) if len(found) == 1 else None
 
     def name(self, identifier: str) -> str:
+        if isinstance(identifier, str) and identifier.startswith("SYNTH_GOLD_"):
+            amt = identifier[len("SYNTH_GOLD_"):]
+            if amt.isdigit():
+                return f"获得{amt}金币"
         for entries in self.entities.values():
             if identifier in entries:
                 return entries[identifier]["name"]

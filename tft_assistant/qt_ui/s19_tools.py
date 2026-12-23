@@ -10,8 +10,8 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout,
-    QWidget,
+    QLabel, QLineEdit, QPushButton, QScrollArea, QSplitter, QStackedWidget,
+    QVBoxLayout, QWidget,
 )
 
 from ..s19_mechanics import (
@@ -134,6 +134,8 @@ class QtS19ToolsDialog(QDialog):
         get_collab_state=None,
         on_set_collab_highlight=None,
         on_copy_code=None,
+        get_target_comp=None,
+        on_lock_comp=None,
         initial_tab: str = "smeech",
         parent=None,
     ):
@@ -147,6 +149,11 @@ class QtS19ToolsDialog(QDialog):
         self.get_collab_state = get_collab_state
         self.on_set_collab_highlight = on_set_collab_highlight
         self.on_copy_code = on_copy_code
+        self.get_target_comp = get_target_comp
+        self.on_lock_comp = on_lock_comp
+        self._artifact_role_filter: str = "all"
+        self._selected_artifact_id: str | None = None
+        self._artifact_stats_cache: dict | None = None
 
         # Smeech calculator state
         self.smeech_board: list[str] = []
@@ -172,7 +179,7 @@ class QtS19ToolsDialog(QDialog):
         self._unlock_cost_filter: int | None = None
 
         self.setObjectName("S19ToolsDialog")
-        self.setWindowTitle("S19 赛季机制工具箱 · 史密奇解锁 / 琴女合奏 / 全解锁表")
+        self.setWindowTitle("S19 赛季机制工具箱 · 史密奇解锁 / 琴女合奏 / 全解锁表 / 奥恩神器")
         self.setWindowIcon(app_icon())
         self.resize(1100, 750)
         self.setMinimumSize(960, 640)
@@ -210,8 +217,9 @@ class QtS19ToolsDialog(QDialog):
                 "smeech": "史密奇 9 羁绊计算",
                 "collab": "琴女合奏适配速查",
                 "unlocks": "全 32 解锁条件表",
+                "artifacts": "奥恩神器速查",
             },
-            initial=initial_tab if initial_tab in ("smeech", "collab", "unlocks") else "smeech",
+            initial=initial_tab if initial_tab in ("smeech", "collab", "unlocks", "artifacts") else "smeech",
         )
         self.tab_switch.changed.connect(self._switch_tab)
         hl.addWidget(self.tab_switch)
@@ -228,9 +236,11 @@ class QtS19ToolsDialog(QDialog):
         self.smeech_page = self._build_smeech_page()
         self.collab_page = self._build_collab_page()
         self.unlocks_page = self._build_unlocks_page()
+        self.artifacts_page = self._build_artifacts_page()
         self.stack.addWidget(self.smeech_page)
         self.stack.addWidget(self.collab_page)
         self.stack.addWidget(self.unlocks_page)
+        self.stack.addWidget(self.artifacts_page)
         root.addWidget(self.stack, 1)
 
         apply_dark_titlebar(self)
@@ -239,11 +249,14 @@ class QtS19ToolsDialog(QDialog):
         self._init_smeech_default()
         self._refresh_collab_view()
         self._refresh_unlocks_view()
+        self._refresh_artifacts_view()
         self._switch_tab(self.tab_switch.value())
 
     def _switch_tab(self, key: str):
-        mapping = {"smeech": 0, "collab": 1, "unlocks": 2}
+        mapping = {"smeech": 0, "collab": 1, "unlocks": 2, "artifacts": 3}
         self.stack.setCurrentIndex(mapping.get(key, 0))
+        if key == "artifacts":
+            self._refresh_artifacts_view()
 
     def _copy_code(self, code: str, label: str, btn: QPushButton | None = None):
         if not code:
@@ -1200,3 +1213,358 @@ class QtS19ToolsDialog(QDialog):
 
             self.unlocks_layout.addWidget(card)
         self.unlocks_layout.addStretch(1)
+
+    # =========================================================================
+    # TAB 4: S19 ORNN ARTIFACT TWO-WAY LOOKUP
+    # =========================================================================
+    def _build_artifacts_page(self) -> QWidget:
+        page = QWidget()
+        root = QVBoxLayout(page)
+        root.setContentsMargins(16, 12, 16, 12)
+        root.setSpacing(10)
+
+        # Locked-comp Top Artifacts recommendation strip (auto-populated when target comp is locked)
+        self.art_locked_card = GlassCard(radius=11, clickable=False, tone="gold")
+        self.art_locked_layout = QVBoxLayout(self.art_locked_card)
+        self.art_locked_layout.setContentsMargins(12, 8, 12, 9)
+        self.art_locked_layout.setSpacing(6)
+        self.art_locked_card.hide()
+        root.addWidget(self.art_locked_card)
+
+        # Search + Role filter bar
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self.art_search = QLineEdit()
+        self.art_search.setPlaceholderText("搜索神器名称 / 效果 / 适配英雄（如：枯萎、莫德凯撒、攻速）…")
+        self.art_search.textChanged.connect(lambda _: self._refresh_artifacts_list())
+        bar.addWidget(self.art_search, 1)
+
+        self.art_role_switch = SegmentedSwitch(
+            {
+                "all": "全部 32 件",
+                "carry_ap": "法系",
+                "carry_ad": "物理/攻速",
+                "carry_melee": "近战战士",
+                "tank": "前排坦克",
+            },
+            initial="all",
+        )
+        self.art_role_switch.changed.connect(self._set_artifact_role_filter)
+        bar.addWidget(self.art_role_switch)
+        root.addLayout(bar)
+
+        # Split pane: Left ranked list | Right detailed pairing card
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+
+        left_scroll = QScrollArea()
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        left_inner = QWidget()
+        left_inner.setStyleSheet("background: transparent;")
+        self.art_list_layout = QVBoxLayout(left_inner)
+        self.art_list_layout.setContentsMargins(0, 2, 6, 8)
+        self.art_list_layout.setSpacing(6)
+        left_scroll.setWidget(left_inner)
+
+        right_scroll = QScrollArea()
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        right_inner = QWidget()
+        right_inner.setStyleSheet("background: transparent;")
+        self.art_detail_layout = QVBoxLayout(right_inner)
+        self.art_detail_layout.setContentsMargins(6, 2, 4, 8)
+        self.art_detail_layout.setSpacing(10)
+        right_scroll.setWidget(right_inner)
+
+        splitter.addWidget(left_scroll)
+        splitter.addWidget(right_scroll)
+        splitter.setSizes([450, 580])
+        root.addWidget(splitter, 1)
+        return page
+
+    def _set_artifact_role_filter(self, role_key: str):
+        self._artifact_role_filter = role_key
+        self._refresh_artifacts_list()
+
+    def _get_artifact_stats(self) -> dict:
+        if self._artifact_stats_cache is None and self.catalog:
+            from ..artifacts import artifact_stats_table
+            self._artifact_stats_cache = artifact_stats_table(self.catalog)
+        return self._artifact_stats_cache or {}
+
+    def _refresh_artifacts_view(self):
+        if not self.catalog:
+            return
+        from ..artifacts import best_artifacts_for_comp
+        from ..comp_library import CompLibrary
+
+        # 1) Refresh Locked-Comp Top 5 Artifacts strip
+        _clear_layout(self.art_locked_layout)
+        target_id = self.get_target_comp() if self.get_target_comp else None
+        comp_det = None
+        if target_id:
+            for src in ("metatft", "academy", "custom"):
+                try:
+                    lib = CompLibrary(self.catalog, src)
+                    comp_det = lib.details(target_id)
+                    if comp_det:
+                        break
+                except Exception:
+                    continue
+        if comp_det:
+            top_arts = best_artifacts_for_comp(self.catalog, comp_det, limit=5)
+            if top_arts:
+                hdr = QLabel(f"★ 当前锁阵【{comp_det['name']}】最馋神器 Top {len(top_arts)}（开锻炉前必看）")
+                hdr.setFont(qfont(10, True))
+                hdr.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+                self.art_locked_layout.addWidget(hdr)
+                row = QHBoxLayout()
+                row.setSpacing(6)
+                for a in top_arts:
+                    chip = GlassCard(radius=8, clickable=True)
+                    chl = QHBoxLayout(chip)
+                    chl.setContentsMargins(7, 5, 7, 5)
+                    chl.setSpacing(6)
+                    pix = self.icon_cache.get(a["id"], 26, item=True, radius=5)
+                    if pix:
+                        ic = QLabel()
+                        ic.setPixmap(pix)
+                        ic.setFixedSize(26, 26)
+                        chl.addWidget(ic)
+                    txt = QVBoxLayout()
+                    txt.setSpacing(1)
+                    nm = QLabel(f"{a['name']}  ({a['tier']} {a['avg']:.2f})")
+                    nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
+                    txt.addWidget(nm)
+                    rep = f"替{a['replaces_name']}" if a.get("replaces_name") else a.get("fit_tag", "")
+                    sub = QLabel(f"给 {a.get('holder_name', '')} · {rep}")
+                    sub.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 10px;")
+                    txt.addWidget(sub)
+                    chl.addLayout(txt)
+                    chip.clicked.connect(lambda aid=a["id"]: self._select_artifact(aid))
+                    row.addWidget(chip, 1)
+                self.art_locked_layout.addLayout(row)
+                self.art_locked_card.show()
+            else:
+                self.art_locked_card.hide()
+        else:
+            self.art_locked_card.hide()
+
+        self._refresh_artifacts_list()
+
+    def _refresh_artifacts_list(self):
+        _clear_layout(self.art_list_layout)
+        tbl = self._get_artifact_stats()
+        query = (self.art_search.text() if hasattr(self, "art_search") else "").strip().casefold()
+        role_f = self._artifact_role_filter
+
+        rows = sorted(tbl.values(), key=lambda r: (r["avg"], -r["top4"], r["name"]))
+        visible = []
+        for r in rows:
+            if role_f != "all":
+                if role_f == "carry_ad" and r["role"] not in ("carry_ad", "carry_as"):
+                    continue
+                elif role_f != "carry_ad" and r["role"] != role_f:
+                    continue
+            if query:
+                champ_names = " ".join(self.catalog.name(u) for u in r.get("champions") or ())
+                hay = f"{r['name']} {r['tag']} {r['tip']} {champ_names}".casefold()
+                if query not in hay:
+                    continue
+            visible.append(r)
+
+        if not visible:
+            empty = QLabel("未找到匹配的神器，请尝试其他关键词或切换分类。")
+            empty.setStyleSheet(f"color: {MUTED_HEX}; padding: 28px 10px; font-size: 12px;")
+            self.art_list_layout.addWidget(empty)
+            self.art_list_layout.addStretch(1)
+            return
+
+        if self._selected_artifact_id not in {r["id"] for r in visible}:
+            self._selected_artifact_id = visible[0]["id"]
+
+        for r in visible:
+            is_sel = (r["id"] == self._selected_artifact_id)
+            card = GlassCard(radius=10, active=is_sel, clickable=True)
+            cl = QHBoxLayout(card)
+            cl.setContentsMargins(10, 7, 10, 7)
+            cl.setSpacing(8)
+            pix = self.icon_cache.get(r["id"], 30, item=True, radius=6)
+            if pix:
+                ic = QLabel()
+                ic.setPixmap(pix)
+                ic.setFixedSize(30, 30)
+                cl.addWidget(ic)
+            mid = QVBoxLayout()
+            mid.setSpacing(2)
+            nr = QHBoxLayout()
+            nr.setSpacing(5)
+            nl = QLabel(r["name"])
+            nl.setFont(qfont(10, True))
+            nl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX if is_sel else FG_HEX};")
+            nr.addWidget(nl)
+            tier_c = GOLD_BRIGHT_HEX if r["tier"] == "S" else (SUCCESS_HEX if r["tier"] == "A" else FG_SOFT_HEX)
+            nr.addWidget(pill_badge(f"{r['tier']}级", color=tier_c))
+            nr.addStretch(1)
+            mid.addLayout(nr)
+            tl = QLabel(r["tag"])
+            tl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10.5px;")
+            mid.addWidget(tl)
+            cl.addLayout(mid, 1)
+
+            sc = QVBoxLayout()
+            sc.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            sc.setSpacing(1)
+            al = QLabel(f"均名 {r['avg']:.2f}")
+            al.setFont(qfont(10, True))
+            al.setStyleSheet(f"color: {GOLD_BRIGHT_HEX if r['avg'] <= 4.10 else FG_SOFT_HEX};")
+            sc.addWidget(al)
+            wl = QLabel(f"前四 {r['top4']*100:.1f}% · 吃鸡 {r['win']*100:.1f}%")
+            wl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+            sc.addWidget(wl)
+            cl.addLayout(sc)
+
+            card.clicked.connect(lambda aid=r["id"]: self._select_artifact(aid))
+            self.art_list_layout.addWidget(card)
+        self.art_list_layout.addStretch(1)
+        self._render_artifact_detail(self._selected_artifact_id)
+
+    def _select_artifact(self, artifact_id: str):
+        self._selected_artifact_id = artifact_id
+        self._refresh_artifacts_list()
+
+    def _render_artifact_detail(self, artifact_id: str | None):
+        _clear_layout(self.art_detail_layout)
+        tbl = self._get_artifact_stats()
+        r = tbl.get(artifact_id) if artifact_id else None
+        if not r:
+            return
+        from ..artifacts import _best_comps_for_artifact
+
+        # Header card
+        hcard = GlassCard(radius=12, active=True, clickable=False)
+        hl = QHBoxLayout(hcard)
+        hl.setContentsMargins(14, 12, 14, 12)
+        hl.setSpacing(12)
+        pix = self.icon_cache.get(r["id"], 48, item=True, radius=8)
+        if pix:
+            ic = QLabel()
+            ic.setPixmap(pix)
+            ic.setFixedSize(48, 48)
+            ic.setStyleSheet("border: 1.5px solid rgba(255, 179, 71, 0.75); border-radius: 8px;")
+            hl.addWidget(ic)
+        hcol = QVBoxLayout()
+        hcol.setSpacing(4)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        nm = QLabel(r["name"])
+        nm.setFont(qfont(13, True))
+        nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        top.addWidget(nm)
+        top.addWidget(pill_badge(f"{r['tier']} 级 · 均名 {r['avg']:.2f}", color=GOLD_BRIGHT_HEX))
+        top.addStretch(1)
+        hcol.addLayout(top)
+        st = QLabel(f"前四率 {r['top4']*100:.1f}%  ·  吃鸡率 {r['win']*100:.1f}%  ·  样本 {r['count']:,}  ·  {r['tag']}")
+        st.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
+        hcol.addWidget(st)
+        hl.addLayout(hcol, 1)
+        self.art_detail_layout.addWidget(hcard)
+
+        # Practical S19 tip + official description
+        tcard = GlassCard(radius=11, clickable=False, tone="gold")
+        tl = QVBoxLayout(tcard)
+        tl.setContentsMargins(12, 10, 12, 10)
+        tl.setSpacing(5)
+        th = QLabel("★ S19 实战使用要点")
+        th.setFont(qfont(10, True))
+        th.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        tl.addWidget(th)
+        tip_lbl = QLabel(r["tip"] or r["tag"])
+        tip_lbl.setWordWrap(True)
+        tip_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 12px; font-weight: 600;")
+        tl.addWidget(tip_lbl)
+        if r.get("description"):
+            dl = QLabel("属性效果：" + r["description"])
+            dl.setWordWrap(True)
+            dl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+            tl.addWidget(dl)
+        self.art_detail_layout.addWidget(tcard)
+
+        # Signature S19 Champions
+        champs = r.get("champions") or []
+        if champs:
+            ccard = GlassCard(radius=11, clickable=False)
+            ccl = QVBoxLayout(ccard)
+            ccl.setContentsMargins(12, 10, 12, 10)
+            ccl.setSpacing(8)
+            ch = QLabel("◆ 最佳佩戴 S19 核心英雄")
+            ch.setFont(qfont(10, True))
+            ch.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+            ccl.addWidget(ch)
+            prow = QHBoxLayout()
+            prow.setSpacing(10)
+            for uid in champs[:6]:
+                c_ent = (self.catalog.entities.get("champions") or {}).get(uid) or {}
+                u_obj = {"id": uid, "name": self.catalog.name(uid), "cost": c_ent.get("cost", c_ent.get("tier", 1))}
+                prow.addWidget(ChampionPortrait(u_obj, self.icon_cache, size=42, show_name=True))
+            prow.addStretch(1)
+            ccl.addLayout(prow)
+            self.art_detail_layout.addWidget(ccard)
+
+        # Standard items this artifact substitutes for
+        replaces = r.get("replaces") or []
+        if replaces:
+            rcard = GlassCard(radius=11, clickable=False)
+            rcl = QVBoxLayout(rcard)
+            rcl.setContentsMargins(12, 9, 12, 9)
+            rcl.setSpacing(6)
+            rh = QLabel("◆ 可直接替代以下常规神装（自动计入装备进度）")
+            rh.setFont(qfont(10, True))
+            rh.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+            rcl.addWidget(rh)
+            irow = QHBoxLayout()
+            irow.setSpacing(8)
+            for iid in replaces[:4]:
+                pix_i = self.icon_cache.get(iid, 26, item=True, radius=5)
+                if pix_i:
+                    ic = QLabel()
+                    ic.setPixmap(pix_i)
+                    ic.setFixedSize(26, 26)
+                    irow.addWidget(ic)
+                il = QLabel(self.catalog.name(iid))
+                il.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
+                irow.addWidget(il)
+            irow.addStretch(1)
+            rcl.addLayout(irow)
+            self.art_detail_layout.addWidget(rcard)
+
+        # Recommended pivot comps with 1-click Lock button
+        pivots = _best_comps_for_artifact(self.catalog, r["id"], r, source="metatft", limit=4)
+        if pivots:
+            pcard = GlassCard(radius=11, clickable=False)
+            pcl = QVBoxLayout(pcard)
+            pcl.setContentsMargins(12, 10, 12, 10)
+            pcl.setSpacing(6)
+            ph = QLabel("◆ 拿到这件神器推荐直通阵容")
+            ph.setFont(qfont(10, True))
+            ph.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+            pcl.addWidget(ph)
+            for p in pivots:
+                pr = QHBoxLayout()
+                pr.setSpacing(8)
+                rep_s = f"（替 {p['replaces_name']}）" if p.get("replaces_name") else ""
+                pl = QLabel(f"<b>{p['name']}</b>  ·  均名 {p['avg']:.2f}  ·  给{p['holder_role']} {p['holder_name']}{rep_s}")
+                pl.setWordWrap(True)
+                pl.setStyleSheet(f"color: {FG_HEX}; font-size: 11.5px;")
+                pr.addWidget(pl, 1)
+                if self.on_lock_comp:
+                    lb = QPushButton("锁定此阵")
+                    lb.setProperty("variant", "gold")
+                    lb.setFixedHeight(26)
+                    lb.clicked.connect(lambda _=False, cid=p["id"]: self.on_lock_comp(cid))
+                    pr.addWidget(lb)
+                pcl.addLayout(pr)
+            self.art_detail_layout.addWidget(pcard)
+
+        self.art_detail_layout.addStretch(1)

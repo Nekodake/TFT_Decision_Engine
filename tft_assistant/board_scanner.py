@@ -15,9 +15,17 @@ import rapidocr
 from rapidocr.ch_ppocr_rec import TextRecInput, TextRecognizer
 from rapidocr.utils.parse_parameters import ParseParams
 
+from .artifact_anvil import ArtifactAnvilRecognizer
 from .augment_ocr import load_regions as load_augment_regions
+from .augment_pillar import AugmentPillarRecognizer
 from .board_directions import recommend_directions
-from .calibration import TOCKERS_SHOP_DX, load_calibration
+from .calibration import (
+    SHOP_CARD_W_H,
+    SHOP_CENTER_CX,
+    SHOP_NAME_W_H,
+    SHOP_STEP_H,
+    load_calibration,
+)
 from .data import BUNDLE_ROOT, normalized
 from .recap import RecapRecognizer
 from .vision import parse_number
@@ -134,13 +142,23 @@ def _parse_hud_number(text, field):
 
 
 def _extract_title_line(bgr):
-    """Trim an augment title patch and isolate the primary title band (dropping lower description lines)."""
-    if bgr.size == 0:
+    """Trim an augment title patch, excluding outer card borders and lower description lines."""
+    if bgr is None or bgr.size == 0 or bgr.ndim < 3:
         return bgr
-    bright = bgr.max(axis=2) > 140
+    h, w = bgr.shape[:2]
+    if h < 4 or w < 8:
+        return bgr
+    # Exclude outer 12% left/right card border chrome so glowing Gold/Prismatic frames
+    # never prevent tight horizontal trimming (which previously squished trailing Roman numerals like 'III').
+    margin_x = round(w * 0.12) if w >= 48 else 0
+    inner = bgr[:, margin_x:w - margin_x] if margin_x > 0 and (w - 2 * margin_x) >= 16 else bgr
+    # Augment titles are crisp white/cream text (high minimum channel), unlike saturated colored borders.
+    bright = inner.min(axis=2) > 145
+    if int(bright.sum()) < 20:
+        bright = inner.max(axis=2) > 140
     row_has = bright.sum(axis=1) >= 4
     if not row_has.any():
-        return _trim_title_crop(bgr)
+        return _trim_title_crop(inner)
     # Find contiguous vertical runs of bright text rows
     runs = []
     start = None
@@ -154,17 +172,27 @@ def _extract_title_line(bgr):
     if start is not None and len(row_has) - start >= 4:
         runs.append((start, len(row_has) - 1))
     if not runs:
-        return _trim_title_crop(bgr)
-    # Pick the tallest (or first substantial) text band as the title, ignoring smaller description rows below
+        return _trim_title_crop(inner)
+    # Pick the primary title band: prefer a complete non-clipped run over a bottom-clipped description line
     if len(runs) >= 2:
-        # Merge two closely spaced title lines (gap <= 6px); otherwise keep the top bold title run
-        y0, y1 = runs[0]
-        ny0, ny1 = runs[1]
-        if ny0 - y1 <= max(5, round(bgr.shape[0] * 0.09)) and (ny1 - ny0) >= round((y1 - y0) * 0.7):
-            y1 = ny1
+        non_bottom = [r for r in runs if r[1] < inner.shape[0] - 2]
+        cand_runs = non_bottom if non_bottom else runs
+        y0, y1 = max(cand_runs, key=lambda r: (r[1] - r[0] + 1, -r[0]))
+        idx_best = runs.index((y0, y1))
+        if idx_best + 1 < len(runs):
+            ny0, ny1 = runs[idx_best + 1]
+            if ny0 - y1 <= max(5, round(h * 0.08)) and (ny1 - ny0) >= round((y1 - y0) * 0.72) and ny1 < inner.shape[0] - 2:
+                y1 = ny1
     else:
         y0, y1 = runs[0]
-    band = bgr[max(0, y0 - 4):min(bgr.shape[0], y1 + 5), :]
+    pad_y = max(5, round(h * 0.08))
+    band = inner[max(0, y0 - pad_y):min(inner.shape[0], y1 + pad_y + 1), :]
+    xs = np.flatnonzero((band.min(axis=2) > 145).any(axis=0))
+    if xs.size < 6:
+        xs = np.flatnonzero((band.max(axis=2) > 140).any(axis=0))
+    if xs.size >= 6:
+        pad_x = max(8, round(band.shape[1] * 0.04))
+        return band[:, max(0, int(xs[0]) - pad_x):min(band.shape[1], int(xs[-1]) + pad_x + 1)]
     return _trim_title_crop(band)
 
 
@@ -187,6 +215,20 @@ _AUG_ROMAN_MAP = str.maketrans({
 })
 
 
+_AUG_OCR_ALIASES: dict[str, str] = {
+    "掷骰王人": "DA_Renegade19_HighRolling",
+    "掷骰狂人": "DA_Renegade19_HighRolling",
+    "掷骰犭王人": "DA_Renegade19_HighRolling",
+}
+
+
+def _normalize_mars_text(text: str) -> str:
+    """Normalize stylized/Mars-text augment titles (e.g. '丶掷骰犭王人灬' -> '掷骰狂人')."""
+    s = re.sub(r"[丶灬丨丿亅]", "", text or "")
+    s = s.replace("犭王", "狂")
+    return s
+
+
 def _resolve_augment_ocr_detailed(text, score, catalog):
     """Resolve an augment title OCR reading, returning (augment_id, match_quality).
 
@@ -201,18 +243,38 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
     # Build candidate variants preserving tier suffixes (II/III/+/！) before stripping punctuation.
     # Also strip stray single leading digit artifacts from bright speaker icons (e.g. '1星界赐福III', '7坚守防线').
     exact_candidates = []
-    for base in (raw, re.sub(r"^[0-9](?=[\u4e00-\u9fff])", "", raw)):
-        s = re.sub(r"^[\s·•●○.,:;|?？\[\]()（）「」【】\-—_]+|[\s·•●○.,:;|?？\[\]()（）「」【】\-—_]+$", "", base)
+    for base in (raw, re.sub(r"^[0-9](?=[\u4e00-\u9fff])", "", raw), _normalize_mars_text(raw)):
+        s = re.sub(r"^[\s·•●○.,:;|?？\[\]()（）「」【】\-—_丶灬]+|[\s·•●○.,:;|?？\[\]()（）「」【】\-—_丶灬]+$", "", base)
         if s and s not in exact_candidates:
             exact_candidates.append(s)
+    if not exact_candidates:
+        return None, 0
 
     aug_entities = catalog.entities.get("augments") or {}
+    # 0a. Dynamic pure-gold cashout augment cards (e.g. "获得21金币", "获得28金币")
+    for cand_txt in exact_candidates:
+        m_gold = re.fullmatch(r"(?:立刻|立即)?获得\s*(\d{1,3})\s*金币", cand_txt)
+        if m_gold:
+            amt = int(m_gold.group(1))
+            if 5 <= amt <= 200:
+                return f"SYNTH_GOLD_{amt}", 3
+
+    # 0b. Explicit OCR alias table for stylized/Mars-text titles (e.g. '丶掷骰犭王人灬' OCR'd as '掷骰王人')
+    for cand_txt in exact_candidates:
+        compact_cand = re.sub(r"\s+", "", cand_txt)
+        alias_id = _AUG_OCR_ALIASES.get(compact_cand)
+        if alias_id and alias_id in aug_entities:
+            return alias_id, 3
+
     # 1. Exact title match preserving '！'/'+'/'II'/'III' (distinguishes 成吨的属性！ vs 成吨的属性, 星界赐福 III vs 星界赐福)
     for cand_txt in exact_candidates:
         compact_cand = re.sub(r"\s+", "", cand_txt).casefold()
         for key, entry in aug_entities.items():
             ename = str(entry.get("name") or "").strip().translate(_AUG_ROMAN_MAP)
-            if ename and re.sub(r"\s+", "", ename).casefold() == compact_cand:
+            if not ename:
+                continue
+            compact_e = re.sub(r"\s+", "", ename).casefold()
+            if compact_e == compact_cand or re.sub(r"\s+", "", _normalize_mars_text(ename)).casefold() == compact_cand:
                 return key, 3
 
     # 2. Standard normalized catalog resolution
@@ -249,6 +311,43 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
         if best_id and best_ratio >= 0.80 and (best_ratio - second_ratio >= 0.07 or best_ratio >= 0.90):
             return best_id, 1
     return None, 0
+
+
+def _reconcile_augment_round_tiers(raw_choices, catalog):
+    """Ensure multi-tier augment siblings (I/II/III) match the unanimous Silver/Gold/Prismatic tier of the other cards."""
+    from .lookup import augment_rating
+    ids = [raw_choices.get(i, {}).get("id") for i in (1, 2, 3)]
+    cats = {}
+    for slot, aid in enumerate(ids, 1):
+        if not aid:
+            continue
+        r = augment_rating(catalog, aid)
+        cat_val = r.get("category") if isinstance(r, dict) else None
+        if cat_val in (1, 2, 3):
+            cats[slot] = int(cat_val)
+    if len(cats) < 2:
+        return
+    counts = Counter(cats.values())
+    majority_cat, majority_cnt = counts.most_common(1)[0]
+    if majority_cnt < 2:
+        return
+    aug_entities = catalog.entities.get("augments") or {}
+    for slot, aid in enumerate(ids, 1):
+        if not aid or cats.get(slot) == majority_cat:
+            continue
+        base_name = re.sub(r"\s*(?:III|II|I|Ⅲ|Ⅱ|Ⅰ)\s*$", "", str(catalog.name(aid) or "")).strip()
+        if not base_name:
+            continue
+        # Look for a sibling with the exact same base name whose official tier category matches the round
+        for cand_id, entry in aug_entities.items():
+            cand_base = re.sub(r"\s*(?:III|II|I|Ⅲ|Ⅱ|Ⅰ)\s*$", "", str(entry.get("name") or "")).strip()
+            if cand_base != base_name or cand_id == aid:
+                continue
+            cr = augment_rating(catalog, cand_id)
+            if isinstance(cr, dict) and cr.get("category") == majority_cat:
+                raw_choices[slot]["id"] = cand_id
+                raw_choices[slot]["name"] = catalog.name(cand_id)
+                break
 
 
 def _resolve_augment_ocr(text, score, catalog):
@@ -314,8 +413,8 @@ def _text_crops(image, calibration=None, scan_augments=True):
 
     crops = {
         "stage": _trim_title_crop(crop(.400, .008, .440, .038)),
-        "level": _trim_hud_text(hcrop(-.610 + hud_dx, .802 + hud_dy, -.475 + hud_dx, .854 + hud_dy), gold=False),
-        "gold": _trim_hud_text(hcrop(.012 + hud_dx, .802 + hud_dy, .125 + hud_dx, .854 + hud_dy), gold=True),
+        "level": _trim_hud_text(hcrop(-.665 + hud_dx, .802 + hud_dy, -.555 + hud_dx, .854 + hud_dy), gold=False),
+        "gold": _trim_hud_text(hcrop(-.055 + hud_dx, .802 + hud_dy, .048 + hud_dx, .854 + hud_dy), gold=True),
     }
     stage_alt_raw = crop(.358, .008, .405, .038)
     if _has_bright_text(stage_alt_raw):
@@ -324,32 +423,22 @@ def _text_crops(image, calibration=None, scan_augments=True):
     stage_s1_raw = crop(.426, .008, .490, .038)
     if _has_bright_text(stage_s1_raw):
         crops["stage_s1"] = _trim_title_crop(stage_s1_raw)
-    level_alt_raw = hcrop(-.650 + hud_dx, .802 + hud_dy, -.525 + hud_dx, .854 + hud_dy)
+    level_alt_raw = hcrop(-.610 + hud_dx, .802 + hud_dy, -.475 + hud_dx, .854 + hud_dy)
     if _has_bright_text(level_alt_raw):
         crops["level_alt"] = _trim_hud_text(level_alt_raw, gold=False)
 
-    step = .1000 * shop_sc
-    start_x = 0.5440 + shop_dx - (2.0 * step + 0.0476 * shop_sc)
+    step_h = SHOP_STEP_H * shop_sc
+    start_cx = SHOP_CENTER_CX - (2.0 * step_h + (SHOP_CARD_W_H / 2.0) * shop_sc)
+    dx_px = shop_dx * w
+    y0_shop = max(0, round((0.963 + shop_dy) * h))
+    y1_shop = min(h, round((0.994 + shop_dy) * h))
     for i in range(5):
-        x = start_x + i * step
-        label = crop(x, .965 + shop_dy, x + .072 * shop_sc, .993 + shop_dy)
+        cx0 = start_cx + i * step_h
+        x0 = max(0, round(w / 2.0 + cx0 * h + dx_px))
+        x1 = min(w, round(w / 2.0 + (cx0 + SHOP_NAME_W_H * shop_sc) * h + dx_px))
+        label = cv2.cvtColor(np.asarray(image.crop((x0, y0_shop, x1, y1_shop))), cv2.COLOR_RGB2BGR)
         enhanced = _enhance_shop_label(label)
         crops[f"shop_{i+1}"] = enhanced if enhanced.size else label
-
-    # When user hasn't manually shifted shop_dx, also probe Tocker's Trials (-3.41% left-shifted) shop slots
-    # and the right-side "战斗" button in the same OCR batch for zero-config PvP / PvE auto-alignment.
-    if abs(shop_dx) < 1e-4:
-        t_start_x = 0.5440 + TOCKERS_SHOP_DX - (2.0 * step + 0.0476 * shop_sc)
-        for i in range(5):
-            tx = t_start_x + i * step
-            tlabel = crop(tx, .965 + shop_dy, tx + .072 * shop_sc, .993 + shop_dy)
-            if int((tlabel.max(axis=2) > 75).sum()) >= 18:
-                t_enh = _enhance_shop_label(tlabel)
-                if t_enh.size:
-                    crops[f"tshop_{i+1}"] = t_enh
-        fight_raw = crop(.790, .898, .856, .940)
-        if _has_bright_text(fight_raw):
-            crops["fight_btn"] = _trim_title_crop(fight_raw)
 
     # The left rail scales with client height. Include the count badge, but
     # stop just above the smaller line of breakpoints / inactive progress.
@@ -392,18 +481,43 @@ class FastBoardScanner:
     in recap_specials, outside the regular roster used for recommendations.
     """
 
-    def __init__(self, catalog, ocr=None, icons=None, recap=None):
+    def __init__(self, catalog, ocr=None, icons=None, recap=None, pillar=None, anvil=None):
         self.catalog = catalog
         self.ocr = ocr
         self._lock = Lock()
         self.icons = icons if icons is not None else ItemIcons(catalog)
         self.recap = recap if recap is not None else RecapRecognizer(catalog)
+        self.pillar = pillar if pillar is not None else AugmentPillarRecognizer(catalog)
+        self.anvil = anvil if anvil is not None else ArtifactAnvilRecognizer(catalog)
 
     def _recognize(self, crops):
+        if not crops:
+            class _EmptyBatch:
+                txts = ()
+                scores = ()
+            return _EmptyBatch()
+        safe_crops = []
+        for crop in crops:
+            if isinstance(crop, np.ndarray) and crop.ndim == 3 and crop.shape[0] >= 4 and crop.shape[1] >= 4:
+                safe_crops.append(crop)
+            else:
+                safe_crops.append(np.zeros((32, 64, 3), np.uint8))
         with self._lock:
             if self.ocr is None:
                 self.ocr = _local_recognizer()
-            return self.ocr(TextRecInput(img=crops))
+            batch = self.ocr(TextRecInput(img=safe_crops))
+            txts = list(getattr(batch, "txts", None) or ())
+            scores = list(getattr(batch, "scores", None) or ())
+            if len(txts) < len(safe_crops):
+                txts.extend([""] * (len(safe_crops) - len(txts)))
+            if len(scores) < len(safe_crops):
+                scores.extend([0.0] * (len(safe_crops) - len(scores)))
+            class _SafeBatch:
+                pass
+            out = _SafeBatch()
+            out.txts = txts[:len(safe_crops)]
+            out.scores = scores[:len(safe_crops)]
+            return out
 
     def warmup(self):
         """Load and prime only the recognition session, returning milliseconds."""
@@ -416,20 +530,14 @@ class FastBoardScanner:
         stage_alt_val = None
         stage_s1_val = None
         level_alt_val = None
-        fight_btn_txt = ""
         hud_raw = {}
         shop, shop_raw, traits = [None] * 5, [""] * 5, {}
-        tshop, tshop_raw = [None] * 5, [""] * 5
         raw_choices = {}
         for field, text, score in zip(crops, batch.txts, batch.scores):
             if field in values or field in ("level_alt", "stage_alt", "stage_s1"):
                 hud_raw[field] = {"text": text or "", "score": round(float(score or 0), 3)}
             if field.startswith("shop_"):
                 shop_raw[int(field[-1]) - 1] = text or ""
-            elif field.startswith("tshop_"):
-                tshop_raw[int(field[-1]) - 1] = text or ""
-            elif field == "fight_btn":
-                fight_btn_txt = text or ""
             if field.startswith("trait_"):
                 trait = _parse_trait(text, score, self.catalog)
                 if trait:
@@ -453,16 +561,16 @@ class FastBoardScanner:
                     raw_choices[slot] = cand
             elif field == "stage_alt" and text and score >= 0.85:
                 stage_alt_val = _parse_hud_number(text, "stage")
-            elif field == "stage_s1" and text and score >= 0.82:
+            elif field == "stage_s1" and text and score >= 0.78:
                 stage_s1_val = _parse_hud_number(text, "stage")
-            elif field == "level_alt" and text and score >= 0.72:
-                level_alt_val = _parse_hud_number(text, "level")
+            elif field == "level_alt" and text:
+                has_lv_ctx = any(k in text.lower() for k in ("级", "/", "lv"))
+                if (has_lv_ctx and score >= 0.75) or (not has_lv_ctx and score >= 0.90):
+                    level_alt_val = _parse_hud_number(text, "level")
             elif field in ("level", "gold") and text and score >= .78:
                 values[field] = _parse_hud_number(text, field)
             elif field.startswith("shop_") and text and score >= .72:
                 shop[int(field[-1])-1] = _resolve_shop_champion(text, self.catalog)
-            elif field.startswith("tshop_") and text and score >= .72:
-                tshop[int(field[-1])-1] = _resolve_shop_champion(text, self.catalog)
             elif field == "stage" and text and score >= .88:
                 values[field] = _parse_hud_number(text, field)
         if values["stage"] is None and stage_s1_val is not None:
@@ -481,20 +589,9 @@ class FastBoardScanner:
             if (st_raw == "1" and st_sc >= 0.88) or (s1_raw.startswith("1-") and s1_sc >= 0.75):
                 values["stage"] = {1: "1-1", 2: "1-2", 3: "1-3"}.get(values["level"], "1-2")
 
-        pvp_hits = sum(1 for u in shop if u)
-        tocker_hits = sum(1 for u in tshop if u)
-        is_fight_btn = any(k in fight_btn_txt for k in ("战斗", "开战", "准备"))
-        if tocker_hits > pvp_hits or (is_fight_btn and pvp_hits == 0):
-            layout = "tockers"
-            auto_shop_dx = TOCKERS_SHOP_DX
-            shop, shop_raw = tshop, tshop_raw
-        elif pvp_hits > 0:
-            layout = "pvp"
-            auto_shop_dx = 0.0
-        else:
-            # No shop cards or fight button visible (e.g. empty shop or augment screen): preserve previous layout.
-            layout = None
-            auto_shop_dx = 0.0
+        layout = "pvp"
+        auto_shop_dx = 0.0
+        _reconcile_augment_round_tiers(raw_choices, self.catalog)
         matched_choices = [raw_choices[i]["id"] for i in (1, 2, 3) if i in raw_choices and raw_choices[i]["id"]]
         augment_choices = [raw_choices.get(i, {}).get("id") or "" for i in (1, 2, 3)] if len(set(matched_choices)) >= 2 else []
         augment_readings = [raw_choices.get(i, {"slot": i, "raw": "", "confidence": 0.0, "id": None, "name": None})
@@ -502,7 +599,7 @@ class FastBoardScanner:
         aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
                    for k, v in raw_choices.items() if v.get("raw")}
         return {**values, "hud_raw": hud_raw, "aug_raw": aug_raw, "shop_units": shop, "shop_raw": shop_raw,
-                "layout": layout, "auto_shop_dx": auto_shop_dx, "prep_confirmed": bool(is_fight_btn),
+                "layout": layout, "auto_shop_dx": auto_shop_dx, "prep_confirmed": False,
                 "traits": list(traits.values()), "augment_choices": augment_choices, "augment_readings": augment_readings}
 
     def read_augment_boxes(self, image, regions):
@@ -517,7 +614,7 @@ class FastBoardScanner:
             rx, ry, rw, rh = regions[field]
             rect = round(rx * w), round(ry * h), round((rx + rw) * w), round((ry + rh) * h)
             bgr = cv2.cvtColor(np.asarray(image.crop(rect)), cv2.COLOR_RGB2BGR)
-            crops.append(_trim_title_crop(bgr) if field.startswith("choice_") else bgr)
+            crops.append(_extract_title_line(bgr) if field.startswith("choice_") else bgr)
             fields.append(field)
         if not crops:
             return {}
@@ -525,8 +622,76 @@ class FastBoardScanner:
         return {field: {"text": text or "", "confidence": float(score or 0)}
                 for field, text, score in zip(fields, batch.txts, batch.scores)}
 
-    def scan_shop_strip(self, strip_image, client_size, rel_box, calibration=None, prefer_tockers=False):
-        """Ultra-fast shop-only OCR (~35-50ms) with automatic PvP / Tocker's Trials (-3.41%) layout detection."""
+    def scan_augment_choices_only(self, image, calibration=None):
+        """Ultra-fast (~50ms) augment-modal-only OCR for live reroll & modal-close tracking."""
+        started = perf_counter()
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        w, h = image.size
+        cal = calibration if calibration is not None else load_calibration()
+        aug_dy = cal["aug_dy"]
+        aug_regions = load_augment_regions(image.size)
+        aug_centers = (-0.385, 0.0, 0.385)
+
+        def crop(x0, y0, x1, y1):
+            rect = max(0, round(x0 * w)), max(0, round(y0 * h)), min(w, round(x1 * w)), min(h, round(y1 * h))
+            return cv2.cvtColor(np.asarray(image.crop(rect)), cv2.COLOR_RGB2BGR)
+
+        def hcrop(cx0, y0, cx1, y1):
+            rect = (max(0, round(w / 2 + cx0 * h)), max(0, round(y0 * h)),
+                    min(w, round(w / 2 + cx1 * h)), min(h, round(y1 * h)))
+            return cv2.cvtColor(np.asarray(image.crop(rect)), cv2.COLOR_RGB2BGR)
+
+        crops = {}
+        for idx, field in enumerate(("choice_1", "choice_2", "choice_3")):
+            rx, ry, rw, rh = aug_regions[field]
+            patch = crop(rx, ry + aug_dy, rx + rw, ry + rh + aug_dy)
+            if _has_bright_text(patch):
+                crops[field] = _extract_title_line(patch)
+            cx = aug_centers[idx]
+            p_up = hcrop(cx - 0.155, 0.422 + aug_dy, cx + 0.155, 0.484 + aug_dy)
+            if _has_bright_text(p_up):
+                crops[f"{field}_u"] = _extract_title_line(p_up)
+            p_lo = hcrop(cx - 0.155, 0.472 + aug_dy, cx + 0.155, 0.532 + aug_dy)
+            if _has_bright_text(p_lo):
+                crops[f"{field}_l"] = _extract_title_line(p_lo)
+
+        raw_choices = {}
+        if crops:
+            batch = self._recognize(list(crops.values()))
+            for field, text, score in zip(crops, batch.txts, batch.scores):
+                slot = int(field.split("_")[1])
+                identifier, quality = _resolve_augment_ocr_detailed(text, float(score or 0), self.catalog)
+                matched_name = self.catalog.name(identifier) if identifier else None
+                cand = {
+                    "slot": slot, "raw": text or "", "confidence": float(score or 0),
+                    "id": identifier, "name": matched_name, "_quality": quality,
+                }
+                prev = raw_choices.get(slot)
+                cand_rank = (1 if cand["id"] else 0, quality, len(matched_name or ""), cand["confidence"])
+                prev_rank = (
+                    (1 if prev["id"] else 0, prev.get("_quality", 0), len(prev.get("name") or ""), prev["confidence"])
+                    if prev is not None else (-1, -1, -1, -1.0)
+                )
+                if cand_rank > prev_rank:
+                    raw_choices[slot] = cand
+
+        _reconcile_augment_round_tiers(raw_choices, self.catalog)
+        matched_choices = [raw_choices[i]["id"] for i in (1, 2, 3) if i in raw_choices and raw_choices[i]["id"]]
+        augment_choices = [raw_choices.get(i, {}).get("id") or "" for i in (1, 2, 3)] if len(set(matched_choices)) >= 2 else []
+        augment_readings = [raw_choices.get(i, {"slot": i, "raw": "", "confidence": 0.0, "id": None, "name": None})
+                            for i in (1, 2, 3)] if augment_choices else []
+        aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
+                   for k, v in raw_choices.items() if v.get("raw")}
+        return {
+            "augment_choices": augment_choices,
+            "augment_readings": augment_readings,
+            "aug_raw": aug_raw,
+            "elapsed_ms": round((perf_counter() - started) * 1000, 1),
+        }
+
+    def scan_shop_strip(self, strip_image, client_size, rel_box, calibration=None, prefer_tockers=False, fast_pvp_only=True):
+        """Ultra-fast single-path 5-slot PvP shop OCR (~25-35ms)."""
         started = perf_counter()
         if strip_image.mode != "RGB":
             strip_image = strip_image.convert("RGB")
@@ -534,62 +699,39 @@ class FastBoardScanner:
         rx0, ry0, _, _ = rel_box
         cal = calibration if calibration is not None else load_calibration()
         shop_dx, shop_dy, shop_sc = cal["shop_dx"], cal["shop_dy"], cal["shop_w_scale"]
-        step = 0.1000 * shop_sc
         sw, sh = strip_image.size
         ox_px = max(0, round(rx0 * cw))
         oy_px = max(0, round(ry0 * ch))
-        y0_px = max(0, round((0.965 + shop_dy) * ch) - oy_px)
-        y1_px = min(sh, round((0.993 + shop_dy) * ch) - oy_px)
+        y0_px = max(0, round((0.963 + shop_dy) * ch) - oy_px)
+        y1_px = min(sh, round((0.994 + shop_dy) * ch) - oy_px)
 
-        def collect_slots(dx_val, tag):
-            start_x = 0.5440 + dx_val - (2.0 * step + 0.0476 * shop_sc)
-            out = []
-            if y1_px > y0_px + 4:
-                for i in range(5):
-                    x = start_x + i * step
-                    x0_px = max(0, round(x * cw) - ox_px)
-                    x1_px = min(sw, round((x + 0.072 * shop_sc) * cw) - ox_px)
-                    if x1_px <= x0_px + 6:
-                        continue
-                    bgr = cv2.cvtColor(np.asarray(strip_image.crop((x0_px, y0_px, x1_px, y1_px))), cv2.COLOR_RGB2BGR)
-                    bgr = _enhance_shop_label(bgr)
-                    if bgr.size > 0 and bgr.shape[1] >= 4:
-                        out.append((tag, i, bgr))
-            return out
+        step_h = SHOP_STEP_H * shop_sc
+        start_cx = SHOP_CENTER_CX - (2.0 * step_h + (SHOP_CARD_W_H / 2.0) * shop_sc)
+        dx_px = shop_dx * cw
+        items = []
+        if y1_px > y0_px + 4:
+            for i in range(5):
+                cx0 = start_cx + i * step_h
+                x0_px = max(0, round(cw / 2.0 + cx0 * ch + dx_px) - ox_px)
+                x1_px = min(sw, round(cw / 2.0 + (cx0 + SHOP_NAME_W_H * shop_sc) * ch + dx_px) - ox_px)
+                if x1_px <= x0_px + 6:
+                    continue
+                bgr = cv2.cvtColor(np.asarray(strip_image.crop((x0_px, y0_px, x1_px, y1_px))), cv2.COLOR_RGB2BGR)
+                bgr = _enhance_shop_label(bgr)
+                if bgr.size > 0 and bgr.shape[1] >= 4:
+                    items.append((i, bgr))
+
+        shop, raw_texts = [None] * 5, [""] * 5
+        if items:
+            batch = self._recognize([it[1] for it in items])
+            for (idx, _), text, score in zip(items, batch.txts, batch.scores):
+                raw_texts[idx] = text or ""
+                if text and score >= 0.72:
+                    shop[idx] = _resolve_shop_champion(text, self.catalog)
 
         manual_override = abs(shop_dx) >= 1e-4
-        if manual_override:
-            items = collect_slots(shop_dx, "manual")
-        else:
-            # Probe both PvP (0.0) and Tocker's Trials (-0.0341) in a single tiny batch (~50ms)
-            items = collect_slots(0.0, "pvp") + collect_slots(TOCKERS_SHOP_DX, "tockers")
-
-        buckets = {"manual": ([None] * 5, [""] * 5), "pvp": ([None] * 5, [""] * 5), "tockers": ([None] * 5, [""] * 5)}
-        if items:
-            batch = self._recognize([it[2] for it in items])
-            for (tag, idx, _), text, score in zip(items, batch.txts, batch.scores):
-                units_arr, raw_arr = buckets[tag]
-                raw_arr[idx] = text or ""
-                if text and score >= 0.72:
-                    units_arr[idx] = _resolve_shop_champion(text, self.catalog)
-
-        if manual_override:
-            shop, raw_texts = buckets["manual"]
-            layout, auto_dx = "custom", shop_dx
-        else:
-            pvp_u, pvp_r = buckets["pvp"]
-            tk_u, tk_r = buckets["tockers"]
-            pvp_hits = sum(1 for u in pvp_u if u)
-            tk_hits = sum(1 for u in tk_u if u)
-            if tk_hits > pvp_hits or (tk_hits == pvp_hits and prefer_tockers and tk_hits > 0):
-                shop, raw_texts = tk_u, tk_r
-                layout, auto_dx = "tockers", TOCKERS_SHOP_DX
-            elif pvp_hits > 0:
-                shop, raw_texts = pvp_u, pvp_r
-                layout, auto_dx = "pvp", 0.0
-            else:
-                shop, raw_texts = (tk_u, tk_r) if prefer_tockers else (pvp_u, pvp_r)
-                layout, auto_dx = ("tockers", TOCKERS_SHOP_DX) if prefer_tockers else ("pvp", 0.0)
+        layout = "custom" if manual_override else "pvp"
+        auto_dx = shop_dx if manual_override else 0.0
 
         return {
             "shop_units": shop,
@@ -603,7 +745,7 @@ class FastBoardScanner:
         """Fast shop-only OCR from a full game frame."""
         cal = calibration if calibration is not None else load_calibration()
         shop_dy = cal["shop_dy"]
-        rel_box = (0.25, max(0.0, 0.955 + shop_dy), 0.84, min(1.0, 0.998 + shop_dy))
+        rel_box = (0.18, max(0.0, 0.955 + shop_dy), 0.82, min(1.0, 0.998 + shop_dy))
         w, h = image.size
         crop_box = (round(rel_box[0] * w), round(rel_box[1] * h), round(rel_box[2] * w), round(rel_box[3] * h))
         return self.scan_shop_strip(image.crop(crop_box), (w, h), rel_box, calibration=cal)
@@ -637,18 +779,38 @@ class FastBoardScanner:
             if row["status"] == "matched":
                 group = units if row["kind"] == "champion" else specials
                 group.append({key: row[key] for key in ("id", "name", "stars", "stars_known")})
-        in_combat = (not result.get("prep_confirmed")) and (
-            has_enemy_healthbars(image)
-            or (result.get("layout") == "tockers" and not result.get("prep_confirmed")
-                and not result.get("augment_choices")
-                and bool(result.get("stage")) and any(result.get("shop_units") or ()))
-        )
+        in_combat = bool(has_enemy_healthbars(image))
+        # Read left-side augment pedestal icons (~5-25ms) when augment modal is NOT open and Stage >= 2-1.
+        pillar_res = {"count": 0, "augments": [], "slots": [], "elapsed_ms": 0.0}
+        st_str = str(result.get("stage") or "")
+        if (
+            self.pillar is not None
+            and not result.get("augment_choices")
+            and not st_str.startswith("1-")
+        ):
+            try:
+                pillar_res = self.pillar.read(image, stage=result.get("stage"))
+                timings["pillar_ms"] = pillar_res.get("elapsed_ms", 0.0)
+            except Exception:
+                pass
+        # Detect 4-choice Artifact Anvil (Ornn Armory) modal (<4ms on non-armory frames).
+        anvil_choices = []
+        if self.anvil is not None and not result.get("augment_choices"):
+            try:
+                anvil_res = self.anvil.read(image)
+                anvil_choices = list(anvil_res.get("artifact_choices") or [])
+                timings["anvil_ms"] = anvil_res.get("elapsed_ms", 0.0)
+            except Exception:
+                pass
         result.update(inventory_items=items,
                       inventory_components=dict(Counter(item for item in items if "Component_" in item)),
                       has_reforger=has_reforger,
                       equipped_items=equipped, bench_equipped_items=bench_equipped,
                       in_combat=bool(in_combat),
                       recap_units=units, recap_specials=specials,
+                      pillar_augments=list(pillar_res.get("augments") or []),
+                      pillar_count=int(pillar_res.get("count") or 0),
+                      artifact_choices=anvil_choices,
                       timings=timings, api_calls=0)
         result["summary"] = self._summary(result)
         result["elapsed_ms"] = round((perf_counter() - start) * 1000, 1)

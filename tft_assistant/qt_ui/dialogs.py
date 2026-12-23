@@ -6,7 +6,8 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-    QProgressBar, QPushButton, QScrollArea, QSlider, QTabWidget, QVBoxLayout, QWidget,
+    QListWidget, QListWidgetItem, QProgressBar, QPushButton, QScrollArea,
+    QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import APP_VERSION, ISSUES_URL, RELEASES_URL, diagnostics as debug
@@ -182,6 +183,96 @@ class QtCompDetailDialog(QDialog):
         req = " · ".join(f"{self.catalog.name(k)}×{v}" for k, v in plan["required"].items()) or "无"
         mis = " · ".join(f"{self.catalog.name(k)}×{v}" for k, v in plan["missing"].items()) or "全部齐备！"
         self.plan_label.setText(f"总需散件：{req}\n\n当前仍缺：{mis}")
+
+
+class QtQuickAddAugmentDialog(QDialog):
+    """Lightweight searchable picker to manually add a missing owned augment from the overlay."""
+
+    def __init__(self, catalog, *, owned_ids=None, on_pick=None, parent=None):
+        super().__init__(parent)
+        self.catalog = catalog
+        self.owned_ids = set(owned_ids or ())
+        self.on_pick = on_pick
+        self.selected_id = None
+        self.setWindowTitle("补录已选海克斯")
+        self.resize(420, 480)
+        self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
+        apply_dark_titlebar(self)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
+
+        hint = QLabel("输入海克斯关键词搜索，双击或点击下方条目即可补录：")
+        hint.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
+        lay.addWidget(hint)
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("例如：掷骰、摇钱树、DD街区、珠光莲花…")
+        self.search_input.textChanged.connect(self._refresh)
+        lay.addWidget(self.search_input)
+
+        self.list_widget = QListWidget()
+        self.list_widget.setStyleSheet(
+            f"QListWidget {{ background: rgba(18, 20, 28, 220); color: {FG_HEX}; "
+            "border: 1px solid rgba(229, 197, 122, 0.25); border-radius: 8px; padding: 4px; font-size: 12px; }"
+            "QListWidget::item { padding: 6px 8px; border-radius: 5px; }"
+            "QListWidget::item:selected { background: rgba(229, 197, 122, 0.22); color: #F7E1A0; }"
+        )
+        self.list_widget.itemDoubleClicked.connect(self._accept_item)
+        lay.addWidget(self.list_widget, 1)
+
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setProperty("variant", "ghost")
+        cancel_btn.clicked.connect(self.reject)
+        btns.addWidget(cancel_btn)
+        add_btn = QPushButton("添加所选")
+        add_btn.setProperty("variant", "gold")
+        add_btn.clicked.connect(lambda: self._accept_item(self.list_widget.currentItem()))
+        btns.addWidget(add_btn)
+        lay.addLayout(btns)
+
+        self._all_items = sorted(
+            (
+                (aid, str(ent.get("name") or catalog.name(aid)))
+                for aid, ent in (catalog.entities.get("augments") or {}).items()
+                if aid
+            ),
+            key=lambda p: p[1],
+        )
+        self._refresh("")
+        self.search_input.setFocus()
+
+    def _refresh(self, query):
+        q = str(query or "").strip().casefold()
+        self.list_widget.clear()
+        count = 0
+        for aid, name in self._all_items:
+            if aid in self.owned_ids:
+                continue
+            norm_nm = name.replace("丶", "").replace("灬", "").replace("犭王", "狂").casefold()
+            if q and (q not in name.casefold()) and (q not in norm_nm) and (q not in aid.casefold()):
+                continue
+            item = QListWidgetItem(name)
+            item.setData(Qt.ItemDataRole.UserRole, aid)
+            self.list_widget.addItem(item)
+            count += 1
+            if count >= 60:
+                break
+        if self.list_widget.count() > 0:
+            self.list_widget.setCurrentRow(0)
+
+    def _accept_item(self, item):
+        if item is None:
+            return
+        aid = item.data(Qt.ItemDataRole.UserRole)
+        if aid:
+            self.selected_id = aid
+            if self.on_pick:
+                self.on_pick(aid, None)
+            self.accept()
 
 
 class QtAugmentHelperDialog(QDialog):
@@ -593,6 +684,22 @@ class QtSettingsDialog(QDialog):
         rec_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
         rec_row.addWidget(rec_hint, 1)
         ol.addLayout(rec_row)
+
+        sort_row = QHBoxLayout()
+        sort_row.setSpacing(10)
+        sort_lbl = QLabel("阵容推荐排序偏好")
+        sort_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 12px; font-weight: 700;")
+        sort_row.addWidget(sort_lbl)
+        self.goal_pref_switch = SegmentedSwitch(
+            {"win": "吃鸡优先", "top4": "前四优先", "placement": "均衡排序"},
+            getattr(app_ref.state, "comp_goal", "placement"),
+        )
+        self.goal_pref_switch.changed.connect(app_ref.set_comp_goal)
+        sort_row.addWidget(self.goal_pref_switch)
+        sort_hint = QLabel("盘面符合度相同时按此策略排序，与主界面实时同步")
+        sort_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        sort_row.addWidget(sort_hint, 1)
+        ol.addLayout(sort_row)
         dl.addWidget(ocard)
 
         # Custom Hotkeys Card

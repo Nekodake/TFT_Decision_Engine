@@ -11,8 +11,9 @@ from ..comp_library import CompLibrary, core_gear, secondary_gear
 from ..custom_comps import CUSTOM_PROVIDER
 from ..hotkeys import CAPTURE_HOTKEY, QUICK_LOOKUP_HOTKEY
 from ..overlay_model import (
-    build_comp_tempo_plan, build_late_cap_and_emblem_hint, gear_alternatives,
-    item_irreplaceable_note, resolve_early_board, resolve_positioning,
+    _unlocked_unit_ids_from_scan,
+    build_comp_tempo_plan, build_comp_unlock_hints, build_late_cap_and_emblem_hint,
+    gear_alternatives, item_irreplaceable_note, resolve_early_board, resolve_positioning,
 )
 from ..s19_mechanics import build_comp_tactical_tips
 from ..team_planner import encode_team_code
@@ -29,7 +30,7 @@ from .widgets import (
 
 QUICK_LOOKUP_TITLE = "云顶高胜率快查"
 SOURCES = {"metatft": "MetaTFT 胜率榜", "academy": "TFT Academy 专家榜", "custom": "我的阵容"}
-GOALS = {"win": "吃鸡率", "top4": "前四率", "placement": "稳上分"}
+GOALS = {"win": "吃鸡优先", "top4": "前四优先", "placement": "均衡排序"}
 
 
 def _clear_layout(layout):
@@ -83,6 +84,7 @@ class QtQuickLookupPanel(QWidget):
                  get_allowed_comps=None, get_comp_pool=None, on_toggle_pool_comp=None,
                  on_open_pool=None, on_new_custom_comp=None, on_edit_custom_comp=None,
                  on_clone_to_custom=None, on_delete_custom_comp=None,
+                 on_goal_changed=None, initial_goal="placement",
                  on_before_action=None, parent=None):
         super().__init__(parent)
         self.request_update = request_update
@@ -110,6 +112,7 @@ class QtQuickLookupPanel(QWidget):
         self.on_edit_custom_comp = on_edit_custom_comp
         self.on_clone_to_custom = on_clone_to_custom
         self.on_delete_custom_comp = on_delete_custom_comp
+        self.on_goal_changed = on_goal_changed
         self.on_before_action = on_before_action
 
         self.catalog = None
@@ -122,6 +125,8 @@ class QtQuickLookupPanel(QWidget):
         self.visible_entries = []
         self.card_widgets = []
         self.selected_id = None
+        self._detail_board_tabs: dict[str, str] = {}
+        self._last_detail_args = None
         self.detail_data = None
         self.target_button = None
 
@@ -140,8 +145,9 @@ class QtQuickLookupPanel(QWidget):
         self.source_switch.changed.connect(self.change_source)
         top_row.addWidget(self.source_switch)
 
-        self.goal_switch = SegmentedSwitch(GOALS, "win")
-        self.goal_switch.changed.connect(lambda _: self.render_list())
+        init_goal = initial_goal if initial_goal in GOALS else "placement"
+        self.goal_switch = SegmentedSwitch(GOALS, init_goal)
+        self.goal_switch.changed.connect(self._handle_goal_changed)
         top_row.addWidget(self.goal_switch)
         top_row.addStretch(1)
 
@@ -263,6 +269,19 @@ class QtQuickLookupPanel(QWidget):
 
     def goal(self):
         return self.goal_switch.value()
+
+    def set_goal(self, goal, *, render=True):
+        if goal not in GOALS:
+            return
+        self.goal_switch.set_value(goal, emit=False)
+        if render:
+            self.render_list(keep_selection=True)
+
+    def _handle_goal_changed(self, goal):
+        if self.on_goal_changed:
+            self.on_goal_changed(goal)
+        else:
+            self.render_list()
 
     def set_auto_scan_checked(self, checked):
         if self.auto_scan_toggle is not None:
@@ -538,12 +557,20 @@ class QtQuickLookupPanel(QWidget):
             pool = self.library.entries(self.goal(), query, show_all, self.owned_components or None, limit=None)
             by_id = self.direction_result["by_id"]
             if show_all or query.strip():
+                g = self.goal()
+                def _row_tie(row_id):
+                    bm = by_id.get(row_id, {})
+                    if g == "win":
+                        return (-bm.get("win_rate", -1.0), -bm.get("strength", -1.0), bm.get("avg_placement", 9.0))
+                    if g == "top4":
+                        return (-bm.get("top4_rate", -1.0), bm.get("avg_placement", 9.0), -bm.get("strength", -1.0))
+                    return (bm.get("avg_placement", 9.0), -bm.get("strength", -1.0), -bm.get("top4_rate", -1.0))
                 ordered = sorted(
                     pool,
                     key=lambda r: (
                         r["id"] not in by_id,
                         -(by_id.get(r["id"], {}).get("fit_pct", -1)),
-                        by_id.get(r["id"], {}).get("avg_placement", 9.0),
+                        *_row_tie(r["id"]),
                         -(by_id.get(r["id"], {}).get("score", -1)),
                     ),
                 )
@@ -707,11 +734,19 @@ class QtQuickLookupPanel(QWidget):
         for card, row in zip(self.card_widgets, self.visible_entries):
             card.set_active(row["id"] == self.selected_id)
         self.detail_data = self.library.details(self.selected_id)
-        self._render_detail(self.detail_data, entry.get("component_match"), entry.get("board_match"))
+        self._last_detail_args = (self.detail_data, entry.get("component_match"), entry.get("board_match"))
+        self._render_detail(*self._last_detail_args)
         self.detail_scroll.verticalScrollBar().setValue(0)
 
-    def _section_card(self, title, active=False):
-        card = GlassCard(radius=12, active=active, clickable=False)
+    def _switch_detail_board_tab(self, comp_id: str, tab: str):
+        self._detail_board_tabs[str(comp_id)] = tab
+        if self._last_detail_args:
+            pos = self.detail_scroll.verticalScrollBar().value()
+            self._render_detail(*self._last_detail_args)
+            self.detail_scroll.verticalScrollBar().setValue(pos)
+
+    def _section_card(self, title, active=False, tone=None):
+        card = GlassCard(radius=12, active=active, clickable=False, tone=tone)
         lay = QVBoxLayout(card)
         lay.setContentsMargins(14, 11, 14, 12)
         lay.setSpacing(7)
@@ -843,44 +878,141 @@ class QtQuickLookupPanel(QWidget):
                 ms.setStyleSheet(f"color: {MUTED_HEX}; font-size: 12px;")
                 fit_box.addWidget(ms)
 
-        # Inline Hex Positioning Board (Academy direct or bridged via related_academy!)
+        # Unified 3-stage Hex Board Showcase: 4-Lv Early / 6-Lv Mid / Final Board!
         board_info = resolve_positioning(details, self.catalog)
-        if board_info and board_info.get("cells"):
-            bsec = self._section_card(board_info["source_label"])
-            bsec.addWidget(HexBoardWidget(board_info["cells"], self.icon_cache, height=204))
-
-        # Early Transition & Item Holders (Stage 2-3)
         early = resolve_early_board(details, self.catalog)
-        if early:
-            esec = self._section_card(early["source_label"])
-            if early["early_units"]:
-                prow = QHBoxLayout()
-                prow.setSpacing(7)
-                for u in early["early_units"][:7]:
-                    prow.addWidget(ChampionPortrait(u, self.icon_cache, size=38, is_star=(u.get("stars") == 3), show_name=True))
-                prow.addStretch(1)
-                esec.addLayout(prow)
-            for holder in early["item_holders"][:2]:
-                hr = QHBoxLayout()
-                hr.setSpacing(6)
-                hl = QLabel(f"装备打工 · {holder['name']}")
-                hl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 12px; font-weight: 700;")
-                hr.addWidget(hl)
-                for it in holder["items"][:3]:
-                    pix = self.icon_cache.get(it["id"], 24, item=True, radius=5)
-                    if pix:
-                        ic = QLabel()
-                        ic.setPixmap(pix)
-                        ic.setFixedSize(24, 24)
-                        ic.setToolTip(it["name"])
-                        hr.addWidget(ic)
-                hr.addStretch(1)
-                esec.addLayout(hr)
-            if early["flex_units"]:
-                fl = QLabel("高人口补强：" + " · ".join(u["name"] for u in early["flex_units"]))
-                fl.setWordWrap(True)
-                fl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 12px;")
-                esec.addWidget(fl)
+        has_final = bool(board_info and board_info.get("cells"))
+        has_early = bool(early and (early.get("early_cells") or early.get("early_units")))
+        has_mid = bool(early and (early.get("mid_cells") or early.get("mid_units")))
+        tab_opts = {}
+        if has_early:
+            tab_opts["early"] = "4级前期"
+        if has_mid:
+            tab_opts["mid"] = "6级中期"
+        if has_final:
+            tab_opts["final"] = "最终大成"
+
+        cid_str = str(details.get("id") or self.selected_id or "")
+        active_tab = self._detail_board_tabs.get(cid_str, "final" if has_final else next(iter(tab_opts), "final"))
+        if active_tab not in tab_opts and tab_opts:
+            active_tab = "final" if "final" in tab_opts else next(iter(tab_opts))
+
+        if tab_opts:
+            if active_tab == "final" and has_final:
+                sec_title = board_info["source_label"]
+            elif active_tab == "mid" and early:
+                sec_title = f"6级中期过渡（3 阶段） · {early['source_label']}"
+            else:
+                sec_title = f"4级前期过渡（2 阶段） · {early['source_label']}" if early else "站位"
+            bsec = self._section_card(sec_title)
+            if len(tab_opts) >= 2:
+                sw_row = QHBoxLayout()
+                sw = SegmentedSwitch(tab_opts, active_tab)
+                sw.changed.connect(lambda t, c=cid_str: self._switch_detail_board_tab(c, t))
+                sw_row.addWidget(sw)
+                sw_row.addStretch(1)
+                bsec.addLayout(sw_row)
+
+            if active_tab == "final" and has_final:
+                bsec.addWidget(HexBoardWidget(board_info["cells"], self.icon_cache, height=204))
+            elif early:
+                is_mid = (active_tab == "mid")
+                cells = early.get("mid_cells" if is_mid else "early_cells") or []
+                units_phase = early.get("mid_units" if is_mid else "early_units") or []
+                if cells:
+                    bsec.addWidget(HexBoardWidget(cells, self.icon_cache, height=192))
+                elif units_phase:
+                    prow = QHBoxLayout()
+                    prow.setSpacing(7)
+                    for u in units_phase[:7]:
+                        prow.addWidget(ChampionPortrait(u, self.icon_cache, size=38, is_star=(u.get("stars") == 3), show_name=True))
+                    prow.addStretch(1)
+                    bsec.addLayout(prow)
+
+                traits = early.get("mid_traits" if is_mid else "early_traits") or []
+                if traits:
+                    tr_row = QHBoxLayout()
+                    tr_row.setSpacing(6)
+                    tl = QLabel("激活过渡羁绊：")
+                    tl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px;")
+                    tr_row.addWidget(tl)
+                    for tr in traits[:5]:
+                        tr_row.addWidget(pill_badge(tr))
+                    tr_row.addStretch(1)
+                    bsec.addLayout(tr_row)
+
+                transfers = early.get("holder_transfers") or []
+                for tr in transfers[:2]:
+                    hr = QHBoxLayout()
+                    hr.setSpacing(6)
+                    hl = QLabel("装备打工 · " + tr["text"])
+                    hl.setWordWrap(True)
+                    hl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 12px; font-weight: 700;")
+                    hr.addWidget(hl, 1)
+                    for it in (tr.get("items") or [])[:3]:
+                        pix = self.icon_cache.get(it["id"], 24, item=True, radius=5)
+                        if pix:
+                            ic = QLabel()
+                            ic.setPixmap(pix)
+                            ic.setFixedSize(24, 24)
+                            ic.setToolTip(it["name"])
+                            hr.addWidget(ic)
+                    bsec.addLayout(hr)
+
+                stage_tip = early.get("stage3_tip" if is_mid else "stage2_tip") or ""
+                if stage_tip:
+                    st = QLabel(("3 阶段过渡思路：" if is_mid else "2 阶段过渡思路：") + stage_tip)
+                    st.setWordWrap(True)
+                    st.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 12px;")
+                    bsec.addWidget(st)
+                if early.get("flex_units"):
+                    fl = QLabel("高人口补强：" + " · ".join(u["name"] for u in early["flex_units"]))
+                    fl.setWordWrap(True)
+                    fl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 12px;")
+                    bsec.addWidget(fl)
+
+        role_gear_preview = list(core_gear(details.get("gear") or []))
+        carry_preview = next((g["unit"]["id"] for r, g in role_gear_preview if r == "主C"), details.get("primary"))
+        tank_preview = next((g["unit"]["id"] for r, g in role_gear_preview if r == "主坦"), None)
+
+        # Prominent Gold-Framed Unlockable Champion Callout (placed right above Tempo Plan; hides already-unlocked champs)
+        unlock_hints = build_comp_unlock_hints(
+            details.get("units"), self.catalog,
+            early_board=early, stage=(self.board_scan or {}).get("stage"),
+            carry_id=carry_preview, unlocked_ids=_unlocked_unit_ids_from_scan(self.board_scan),
+        )
+        if unlock_hints:
+            has_key = any(uh.get("is_key") or uh.get("urgent") for uh in unlock_hints)
+            usec = self._section_card(
+                f"★ 关键解锁条件（共 {len(unlock_hints)} 名）"
+                if has_key else f"◆ 本阵解锁弈子提示（共 {len(unlock_hints)} 名）",
+                tone="gold",
+            )
+            for uh in unlock_hints:
+                urow = QHBoxLayout()
+                urow.setSpacing(8)
+                pix = self.icon_cache.get(uh.get("id"), 28, radius=6)
+                if pix:
+                    ic = QLabel()
+                    ic.setPixmap(pix)
+                    ic.setFixedSize(28, 28)
+                    ic.setStyleSheet("border: 1.5px solid rgba(245, 220, 155, 0.85); border-radius: 6px;")
+                    urow.addWidget(ic, 0, Qt.AlignmentFlag.AlignTop)
+                txt_col = QVBoxLayout()
+                txt_col.setContentsMargins(0, 0, 0, 0)
+                txt_col.setSpacing(2)
+                role_tag = "主C · " if uh.get("is_carry") else (f"{uh['cost']}费核心 · " if uh.get("cost", 0) >= 4 else "")
+                ul = QLabel(f"<b>{uh['name']}</b>（{role_tag}{uh['badge']}）：{uh['condition']}")
+                ul.setWordWrap(True)
+                ul.setStyleSheet(f"color: {GOLD_BRIGHT_HEX if (uh.get('is_key') or uh.get('urgent')) else FG_HEX}; font-size: 12px;")
+                txt_col.addWidget(ul)
+                if uh.get("caution"):
+                    caut = QLabel("⚠ " + uh["caution"])
+                    caut.setWordWrap(True)
+                    caut.setStyleSheet(f"color: {WARN_HEX}; font-size: 11.5px; font-weight: 700;")
+                    txt_col.addWidget(caut)
+                urow.addLayout(txt_col, 1)
+                usec.addLayout(urow)
 
         # Round-exact Tempo Plan (Leveling + Rolling + Seraphine 2-1~2-3 unlock reminder)
         tempo = build_comp_tempo_plan(
@@ -913,15 +1045,15 @@ class QtQuickLookupPanel(QWidget):
         rl_lbl.setWordWrap(True)
         rl_lbl.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 12px;")
         tplan.addWidget(rl_lbl)
-        role_gear_preview = list(core_gear(details.get("gear") or []))
-        carry_preview = next((g["unit"]["id"] for r, g in role_gear_preview if r == "主C"), details.get("primary"))
-        tank_preview = next((g["unit"]["id"] for r, g in role_gear_preview if r == "主坦"), None)
         late_cap = build_late_cap_and_emblem_hint(details, details.get("units"), early, carry_preview, tank_preview, self.catalog)
-        for key in ("cap_line", "emblem_line"):
+        for key in ("cap_line", "emblem_line", "flex_swap_line"):
             if late_cap.get(key):
                 cl = QLabel(late_cap[key])
                 cl.setWordWrap(True)
-                cl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px;")
+                if key == "flex_swap_line":
+                    cl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11.5px; font-weight: 600;")
+                else:
+                    cl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px;")
                 tplan.addWidget(cl)
 
         # Gameplay & Roster

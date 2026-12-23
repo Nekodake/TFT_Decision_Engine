@@ -357,9 +357,10 @@ class QtCustomCompEditorDialog(QDialog):
 
         self._editing_id = str(comp_data["id"]) if (isinstance(comp_data, dict) and str(comp_data.get("id", "")).startswith("custom:")) else None
         initial = normalize_custom_comp(comp_data or {"name": ""}, catalog=catalog) if comp_data else None
-        self.early_unit_ids: list[str] = [
-            u["id"] for u in ((initial or {}).get("early_units") or []) if isinstance(u, dict) and u.get("id")
-        ]
+        self._board_mode: str = "final"
+        self._final_cells: list[dict] = list((initial or {}).get("position_units") or [])
+        self._early_cells: list[dict] = self._hydrate_early_cells((initial or {}).get("early_units") or [])
+        self.early_unit_ids: list[str] = [u["id"] for u in self._early_cells if u.get("id")]
         self._cost_filter = "all"
         self._item_cat_filter = "all"
         self._picker_tab = "champions"
@@ -438,6 +439,20 @@ class QtCustomCompEditorDialog(QDialog):
         self.pace_combo.setFixedWidth(104)
         meta_row.addWidget(self.pace_combo)
         left_col.addLayout(meta_row)
+
+        # Board mode switch: Final 4x7 Board vs Optional Early Transition 4x7 Board
+        bmode_row = QHBoxLayout()
+        bmode_row.setSpacing(8)
+        self.board_mode_switch = SegmentedSwitch(
+            {"final": "最终大成站位", "early": "前期过渡站位（可选）"},
+            "final",
+        )
+        self.board_mode_switch.changed.connect(self._switch_board_mode)
+        bmode_row.addWidget(self.board_mode_switch)
+        self.board_mode_hint = QLabel("留空前期站位时，系统会自动按最终阵推演 4/6 人口过渡阵")
+        self.board_mode_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10.5px;")
+        bmode_row.addWidget(self.board_mode_hint, 1)
+        left_col.addLayout(bmode_row)
 
         # Live active S19 traits strip
         self.traits_label = QLabel("已激活羁绊：请从右侧英雄库点击添加棋子到下方 4×7 蜂巢棋盘")
@@ -602,11 +617,54 @@ class QtCustomCompEditorDialog(QDialog):
         root.addLayout(foot)
 
         self._rebuild_subfilters()
-        if initial and initial.get("position_units"):
-            self.board.set_cells(initial["position_units"])
+        if self._final_cells:
+            self.board.set_cells(self._final_cells)
         else:
             self._refresh_inspector(-1)
             self._on_board_changed()
+        self._render_picker()
+
+    def _hydrate_early_cells(self, early_units: list[dict]) -> list[dict]:
+        """Ensure every custom early_unit has a valid unique board_index for 4x7 hex editing."""
+        used = set()
+        cells = []
+        open_order = (*range(0, 7), *range(21, 28), *range(7, 21))
+        for eu in (early_units or []):
+            if not isinstance(eu, dict) or not eu.get("id"):
+                continue
+            bidx = eu.get("board_index")
+            if not isinstance(bidx, int) or not (0 <= bidx < 28) or bidx in used:
+                bidx = next((idx for idx in open_order if idx not in used), None)
+            if bidx is None:
+                continue
+            used.add(bidx)
+            cells.append({
+                "id": eu["id"],
+                "board_index": bidx,
+                "stars": 3 if eu.get("stars") == 3 else (2 if eu.get("stars") == 2 else 1),
+                "items": list(eu.get("items") or [])[:3],
+            })
+        return cells
+
+    def _sync_active_board_storage(self):
+        exported = self.board.export_cells()
+        if self._board_mode == "early":
+            self._early_cells = exported
+            self.early_unit_ids = [u["id"] for u in self._early_cells if u.get("id")]
+        else:
+            self._final_cells = exported
+
+    def _switch_board_mode(self, mode: str):
+        if mode not in ("final", "early") or mode == self._board_mode:
+            return
+        self._sync_active_board_storage()
+        self._board_mode = mode
+        if mode == "early":
+            self.board_mode_hint.setText("正在编辑「前期过渡站位」：可自由摆 4~6 张低费卡并给打工卡穿过渡装")
+            self.board.set_cells(self._early_cells)
+        else:
+            self.board_mode_hint.setText("留空前期站位时，系统会自动按最终阵推演 4/6 人口过渡阵")
+            self.board.set_cells(self._final_cells)
         self._render_picker()
 
     def _populate_templates(self):
@@ -638,18 +696,25 @@ class QtCustomCompEditorDialog(QDialog):
             self.pace_combo.setCurrentText(draft["pace_badge"])
         self.tempo_input.setText(draft.get("tempo_note") or "")
         self.notes_edit.setPlainText(draft.get("notes") or "")
-        self.early_unit_ids = [u["id"] for u in (draft.get("early_units") or []) if u.get("id")]
-        self.board.set_cells(draft.get("position_units") or [])
+        self._final_cells = list(draft.get("position_units") or [])
+        self._early_cells = self._hydrate_early_cells(draft.get("early_units") or [])
+        self.early_unit_ids = [u["id"] for u in self._early_cells if u.get("id")]
+        self.board.set_cells(self._early_cells if self._board_mode == "early" else self._final_cells)
         self._render_picker()
-        self.status_label.setText(f"已载入模板「{draft['name']}」，可自由拖拽站位、增改装备与笔记。")
+        self.status_label.setText(f"已载入模板「{draft['name']}」（含最终站位与前期过渡），可自由拖拽微调。")
 
     def _clear_board(self):
         self.board.set_cells([])
-        self.early_unit_ids = []
+        if self._board_mode == "early":
+            self._early_cells = []
+            self.early_unit_ids = []
+        else:
+            self._final_cells = []
         self._render_picker()
 
     def _copy_team_code(self):
-        units = [{"id": u["id"]} for u in self.board.export_cells()]
+        self._sync_active_board_storage()
+        units = [{"id": u["id"]} for u in self._final_cells]
         if not units or not self.catalog:
             self.status_label.setText("请先在棋盘上放置至少 1 名棋子再复制阵容码。")
             return
@@ -665,10 +730,14 @@ class QtCustomCompEditorDialog(QDialog):
         self.status_label.setText(f"已复制「{name}」小队规划器阵容码（游戏内 Ctrl+V 导入）。")
 
     def _on_board_changed(self):
+        self._sync_active_board_storage()
         placed = self.board.export_cells()
         uids = [u["id"] for u in placed]
         item_cnt = sum(len(u.get("items") or []) for u in placed)
-        self.status_label.setText(f"当前棋盘：{len(placed)} 名棋子 · {item_cnt} 件装备 · {len(self.early_unit_ids)} 名打工卡")
+        mode_lbl = "前期过渡" if self._board_mode == "early" else "最终大成"
+        self.status_label.setText(
+            f"当前({mode_lbl})：{len(placed)} 名棋子 · {item_cnt} 件装备 | 最终 {len(self._final_cells)} 人 · 前期 {len(self._early_cells)} 人"
+        )
         if not uids:
             self.traits_label.setText("已激活羁绊：请从右侧「英雄库」点击添加棋子到 4×7 蜂巢棋盘")
             self.traits_label.setStyleSheet(
@@ -797,10 +866,15 @@ class QtCustomCompEditorDialog(QDialog):
     def _toggle_early_unit(self, uid: str):
         if uid in self.early_unit_ids:
             self.early_unit_ids.remove(uid)
+            self._early_cells = [c for c in self._early_cells if c.get("id") != uid]
         else:
             if len(self.early_unit_ids) >= 6:
-                self.early_unit_ids.pop(0)
+                dropped = self.early_unit_ids.pop(0)
+                self._early_cells = [c for c in self._early_cells if c.get("id") != dropped]
             self.early_unit_ids.append(uid)
+            self._early_cells = self._hydrate_early_cells(self._early_cells + [{"id": uid, "stars": 1, "items": []}])
+        if self._board_mode == "early":
+            self.board.set_cells(self._early_cells)
         self._render_picker()
         self._on_board_changed()
 
@@ -976,6 +1050,7 @@ class QtCustomCompEditorDialog(QDialog):
         self.picker_scroll.verticalScrollBar().setValue(0)
 
     def build_payload(self) -> dict:
+        self._sync_active_board_storage()
         return normalize_custom_comp({
             "id": self._editing_id,
             "season": self.catalog.season if self.catalog else None,
@@ -983,13 +1058,14 @@ class QtCustomCompEditorDialog(QDialog):
             "pace_badge": self.pace_combo.currentText(),
             "tempo_note": self.tempo_input.text().strip(),
             "notes": self.notes_edit.toPlainText().strip(),
-            "position_units": self.board.export_cells(),
-            "early_units": [{"id": uid, "stars": 1, "items": []} for uid in self.early_unit_ids],
+            "position_units": list(self._final_cells),
+            "early_units": list(self._early_cells),
         }, catalog=self.catalog)
 
     def _save_current(self, *, lock_after=False):
-        if not self.board.cells:
-            self.status_label.setText("请至少在棋盘上放置 1 名棋子后再保存。")
+        self._sync_active_board_storage()
+        if not self._final_cells:
+            self.status_label.setText("请至少在「最终大成站位」放置 1 名棋子后再保存。")
             self.status_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11.5px; font-weight: 700;")
             return
         entry = self.build_payload()

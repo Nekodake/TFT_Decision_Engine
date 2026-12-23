@@ -506,19 +506,18 @@ class QtSchemeBTests(unittest.TestCase):
                 self.assertFalse(win.overlay.detail_pinned)
                 self.assertTrue(win.overlay.visible)
 
-                # Locking a comp BEFORE any F8 scan still highlights matching cards via quick shop scan
-                from tft_assistant.calibration import TOCKERS_SHOP_DX
+                # Locking a comp BEFORE any F8 scan still highlights matching cards via quick PvP shop scan
                 target_comp = cat.pack["comps"][0]
                 target_unit = target_comp["units"][0]
                 win.set_target_comp(target_comp["id"])
                 win.shop_scan_results.put((
                     [None, target_unit, None, target_unit, None],
                     ["", cat.name(target_unit), "", cat.name(target_unit), ""],
-                    "tockers", 38.0, win.capture_generation, None,
+                    "pvp", 28.0, win.capture_generation, None,
                 ))
                 win.drain_shop_scan()
-                self.assertEqual(win.detected_layout, "tockers")
-                self.assertAlmostEqual(win._effective_calibration()["shop_dx"], TOCKERS_SHOP_DX)
+                self.assertEqual(win.detected_layout, "pvp")
+                self.assertAlmostEqual(win._effective_calibration()["shop_dx"], 0.0)
                 # Locking a comp suppresses cross-comp flexible slam recommendations
                 win.last_board_scan["inventory_components"] = {"DA_Component_BFSword": 1, "DA_Component_NeedlesslyLargeRod": 1}
                 payload = win._build_board_overlay_payload()
@@ -652,17 +651,27 @@ class QtSchemeBTests(unittest.TestCase):
                 prim_ids = {it["id"] for it in g0["items"]}
                 for alt in g0.get("alternatives") or []:
                     self.assertNotIn(alt["id"], prim_ids)
-                self.assertIn("9人口补强", det_any["late_cap"]["cap_line"])
+                self.assertIn("人口补强", det_any["late_cap"]["cap_line"])
                 self.assertIn("转职去向", det_any["late_cap"]["emblem_line"])
+                # 9-unit full roster (e.g. 431001 Pentakill Mordekaiser) must label "10人口补强" and not suggest non-breakpoint Vi
+                det_9 = lib_mt.details("431001")
+                lc_9 = build_late_cap_and_emblem_hint(det_9, det_9.get("units"), None, None, None, cat)
+                self.assertTrue(lc_9["cap_line"].startswith("10人口补强"))
+                self.assertNotIn("蔚", lc_9["cap_line"])
+                # 6 Ocean Song with redundant 1-cost Zoe (431006) surfaces a clear flex_swap_line note
+                det_os = lib_mt.details("431006")
+                lc_os = build_late_cap_and_emblem_hint(det_os, det_os.get("units"), None, None, None, cat)
+                self.assertIn("佐伊", lc_os.get("flex_swap_line") or "")
+                self.assertIn("6 海之歌", lc_os.get("flex_swap_line") or "")
 
-                # 3) Dark bought-out shop strip cleanly returns [None]*5 and preserves prefer_tockers layout
+                # 3) Dark bought-out shop strip cleanly returns [None]*5 in pure PvP single-path mode
                 from PIL import Image
                 from tft_assistant.board_scanner import FastBoardScanner
                 dark_strip = Image.new("RGB", (600, 120), (8, 10, 14))
                 scanner = FastBoardScanner(cat)
-                empty_res = scanner.scan_shop_strip(dark_strip, (2560, 1440), (0.23, 0.875, 0.84, 0.998), prefer_tockers=True)
+                empty_res = scanner.scan_shop_strip(dark_strip, (2560, 1440), (0.23, 0.875, 0.84, 0.998))
                 self.assertEqual(empty_res["shop_units"], [None, None, None, None, None])
-                self.assertEqual(empty_res["layout"], "tockers")
+                self.assertEqual(empty_res["layout"], "pvp")
 
                 # 4) Dead game HWND triggers automatic window refresh in auto_tick even with auto_board_scan=False
                 win.auto_board_scan = False
@@ -919,24 +928,26 @@ class QtSchemeBTests(unittest.TestCase):
 
                 # 12) Carry-weighted carousel (2.2x + pair bonus) & Reforger unneeded-component advice
                 if draven_cid:
-                    # With IE + Shojin owned, Draven still needs LW (Bow+Glove) while tank needs 2x ChainVest
-                    # Carry components (2.2 each) must rank ahead of Tank's 2x ChainVest (2.0)!
-                    h_cw = craftable_and_carousel({"stage": "3-5", "equipped_items": [ie_id, shojin_id]}, draven_det, cat)
-                    top2_ids = [c["id"] for c in h_cw["carousel_components"][:2]]
-                    self.assertEqual(set(top2_ids), {"DA_Component_RecurveBow", "DA_Component_SparringGloves"})
-                    # Holding SparringGloves on bench gives RecurveBow the pair-completion boost -> strict #1!
-                    h_pair = craftable_and_carousel(
-                        {"stage": "3-5", "equipped_items": [ie_id, shojin_id],
-                         "inventory_components": {"DA_Component_SparringGloves": 1}},
-                        draven_det, cat,
-                    )
-                    self.assertEqual(h_pair["carousel_components"][0]["id"], "DA_Component_RecurveBow")
-                    # When Draven already finished all 3 core items (IE + Shojin + LW) and bench has RecurveBow + Reforger,
+                    # Dynamically read Draven's top-3 core items from current snapshot so daily meta shifts never break the test
+                    dr_carry_items = [it["id"] for it in (draven_det["gear"][0]["summary"] or [])[:3]]
+                    recipes_map = (cat.pack.get("academy") or {}).get("recipes") or cat.pack.get("recipes", {})
+                    if len(dr_carry_items) == 3 and len(recipes_map.get(dr_carry_items[2]) or ()) == 2:
+                        c_pair = list(recipes_map[dr_carry_items[2]])
+                        h_cw = craftable_and_carousel({"stage": "3-5", "equipped_items": dr_carry_items[:2]}, draven_det, cat)
+                        top2_ids = [c["id"] for c in h_cw["carousel_components"][:2]]
+                        self.assertTrue(set(c_pair).issubset(set(top2_ids)))
+                        # Holding one half on bench gives the other half the pair-completion boost -> strict #1!
+                        h_pair = craftable_and_carousel(
+                            {"stage": "3-5", "equipped_items": dr_carry_items[:2],
+                             "inventory_components": {c_pair[1]: 1}},
+                            draven_det, cat,
+                        )
+                        self.assertEqual(h_pair["carousel_components"][0]["id"], c_pair[0])
+                    # When Draven already finished all 3 core items and bench has RecurveBow + Reforger,
                     # Reforger advice must flag that secondary carry Kai'Sa still uses RecurveBow for Guinsoo!
-                    lw_id = cat.resolve("最后的轻语", "items")
                     h_ov_ref = craftable_and_carousel(
                         {"stage": "4-1", "has_reforger": True,
-                         "equipped_items": [ie_id, shojin_id, lw_id],
+                         "equipped_items": dr_carry_items,
                          "inventory_components": {"DA_Component_RecurveBow": 1}},
                         draven_det, cat,
                     )
@@ -1184,9 +1195,15 @@ class QtSchemeBTests(unittest.TestCase):
         )
         self.assertIn("德莱文", with_board["candidates"][0]["name"])
 
-        # Equal board fit (e.g. empty board all at 0%) must sort by lower average placement (avg_placement asc)
-        empty_rec = recommend_directions({"stage": "1-1"}, cat, source="metatft", goal="win", limit=5)
-        cands_0 = [c for c in empty_rec["candidates"] if c["fit_pct"] == 0]
+        # Equal board fit (e.g. empty board all at 0%) obeys the selected goal metric (win_rate desc for win, avg_placement asc for placement)
+        empty_rec_win = recommend_directions({"stage": "1-1"}, cat, source="metatft", goal="win", limit=5)
+        cands_w = [c for c in empty_rec_win["candidates"] if c["fit_pct"] == 0]
+        self.assertGreaterEqual(len(cands_w), 3)
+        wins = [c["win_rate"] for c in cands_w]
+        self.assertEqual(wins, sorted(wins, reverse=True))
+
+        empty_rec_bal = recommend_directions({"stage": "1-1"}, cat, source="metatft", goal="placement", limit=5)
+        cands_0 = [c for c in empty_rec_bal["candidates"] if c["fit_pct"] == 0]
         self.assertGreaterEqual(len(cands_0), 3)
         avgs = [c["avg_placement"] for c in cands_0]
         self.assertEqual(avgs, sorted(avgs))
@@ -1217,7 +1234,7 @@ class QtSchemeBTests(unittest.TestCase):
         self.assertEqual({s["id"]: s["tag"] for s in ekko_g["shop_slots"]},
                          {"DA_Kennen19": "真伤收菜", "DA_Qiyana19": "真伤收菜"})
 
-        # With Senna on board, Qiyana highlights as 真伤收菜 alongside pairs, Illaoi & AD holder
+        # With Senna on board, Stage 1 declutter caps highlights to <=2 slots prioritizing the pair first
         scan = {
             "stage": "1-3",
             "recap_units": [{"id": "DA_Senna19"}],
@@ -1226,19 +1243,29 @@ class QtSchemeBTests(unittest.TestCase):
         }
         opened = build_overlay_payload(scan, cat)
         self.assertEqual(opened["mode"], "comps")
+        self.assertTrue(opened["stage1_compact"])
         self.assertIn("2-1", opened["opener_banner"])
         self.assertIn(cat.name("DA_GuinsoosRageblade"), opened["opener_banner"])
         self.assertIn(opened["items"][0]["name"], opened["opener_banner"])
-        self.assertIn("真伤收菜", opened["shop_line"])
         slots = {s["slot"]: s for s in opened["shop_highlight_slots"]}
-        self.assertEqual(set(slots), set(range(5)))
-        for i, (style, tag, priority) in enumerate([
-            ("pair", "★ 对子", True), ("pair", "★ 对子", True), ("econ", "真伤收菜", True),
-            ("econ", "大触掉钱", True), ("holder", "带物装打工", False),
-        ]):
+        self.assertEqual(set(slots), {0, 1})
+        for i in (0, 1):
             uid = scan["shop_units"][i]
             self.assertEqual((slots[i]["id"], slots[i]["name"]), (uid, cat.name(uid)))
-            self.assertEqual((slots[i]["style"], slots[i]["tag"], slots[i]["priority"]), (style, tag, priority))
+            self.assertEqual((slots[i]["style"], slots[i]["tag"], slots[i]["priority"]), ("pair", "★ 对子", True))
+
+        # Without a pair, Senna activates Qiyana 真伤收菜 alongside Illaoi 大触掉钱 (still capped at 2 slots)
+        scan_econ = {
+            "stage": "1-3",
+            "recap_units": [{"id": "DA_Senna19"}],
+            "inventory_components": {"DA_Component_RecurveBow": 1, "DA_Component_NeedlesslyLargeRod": 1},
+            "shop_units": ["DA_Qiyana19", "DA_Illaoi19", "DA_Ashe19", None, None],
+        }
+        opened_econ = build_overlay_payload(scan_econ, cat)
+        self.assertIn("真伤收菜", opened_econ["shop_line"])
+        econ_slots = {s["id"]: s for s in opened_econ["shop_highlight_slots"]}
+        self.assertEqual(econ_slots["DA_Qiyana19"]["tag"], "真伤收菜")
+        self.assertEqual(econ_slots["DA_Illaoi19"]["tag"], "大触掉钱")
 
         later = build_overlay_payload({**scan, "stage": "2-1"}, cat)
         self.assertIsNone(later.get("opener_banner"))
@@ -1294,13 +1321,13 @@ class QtSchemeBTests(unittest.TestCase):
                     self.assertFalse(reloaded["show_reforge_hint"])
                     self.assertTrue(reloaded["opener_pair"])
 
-                # Disabling opener_econ hides Qiyana/Illaoi econ tags while keeping shop pairs & holders
+                # Disabling opener_econ hides Qiyana/Illaoi econ tags while keeping shop pairs (capped at <=2 slots)
                 s1_no_econ = build_stage1_opener_guide(
                     {"stage": "1-3", "inventory_components": {"DA_Component_RecurveBow": 1, "DA_Component_NeedlesslyLargeRod": 1},
                      "shop_units": ["DA_Kennen19", "DA_Kennen19", "DA_Qiyana19", "DA_Illaoi19", "DA_Ashe19"]},
                     cat, prefs={"opener_econ": False},
                 )
-                self.assertEqual([s["style"] for s in s1_no_econ["shop_slots"]], ["pair", "pair", "holder"])
+                self.assertEqual([s["style"] for s in s1_no_econ["shop_slots"]], ["pair", "pair"])
                 # Disabling opener_enabled turns off Stage 1 opener guide completely
                 self.assertIsNone(build_stage1_opener_guide({"stage": "1-3", "shop_units": ["DA_Kennen19"]*2}, cat, prefs={"opener_enabled": False}))
                 # Disabling show_reforge_hint & show_seraphine_alert & show_pacing_hint suppresses them in overlay payload
@@ -1891,7 +1918,7 @@ class QtSchemeBTests(unittest.TestCase):
             "equipped_items": ["DA_Pentakill19_Emblem"],
         }
         p_early_match = build_overlay_payload(early_match_scan, cat, source="metatft", target_comp=morde_id)
-        self.assertIn("已持本阵转职", p_early_match["emblem_line"] or "")
+        self.assertIn("转职优化", p_early_match["emblem_line"] or "")
         self.assertNotIn("变阵", p_early_match["emblem_line"] or "")
 
         # 3) Augment OCR tier & exclamation mark disambiguation + hybrid stat neutrality

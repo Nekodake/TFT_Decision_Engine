@@ -188,7 +188,26 @@ def _evaluate_solo_leveling(catalog, scan, profile=None):
     return round(delta, 2), reasons, short_notes, fit_tag, fit_tone
 
 
+def _synth_gold_amount(augment_id) -> int | None:
+    if isinstance(augment_id, str) and augment_id.startswith("SYNTH_GOLD_"):
+        tail = augment_id[len("SYNTH_GOLD_"):]
+        if tail.isdigit():
+            return int(tail)
+    return None
+
+
+def _effective_augment_rating(catalog, augment_id, stage=None):
+    amt = _synth_gold_amount(augment_id)
+    if amt is not None:
+        # Dynamic pure-gold cashout fallback cards (e.g. 获得21金币 / 获得28金币).
+        tier = "S" if amt >= 30 else ("A" if amt >= 20 else "B")
+        return {"tier": tier, "stage": stage or "通用", "provider": "动态金币保底", "category": None}
+    return augment_rating(catalog, augment_id, stage)
+
+
 def _augment_tags(catalog, augment_id):
+    if _synth_gold_amount(augment_id) is not None:
+        return {"econ"}
     raw_tiers = ((catalog.pack.get("raw") or {}).get("tiers") or {})
     inner = (raw_tiers.get("content") or {}).get("content") or {}
     tag_map = inner.get("tags") or raw_tiers.get("tags") or {}
@@ -342,6 +361,22 @@ def _extract_comp_profile(catalog, comp, *, scan=None, bridge_academy=False):
 
 
 def _analyze_augment(catalog, augment_id):
+    synth_gold = _synth_gold_amount(augment_id)
+    if synth_gold is not None:
+        return {
+            "name": f"获得{synth_gold}金币",
+            "tags": {"econ"},
+            "linked_traits": [],
+            "is_emblem_or_tour": False,
+            "is_trait_specific": False,
+            "is_burst_econ": synth_gold >= 18,
+            "granted_items": [],
+            "granted_parts": [],
+            "granted_units": [],
+            "damage_bias": None,
+            "is_reroll": False,
+            "is_fast_level": synth_gold >= 20,
+        }
     entry = catalog.entities.get("augments", {}).get(augment_id) or {}
     name = entry.get("name") or catalog.name(augment_id)
     desc = _strip_html(entry.get("description") or "")
@@ -379,11 +414,6 @@ def _analyze_augment(catalog, augment_id):
             if len(tn) >= 2 and tn in desc:
                 _add_trait(tn)
 
-    is_emblem_or_tour = any(k in name for k in ("之环", "之冕", "纹章", "转职", "棱彩巡演")) or any(
-        b.endswith(("纹章", "转职")) for b in brackets
-    )
-    is_trait_specific = bool(linked_traits) and ("trait" in tags or is_emblem_or_tour)
-
     # 2. Detect granted non-emblem items & components & units from 【...】
     granted_items = []
     granted_parts = []
@@ -404,6 +434,48 @@ def _analyze_augment(catalog, augment_id):
         uid = catalog.resolve(tok, "champions")
         if uid and uid not in granted_units:
             granted_units.append(uid)
+
+    # 1b. Infer trait exclusivity from trait-prefixed augment IDs & shared traits of granted units
+    id_matched_trait = False
+    if not linked_traits:
+        for tid, tinfo in (catalog.entities.get("traits") or {}).items():
+            tn = tinfo.get("name")
+            if tid and tn and augment_id.startswith(f"{tid}_"):
+                _add_trait(tn)
+                id_matched_trait = True
+    if not linked_traits and ("trait" in tags or "CombatAugment" in augment_id):
+        if "Classical19" in augment_id:
+            _add_trait("古典乐")
+            id_matched_trait = True
+        elif len(granted_units) >= 2:
+            # Intersect non-unique traits across all granted champions (e.g. Katarina + Renata -> 古典乐)
+            from .s19_mechanics import load_s19_mechanics
+            c_mech = (load_s19_mechanics() or {}).get("champions") or {}
+            sets = [set((c_mech.get(uid) or {}).get("traits") or ()) for uid in granted_units]
+            if sets and all(sets):
+                common = sorted(set.intersection(*sets))
+                for tn in common:
+                    _add_trait(tn)
+                    id_matched_trait = True
+
+    is_emblem_or_tour = any(k in name for k in ("之环", "之冕", "纹章", "转职", "棱彩巡演")) or any(
+        b.endswith(("纹章", "转职")) for b in brackets
+    )
+    is_trait_specific = bool(linked_traits) and ("trait" in tags or is_emblem_or_tour or id_matched_trait)
+
+    # 2b. Distinguish immediate burst / high-cashflow econ augments (strong even at 4-2 with 0 prior econ)
+    im_gold = [int(m) for m in re.findall(r"(?:立刻|立即)?获得\s*(\d+)\s*金币", desc)]
+    pr_gold = [int(m) for m in re.findall(r"每回合[^。；\n]{0,16}获得\s*(\d+)\s*金币", desc)]
+    im_xp = [int(m) for m in re.findall(r"获得\s*(\d+)\s*经验", desc)]
+    is_burst_econ = bool(
+        "econ" in tags
+        and (
+            (im_gold and max(im_gold) >= 18)
+            or (pr_gold and max(pr_gold) >= 5)
+            or (im_xp and max(im_xp) >= 20)
+            or any(k in name for k in ("摇钱树", "投资++", "投资+", "对冲基金", "四喜临门", "扩展包++"))
+        )
+    )
 
     # 3. Damage bias (AD vs AP) — only when clearly one-sided
     combined = f"{name} {desc}"
@@ -438,6 +510,7 @@ def _analyze_augment(catalog, augment_id):
         "granted_units": granted_units,
         "damage_bias": damage_bias,
         "pace_bias": pace_bias,
+        "is_burst_econ": is_burst_econ,
     }
 
 
@@ -635,6 +708,8 @@ def score_augment_for_comp(catalog, augment_id, profile, *, stage=None, owned_au
                 owned_econ += 1
             elif "combat" in otags:
                 owned_combat += 1
+        cur_lv = scan.get("level") if isinstance(scan, dict) else None
+        comp_pace = profile.get("pace") if profile else None
         if stage == "4-2":
             if "combat" in tags:
                 delta += 0.30
@@ -642,9 +717,24 @@ def score_augment_for_comp(catalog, augment_id, profile, *, stage=None, owned_au
                 if not short_notes:
                     short_notes.append("4-2 战力补强")
             elif pure_econ:
-                delta -= 0.45
-                reasons.append("4-2 阶段纯经济类收益偏晚")
-                short_notes.append("4-2 纯经济偏晚")
+                if owned_econ == 0 and feat.get("is_burst_econ") and (
+                    comp_pace in ("fast8", "fast9") or (isinstance(cur_lv, int) and cur_lv <= 7)
+                ):
+                    delta += 0.30
+                    reasons.append("当前 0 经济海克斯且需拉高人口，4-2 即时/高现金流经济能直接提供升人口与 D 牌启动资金")
+                    short_notes.append("0经济·补高费启动金")
+                elif owned_econ == 0 and feat.get("is_burst_econ"):
+                    delta += 0.05
+                    reasons.append("当前 0 经济海克斯，4-2 即时/高现金流经济可直接提速成型")
+                    short_notes.append("0经济·即时现金流")
+                elif owned_econ == 0 and comp_pace in ("fast8", "fast9") and isinstance(cur_lv, int) and cur_lv <= 7:
+                    delta -= 0.15
+                    reasons.append("4-2 仍需拉人口，慢热型经济收益略偏晚")
+                    short_notes.append("4-2 经济偏慢")
+                else:
+                    delta -= 0.45
+                    reasons.append("4-2 阶段纯经济类收益偏晚")
+                    short_notes.append("4-2 纯经济偏晚")
         if owned_econ >= 1:
             if pure_econ:
                 delta -= 0.45
@@ -852,7 +942,7 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
                          "reason": "名称未确认，请手动选择" if not identifier else "与另一选项重名，请核对截图"})
             continue
         seen.add(identifier)
-        rating = augment_rating(catalog, identifier, stage)
+        rating = _effective_augment_rating(catalog, identifier, stage)
         tier_score = {"S": 4.0, "A": 3.0, "B": 2.0, "C": 1.0, "D": 0.0}.get(rating.get("tier"))
         related, essential = identifier in preferred, identifier in required
         unlocks = hero_augment_unlock(catalog, identifier)

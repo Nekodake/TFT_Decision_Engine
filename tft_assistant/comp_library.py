@@ -541,10 +541,14 @@ class CompLibrary:
         for guide in self.academy["comps"]:
             overlap = len(units.intersection(guide.get("units", [])))
             guide_primary = guide["builds"][0].get("unit") if guide.get("builds") else None
+            guide_top_carries = {b.get("unit") for b in (guide.get("builds") or [])[:2] if b.get("unit")}
             same_primary = bool(primary and guide_primary == primary)
+            in_top_carries = bool(primary and primary in guide_top_carries)
             if not same_primary and overlap < 4:
                 continue
-            score = (same_primary, overlap, -guide.get("display_order", 9999))
+            # Roster overlap dominates so an 8/9 shared comp (e.g. Ionic Spark Gwen/Jinx) always beats a 3/9 unrelated comp sharing only build[0].
+            carry_bonus = 2 if same_primary else (1 if in_top_carries else 0)
+            score = (overlap + carry_bonus, overlap, same_primary, -guide.get("display_order", 9999))
             if best_score is None or score > best_score:
                 best_score = score
                 zh_name = translate_academy_name(guide, self.catalog, guide_primary)

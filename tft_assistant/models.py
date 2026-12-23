@@ -92,8 +92,8 @@ class GameState:
             raise ValueError("战力判断格式错误")
         if self.plan not in ("flexible", "reroll", "level"):
             raise ValueError("运营计划格式错误")
-        if self.comp_goal not in ("placement", "win"):
-            raise ValueError("阵容目标必须是稳上分或吃鸡优先")
+        if self.comp_goal not in ("placement", "win", "top4"):
+            raise ValueError("阵容目标必须是均衡排序、前四优先或吃鸡优先")
         if self.xp_max is not None and (type(self.xp_max) is not int or not 0 < self.xp_max <= 999):
             raise ValueError("升级所需经验格式错误")
         if self.streak is not None and (type(self.streak) is not int or not -20 <= self.streak <= 20):

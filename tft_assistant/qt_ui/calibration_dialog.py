@@ -12,8 +12,6 @@ from PySide6.QtWidgets import (
 from .. import capture
 from ..calibration import (
     DEFAULT_CALIBRATION,
-    TOCKERS_HUD_DX,
-    TOCKERS_SHOP_DX,
     compute_preview_boxes,
     load_calibration,
     reset_calibration,
@@ -187,12 +185,6 @@ class QtCalibrationDialog(QDialog):
         test_btn.setProperty("variant", "gold")
         test_btn.clicked.connect(self.run_self_check)
         hl.addWidget(test_btn)
-
-        tocker_btn = QPushButton("发条鸟预设")
-        tocker_btn.setProperty("variant", "ghost")
-        tocker_btn.setToolTip("预览发条鸟的试炼布局（默认已自动识别发条鸟与排位，无需手动切换）")
-        tocker_btn.clicked.connect(self._apply_tockers_preset)
-        hl.addWidget(tocker_btn)
 
         reset_btn = QPushButton("恢复默认")
         reset_btn.setProperty("variant", "ghost")
@@ -377,9 +369,7 @@ class QtCalibrationDialog(QDialog):
             shop_names = [catalog.name(u) if u else "—" for u in (scan.get("shop_units") or [])]
             trait_names = [f"{t['name']}({t['count']})" for t in (scan.get("traits") or [])[:6]]
             augs = [catalog.name(a) for a in (scan.get("augment_choices") or []) if a]
-            layout_tag = "发条鸟的试炼（自动左移 3.4% 对齐）" if scan.get("layout") == "tockers" else "标准排位 / 匹配布局"
-            if scan.get("layout") == "tockers" and abs(self.cfg.get("shop_dx", 0.0)) < 1e-4:
-                self.canvas.set_calibration({**self.cfg, "shop_dx": TOCKERS_SHOP_DX, "hud_dx": TOCKERS_HUD_DX})
+            layout_tag = "标准排位 / 匹配布局"
             lines = [
                 f"• 画面模式：{layout_tag}   |   耗时：{scan.get('elapsed_ms', 0):.0f} ms",
                 f"• 阶段：{scan.get('stage') or '未读到'}   |   等级：{scan.get('level') if scan.get('level') is not None else '未读到'}   |   金币：{scan.get('gold') if scan.get('gold') is not None else '未读到'}",
@@ -392,19 +382,6 @@ class QtCalibrationDialog(QDialog):
         except Exception as err:
             self.result_label.setText(f"自检出错：{err}")
             self.result_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px;")
-
-    def _apply_tockers_preset(self):
-        self.cfg["shop_dx"] = TOCKERS_SHOP_DX
-        self.cfg["hud_dx"] = TOCKERS_HUD_DX
-        for key in ("shop_dx", "hud_dx"):
-            sl, _, div, _ = self._sliders[key]
-            sl.blockSignals(True)
-            sl.setValue(round(self.cfg[key] * div))
-            sl.blockSignals(False)
-            self._update_val_label(key)
-        self.canvas.set_calibration(self.cfg)
-        self.status_hint.setText("已预览发条鸟偏移（保持默认 0% 时程序也会自动识别排位与发条鸟并切换）。")
-        self.status_hint.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px;")
 
     def _reset_defaults(self):
         self.cfg = reset_calibration()

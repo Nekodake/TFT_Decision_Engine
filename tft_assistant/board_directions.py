@@ -423,6 +423,9 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
     augments = {catalog.resolve(key, "augments") or key for key in owned_augments or () if key}
     aug_features = {aid: _analyze_augment(catalog, aid) for aid in augments}
     held_emblems = detect_held_emblems(scan, catalog)
+    from .artifacts import artifact_comp_bonus, artifact_stats_table, is_artifact_item
+    held_artifacts = [iid for iid in finished if is_artifact_item(iid)]
+    art_stats = artifact_stats_table(catalog) if held_artifacts else None
     board = {unit["id"] for unit in scan.get("recap_units", []) if unit.get("id")}
     shop = {key for key in scan.get("shop_units", []) if key}
     traits = {trait.get("name") or catalog.name(trait["id"]): 1.0 if trait.get("active") else .35
@@ -558,17 +561,32 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
                 aug_synergy_pts += 0.06
         matched_emblems = [e for e in held_emblems if e["trait_name"] in entry_trait_set]
         emblem_bonus = min(0.26, 0.18 * len(matched_emblems))
-        effective_fit = min(1.0, fit + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus)
+        art_bonus, art_reasons = (
+            artifact_comp_bonus(catalog, held_artifacts, entry_lib.details(key), stats_table=art_stats)
+            if held_artifacts else (0.0, [])
+        )
+        effective_fit = min(1.0, fit + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus + art_bonus)
         # Never let a 0-card reroll comp float into Top 3 without seeing its core carry.
         if is_low_reroll and not carry_seen and matched_total == 0:
             effective_fit = round(effective_fit * .80, 6)
         elif is_mid_reroll and not carry_seen and matched_total == 0 and not tank_seen:
             effective_fit = round(effective_fit * .88, 6)
         avg_val = entry["stats"].get("avg") if isinstance(entry.get("stats"), dict) else None
+        win_val = entry["stats"].get("win") if isinstance(entry.get("stats"), dict) else None
+        top4_val = entry["stats"].get("top4") if isinstance(entry.get("stats"), dict) else None
         avg_placement = float(avg_val) if type(avg_val) in (int, float) else 9.0
-        avg_tie = max(0.0, min(1.0, (8.0 - avg_placement) / 5.0)) if avg_placement < 9.0 else float(strength)
-        score = round(100.0 * effective_fit + 0.40 * avg_tie + 0.05 * float(strength), 4)
+        win_rate = float(win_val) if type(win_val) in (int, float) else -1.0
+        top4_rate = float(top4_val) if type(top4_val) in (int, float) else -1.0
+        if goal == "win" and win_rate >= 0.0:
+            goal_tie = max(0.0, min(1.0, win_rate))
+        elif goal == "top4" and top4_rate >= 0.0:
+            goal_tie = max(0.0, min(1.0, top4_rate))
+        else:
+            goal_tie = max(0.0, min(1.0, (8.0 - avg_placement) / 5.0)) if avg_placement < 9.0 else float(strength)
+        score = round(100.0 * effective_fit + 0.40 * goal_tie + 0.05 * float(strength), 4)
         reasons = []
+        if art_reasons:
+            reasons.extend(art_reasons[:2])
         if matched_emblems:
             reasons.append("已持有 " + "、".join(e["item_name"] for e in matched_emblems[:2]) + " · 直通高羁绊变阵")
         if carry_craftable:
@@ -609,16 +627,16 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
         elif entry_lib.source == "academy":
             reasons.append(f"TFT Academy 专家评级 {entry['tier']}")
         else:
-            metric = {"win": "吃鸡率", "top4": "前四率", "placement": "综合名次"}[goal]
+            metric = {"win": "吃鸡率", "top4": "前四率", "placement": "均衡均名"}[goal]
             reasons.append(f"MetaTFT 平滑{metric}排名得分 {strength * 100:.1f}/100")
-        win_val = entry["stats"].get("win") if isinstance(entry.get("stats"), dict) else None
         ranked.append({
             "id": key, "name": entry["name"], "score": score, "fit_pct": round(100 * effective_fit),
             "badge": badge,
             "primary": carry,
             "tank": tank,
             "roster": roster,
-            "win_rate": float(win_val) if type(win_val) in (int, float) else -1.0,
+            "win_rate": win_rate,
+            "top4_rate": top4_rate,
             "avg_placement": avg_placement,
             "strength": float(strength),
             "matched_items": items, "craftable_items": crafts, "component_hits": hits,
@@ -629,8 +647,15 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             "missing_units": [unit for unit in roster if unit not in board], "reasons": reasons,
         })
 
-    # Primary: board fit (fit_pct desc); tie-breaker when fit_pct is equal: lower average placement first!
-    ranked.sort(key=lambda row: (-row["fit_pct"], row["avg_placement"], -row["strength"], -row["score"]))
+    def _goal_tiebreak(row):
+        if goal == "win":
+            return (-row["win_rate"], -row["strength"], row["avg_placement"])
+        if goal == "top4":
+            return (-row["top4_rate"], row["avg_placement"], -row["strength"])
+        return (row["avg_placement"], -row["strength"], -row["top4_rate"])
+
+    # Primary: board fit (fit_pct desc); tie-breaker respects user's chosen goal (win / top4 / placement).
+    ranked.sort(key=lambda row: (-row["fit_pct"], *_goal_tiebreak(row), -row["score"]))
 
     # Deduplicate closely related variants (same main carry or >=5 shared units / >=65% overlap),
     # keeping ONLY the highest win-rate (or strongest) representative per archetype cluster.
@@ -661,10 +686,10 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
         # Within the same archetype cluster (same main carry or near-identical roster),
         # keep the highest win-rate variant among similarly fitting options.
         viable = [c for c in cluster if best_score - c["score"] <= 4.5] or [cluster[0]]
-        winner = max(viable, key=lambda c: (c["strength"], c["win_rate"], c["score"]))
+        winner = min(viable, key=lambda c: (*_goal_tiebreak(c), -c["score"]))
         # Preserve the cluster's best board-fit pct for ordering across distinct archetypes
         deduped.append({**winner, "_cluster_fit_pct": best_fit_pct, "_cluster_score": best_score})
-    deduped.sort(key=lambda row: (-row["_cluster_fit_pct"], row["avg_placement"], -row["strength"], -row["_cluster_score"]))
+    deduped.sort(key=lambda row: (-row["_cluster_fit_pct"], *_goal_tiebreak(row), -row["_cluster_score"]))
     for row in deduped:
         row.pop("_cluster_fit_pct", None)
         row.pop("_cluster_score", None)

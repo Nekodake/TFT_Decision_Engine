@@ -102,16 +102,23 @@ def normalize_custom_comp(raw: dict, catalog=None) -> dict:
             seen_build_u.add(uid)
             builds.append({"unit": uid, "items": its})
 
-    # Early transition / item-holder units (optional, Stages 1-3 shop highlight)
+    # Early transition / item-holder units (optional, supports 4x7 board_index, stars & transition items)
     early_units = []
     seen_early = set()
+    used_early_cells = set()
     for eu in (raw.get("early_units") or []):
         uid = str(eu.get("id") if isinstance(eu, dict) else eu or "").strip()
         if not uid or uid in seen_early or (valid_champs is not None and uid not in valid_champs):
             continue
         seen_early.add(uid)
         e_items = [str(i) for i in (eu.get("items") or [])[:3] if i and (valid_items is None or str(i) in valid_items)] if isinstance(eu, dict) else []
-        early_units.append({"id": uid, "stars": 1, "items": e_items})
+        e_stars = (3 if eu.get("stars") == 3 else (2 if eu.get("stars") == 2 else 1)) if isinstance(eu, dict) else 1
+        e_bidx = eu.get("board_index") if isinstance(eu, dict) else None
+        if isinstance(e_bidx, int) and 0 <= e_bidx < 28 and e_bidx not in used_early_cells:
+            used_early_cells.add(e_bidx)
+        else:
+            e_bidx = None
+        early_units.append({"id": uid, "stars": e_stars, "items": e_items, "board_index": e_bidx})
 
     # Auto-evaluate active S19 traits from placed units
     traits = []
@@ -250,9 +257,15 @@ def clone_from_existing_comp(catalog, comp_id: str, source: str = "auto") -> dic
         pos_units.append({"id": uid, "board_index": bidx, "stars": 3 if uid in three_stars else 2, "items": item_map.get(uid, [])})
 
     early = resolve_early_board(details, catalog)
+    early_src = ((early or {}).get("early_cells") or (early or {}).get("early_units") or [])
     early_units = [
-        {"id": u["id"], "stars": 1, "items": [it["id"] for it in (u.get("items") or [])[:3] if it.get("id")]}
-        for u in ((early or {}).get("early_units") or []) if u.get("id")
+        {
+            "id": u["id"],
+            "stars": u.get("stars", 1),
+            "items": [it["id"] for it in (u.get("items") or [])[:3] if isinstance(it, dict) and it.get("id")],
+            "board_index": u.get("board_index"),
+        }
+        for u in early_src if u.get("id")
     ]
     note_lines = []
     if details.get("guide"):

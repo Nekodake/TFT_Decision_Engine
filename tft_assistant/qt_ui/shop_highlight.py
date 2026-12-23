@@ -183,9 +183,9 @@ class QtShopHighlightOverlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setFont(qfont(8, True))
         w, h = self.width(), self.height()
-        # Strip holds 5 equal slots (step = w / 5.0); each card fills 95.3% of slot width.
+        # Strip holds 5 equal slots (step = w / 5.0); each card fills 96.8% of slot width.
         card_step = w / 5.0
-        card_w = card_step * 0.953
+        card_w = card_step * 0.968
         card_h = max(10.0, h - 5.0)
 
         for entry in self.slots:

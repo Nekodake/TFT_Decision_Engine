@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from tft_assistant import APP_VERSION, GITHUB_REPO
+from tft_assistant.augment_pillar import augment_icon_directory
 from tft_assistant.data import DATA, DataStore
 from tft_assistant.unit_identity import reference_directory
 from tft_assistant.visual_attributes import item_directory
@@ -81,6 +82,10 @@ def main() -> int:
     if src_items.is_dir():
         dst_items = dst_data / "assets" / "items" / src_items.name
         shutil.copytree(src_items, dst_items)
+    src_augs = augment_icon_directory(catalog)
+    if src_augs.is_dir():
+        dst_augs = dst_data / "assets" / "augments" / src_augs.name
+        shutil.copytree(src_augs, dst_augs)
 
     for doc_name in ("README.md", "USER_GUIDE.md", "LICENSE"):
         src_doc = ROOT / doc_name
@@ -129,6 +134,7 @@ def main() -> int:
                 existing = {}
         tag = f"v{APP_VERSION}"
         pan_url = args.pan_url if args.pan_url is not None else str(existing.get("pan_url") or "")
+        baidu_url = str(existing.get("baidu_url") or "")
         notes = args.notes if args.notes is not None else str(existing.get("notes") or "")
         manifest = {
             "version": APP_VERSION,
@@ -139,6 +145,7 @@ def main() -> int:
             "sha256": digest,
             "release_url": f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}",
             "pan_url": pan_url,
+            "baidu_url": baidu_url,
             "download_urls": [
                 f"https://github.com/{GITHUB_REPO}/releases/download/{tag}/TDE_Win64_Portable.zip",
             ],

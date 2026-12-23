@@ -10,6 +10,7 @@ import queue
 import sys
 import threading
 import time
+import traceback
 
 from PIL import Image
 import numpy as np
@@ -21,9 +22,10 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_VERSION, RELEASES_URL, capture, check_latest_release, diagnostics as debug
+from ..augment_pillar import augment_icon_directory, fetch_augment_icons
 from ..board_directions import BoardScanStabilizer, DirectionStabilizer, recommend_directions
 from ..board_scanner import FastBoardScanner
-from ..calibration import TOCKERS_HUD_DX, TOCKERS_SHOP_DX, load_calibration
+from ..calibration import load_calibration
 from ..comp_library import CompLibrary
 from ..custom_comps import clone_from_existing_comp, delete_custom_comp, upsert_custom_comp
 from ..daily_update import DailyCompUpdater
@@ -45,7 +47,7 @@ from .calibration_dialog import QtCalibrationDialog
 from .custom_comp_editor import QtCustomCompEditorDialog
 from .dialogs import (
     QtAugmentHelperDialog, QtCompDetailDialog, QtCompPoolDialog,
-    QtDiagnosticsDialog, QtSettingsDialog, QtTimelineDialog,
+    QtDiagnosticsDialog, QtQuickAddAugmentDialog, QtSettingsDialog, QtTimelineDialog,
     QtUpdateDialog, QtWelcomeGuideDialog,
 )
 from .overlay import QtAdviceOverlay
@@ -128,10 +130,18 @@ def is_new_match_transition(prev_scan, new_scan):
     if new_st in ((2, 1), (2, 2)) and isinstance(new_lv, int) and new_lv <= 4:
         if (prev_st is not None and prev_st >= (3, 1)) or (isinstance(prev_lv, int) and prev_lv >= 6):
             return True
-    # Even if Stage 1 OCR missed "1-1"/"1-2", dropping from Stage 2-2+ / Level 5+ to Level 1-3 is a new match.
+    # Even if Stage 1 OCR missed "1-1"/"1-2", dropping from Stage 2-2+ / Level 5+ to Level 1-3 is a new match,
+    # ONLY when the frame has no mid/late board signals (prevents single-frame carousel/VFX false resets at Stage 5+).
     if new_st is None and isinstance(new_lv, int) and 1 <= new_lv <= 3:
         if (prev_st is not None and prev_st >= (2, 2)) or (isinstance(prev_lv, int) and prev_lv >= 5):
-            return True
+            has_completed_eq = any(
+                x and "Component_" not in str(x)
+                for x in (new_scan.get("equipped_items") or ())
+            )
+            active_traits = sum(1 for t in (new_scan.get("traits") or ()) if t.get("active"))
+            new_gold = new_scan.get("gold")
+            if not has_completed_eq and active_traits <= 1 and not (isinstance(new_gold, int) and new_gold >= 15):
+                return True
     return False
 
 
@@ -153,6 +163,7 @@ class QtApp(QMainWindow):
         self.state = GameState()
         self.decisions = []
         self.owned_augments = []
+        self.unlocked_champions = set()
         self.excluded_comps = set()
         self.comp_pool = load_comp_pool()
         self.timeline = MatchTimeline()
@@ -184,6 +195,8 @@ class QtApp(QMainWindow):
         self.shop_scan_busy = False
         self.shop_scan_results = queue.Queue()
         self._last_shop_fingerprint = None
+        self._last_shop_activity_ts = 0.0
+        self._pvp_confirmed_count = 0
         self.detected_layout = "pvp"
         self.last_board_scan = None
         self.last_board_scan_time = 0.0
@@ -196,6 +209,9 @@ class QtApp(QMainWindow):
         self._active_aug_session = None
         self._last_auto_aug_round = None
         self._pending_aug_pick = None
+        self._pillar_confirm_votes = {}
+        self._user_removed_augments = set()
+        self._recent_modal_choices = set()
         self._match_peak_stage = None
         self._match_peak_level = None
         self.stage1_bought_counts = {}
@@ -205,6 +221,7 @@ class QtApp(QMainWindow):
         self.manual_ignored_items = set()
         self._empty_scan_streak = 0
         self._saw_lobby_gap = False
+        self._pending_new_match_streak = 0
         self._last_game_hwnd = None
         self._pending_scout_ts = 0.0
         self.last_auto_board_attempt = 0.0
@@ -230,7 +247,7 @@ class QtApp(QMainWindow):
             strategy_config = json.loads((DATA / "config/strategy.json").read_text(encoding="utf-8"))
             saved_goal = strategy_config.get("goal", "placement")
             self.saved_target = strategy_config.get("target")
-            self.state.comp_goal = saved_goal if saved_goal in ("placement", "win") else "placement"
+            self.state.comp_goal = saved_goal if saved_goal in ("placement", "win", "top4") else "placement"
         except (OSError, ValueError, AttributeError):
             pass
 
@@ -265,6 +282,8 @@ class QtApp(QMainWindow):
                 self.state = state
             except (OSError, ValueError, KeyError):
                 debug.record("state.resume_failed")
+        elif self.catalog:
+            self._restore_active_match_state()
 
         self.overlay = self._create_overlay()
         self.shop_highlight = QtShopHighlightOverlay()
@@ -280,7 +299,7 @@ class QtApp(QMainWindow):
         self._auto_timer.start()
 
         self._shop_timer = QTimer(self)
-        self._shop_timer.setInterval(380)
+        self._shop_timer.setInterval(100)
         self._shop_timer.timeout.connect(self.shop_tick)
         self._shop_timer.start()
 
@@ -413,6 +432,8 @@ class QtApp(QMainWindow):
             on_edit_custom_comp=self.show_custom_comp_editor,
             on_clone_to_custom=self.clone_comp_to_editor,
             on_delete_custom_comp=self._delete_custom_comp,
+            on_goal_changed=self.set_comp_goal,
+            initial_goal=self.state.comp_goal,
         )
         self.quick_lookup = QtQuickLookupPanel(self.ranking_catalog, **self._panel_actions)
         main_lay.addWidget(self.quick_lookup, 1)
@@ -512,6 +533,7 @@ class QtApp(QMainWindow):
             on_adjust_stage1_bought=self.adjust_stage1_bought,
             on_switch_auto_augment=self.switch_auto_augment,
             on_dismiss_pending_aug=self.dismiss_pending_aug_pick,
+            on_add_augment=self.open_manual_augment_picker,
         )
 
     def set_catalog(self, catalog):
@@ -542,14 +564,16 @@ class QtApp(QMainWindow):
         try:
             p_dir = reference_directory(catalog)
             i_dir = item_directory(catalog)
+            a_dir = augment_icon_directory(catalog)
             need_portraits = not p_dir.is_dir() or len(list(p_dir.glob("*.png"))) < 20
             need_items = not i_dir.is_dir() or len(list(i_dir.glob("*.png"))) < 20
+            need_augments = not a_dir.is_dir() or len(list(a_dir.glob("*.png"))) < 50
         except Exception:
             return
-        if not need_portraits and not need_items:
+        if not need_portraits and not need_items and not need_augments:
             return
         self.asset_sync_running = True
-        self.set_status("首次运行正在后台缓存英雄头像与装备图标，请稍候…")
+        self.set_status("正在后台缓存英雄头像、装备与海克斯图标，请稍候…")
         context = copy_context()
 
         def run():
@@ -558,6 +582,8 @@ class QtApp(QMainWindow):
                     fetch_portraits(catalog)
                 if need_items:
                     fetch_items(catalog)
+                if need_augments:
+                    fetch_augment_icons(catalog)
                 self.asset_sync_results.put((catalog.snapshot, None))
             except Exception as err:
                 self.asset_sync_results.put((catalog.snapshot, str(err)))
@@ -591,6 +617,94 @@ class QtApp(QMainWindow):
 
     def save_strategy(self):
         atomic_json(DATA / "config/strategy.json", {"goal": self.state.comp_goal, "target": self.saved_target})
+
+    def set_comp_goal(self, goal):
+        """Switch and persist comp recommendation sorting preference (win / top4 / placement)."""
+        if goal not in ("win", "top4", "placement"):
+            return
+        self.state.comp_goal = goal
+        self.save_strategy()
+        self.quick_lookup.set_goal(goal, render=True)
+        self.quick_lookup_overlay.panel.set_goal(goal, render=True)
+        self.last_direction_sig = None
+        if self.last_board_scan and (self.ranking_catalog or self.catalog):
+            cat = self.ranking_catalog or self.catalog
+            raw_src = self.quick_lookup.source()
+            src = raw_src if raw_src in ("metatft", "academy") else "metatft"
+            allowed = self._active_allowed_comps(src)
+            eff_scan = self._with_manual_overrides(self.last_board_scan)
+            raw_rec = recommend_directions(
+                eff_scan, cat, source=src, goal=goal, limit=3,
+                owned_augments=self.owned_augments, excluded_comps=self.excluded_comps,
+                allowed_comps=allowed,
+            )
+            self.direction_stabilizer.reset()
+            self.last_direction_result = self.direction_stabilizer.apply(
+                raw_rec, source=src, goal=goal, excluded_comps=self.excluded_comps,
+                allowed_comps=allowed,
+            )
+            self.last_direction_sig = (
+                src, goal, tuple(self.owned_augments), tuple(sorted(self.excluded_comps)),
+                tuple(sorted(allowed or ())),
+                tuple(self.last_board_scan.get("shop_units") or ()),
+                tuple(sorted(self.manual_owned_items.items())),
+                tuple(sorted(self.manual_ignored_items)),
+            )
+        self.update_overlay()
+        lbl = {"win": "吃鸡优先", "top4": "前四优先", "placement": "均衡排序"}[goal]
+        self.set_status(f"已切换阵容排序偏好：{lbl}（盘面推荐与悬浮窗已同步并自动保存）。")
+        debug.record("strategy.goal_changed", goal=goal)
+
+    def _active_match_state_path(self) -> Path:
+        return DATA / "active_match_state.json"
+
+    def _save_active_match_state(self):
+        """Persist active-match owned augments & unlocked champions so mid-match restarts keep match context."""
+        try:
+            if not self.owned_augments and not self.unlocked_champions:
+                p = self._active_match_state_path()
+                if p.exists():
+                    p.unlink()
+                return
+            atomic_json(self._active_match_state_path(), {
+                "season": self.catalog.season if self.catalog else None,
+                "owned_augments": list(self.owned_augments),
+                "unlocked_champions": sorted(self.unlocked_champions),
+                "stage": (self.last_board_scan or {}).get("stage"),
+                "updated_at": time.time(),
+            })
+        except OSError:
+            pass
+
+    def _restore_active_match_state(self):
+        """Restore owned augments & unlocked champions if TDE was restarted within 45 minutes during the same match."""
+        if not self.catalog or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        try:
+            p = self._active_match_state_path()
+            if not p.is_file():
+                return
+            payload = json.loads(p.read_text(encoding="utf-8"))
+            if payload.get("season") != self.catalog.season:
+                return
+            age = time.time() - float(payload.get("updated_at") or 0.0)
+            if age < 0 or age > 45 * 60:
+                return
+            valid_augs = (self.catalog.entities.get("augments") or {})
+            restored = [aid for aid in (payload.get("owned_augments") or ()) if aid in valid_augs][:4]
+            if restored:
+                self.owned_augments = restored
+                self.state.augments = list(restored)
+                debug.record("augment.restored_after_restart", owned=restored, age_s=round(age, 1))
+            valid_champs = (self.catalog.entities.get("champions") or {})
+            restored_ulk = {uid for uid in (payload.get("unlocked_champions") or ()) if uid in valid_champs}
+            if restored_ulk:
+                self.unlocked_champions.update(restored_ulk)
+            saved_stage = _parse_stage_tuple(payload.get("stage"))
+            if saved_stage is not None:
+                self._match_peak_stage = saved_stage
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
 
     def _persist_overlay_flags(self):
         prefs = load_overlay_prefs()
@@ -905,14 +1019,29 @@ class QtApp(QMainWindow):
         self.set_overlay_opacity(nxt)
         self.set_status(f"已调整悬浮窗透明度为 {int(round(nxt * 100))}%（自动保存）。")
 
+    def open_manual_augment_picker(self):
+        """Open a quick searchable picker to manually add a missing owned augment."""
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog or self.closed:
+            return
+        dlg = QtQuickAddAugmentDialog(
+            catalog,
+            owned_ids=self.owned_augments,
+            on_pick=self.record_owned_augment,
+            parent=self,
+        )
+        dlg.exec()
+
     def record_owned_augment(self, aug_id, unlocks_comp_id=None):
         catalog = self.ranking_catalog or self.catalog
         if not aug_id or not catalog:
             return
         if aug_id in self.owned_augments:
             self.owned_augments.remove(aug_id)
+            self._user_removed_augments.add(aug_id)
             msg = f"已取消海克斯记录：{catalog.name(aug_id)}"
         else:
+            self._user_removed_augments.discard(aug_id)
             self.owned_augments.append(aug_id)
             if len(self.owned_augments) > 4:
                 self.owned_augments = self.owned_augments[-4:]
@@ -928,6 +1057,7 @@ class QtApp(QMainWindow):
                 self.last_board_scan.pop("augment_comparison", None)
                 self.last_board_scan.pop("augment_choices", None)
         self.state.augments = list(self.owned_augments)
+        self._save_active_match_state()
         self.last_direction_sig = None
         self.quick_lookup.render_list(keep_selection=True)
         self.quick_lookup_overlay.panel.render_list(keep_selection=True)
@@ -948,6 +1078,7 @@ class QtApp(QMainWindow):
         if isinstance(self._last_auto_aug_round, dict):
             self._last_auto_aug_round["picked"] = new_id
         self.state.augments = list(self.owned_augments)
+        self._save_active_match_state()
         self.last_direction_sig = None
         self.quick_lookup.render_list(keep_selection=True)
         self.quick_lookup_overlay.panel.render_list(keep_selection=True)
@@ -1031,10 +1162,10 @@ class QtApp(QMainWindow):
         return False
 
     def _trigger_post_augment_click_scan(self):
-        """Fast follow-up scan right after player clicks an augment card so UI exits & records in <1s."""
-        if self.closed or self._active_aug_session is None or self.board_scan_running:
+        """Fast follow-up scan right after player clicks an augment card or reroll button."""
+        if self.closed or self._active_aug_session is None or self.board_scan_busy:
             return
-        self.scan_board(trigger="auto", restore=False, silent=True)
+        self.scan_current_board(trigger="auto")
 
     def _poll_augment_cursor(self):
         if self.closed or self._active_aug_session is None:
@@ -1045,7 +1176,7 @@ class QtApp(QMainWindow):
             self._sample_augment_cursor_slot(win_obj)
 
     def _sample_augment_cursor_slot(self, win_obj=None):
-        """Read-only Win32 physical-pixel click capture while 3-augment modal is open."""
+        """Read-only Win32 physical-pixel click & stable-hover capture while 3-augment modal is open."""
         session = self._active_aug_session
         if not session or session.get("click_locked"):
             return
@@ -1059,27 +1190,42 @@ class QtApp(QMainWindow):
             pt = wintypes.POINT()
             if not user.GetCursorPos(ctypes.byref(pt)):
                 return
-            state = int(user.GetAsyncKeyState(0x01))
-            lbtn_pressed = bool(state & 0x8001)
+            async_state = int(user.GetAsyncKeyState(0x01))
+            # Check ONLY bit 0x8000 (currently pressed down right now); never use bit 0x0001 which latches
+            # earlier clicks (e.g. reroll button clicks) and falsely locks onto a hovered card!
+            lbtn_pressed = bool(async_state & 0x8000)
             if self._cursor_inside_own_overlay(pt.x, pt.y):
                 return
             rect = wintypes.RECT()
             origin = wintypes.POINT(0, 0)
             hwnd = getattr(win_obj, "handle", None)
-            if hwnd and user.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rect)) and user.ClientToScreen(wintypes.HWND(hwnd), ctypes.byref(origin)) and rect.right > 0 and rect.bottom > 0:
+            if (
+                hwnd
+                and user.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rect))
+                and user.ClientToScreen(wintypes.HWND(hwnd), ctypes.byref(origin))
+                and rect.right > 0
+                and rect.bottom > 0
+            ):
                 cx, cy, cw, ch = origin.x, origin.y, rect.right, rect.bottom
+            elif hwnd and user.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rect)) and rect.right > rect.left and rect.bottom > rect.top:
+                cx, cy, cw, ch = rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top
             else:
-                cw = getattr(win_obj, "width", 0)
-                ch = getattr(win_obj, "height", 0)
-                if not cw or not ch:
-                    return
-                cx, cy = win_obj.left, win_obj.top
+                return
             rx = (pt.x - cx) / float(cw)
             ry = (pt.y - cy) / float(ch)
         except Exception:
             return
-        # Exclude reroll buttons below the cards (ry > 0.72) and top/bottom HUD chrome.
+        now = time.monotonic()
+        # Reroll button row below the 3 cards (ry ~ 0.72..0.85): clicking here triggers a fast re-scan, never a pick.
+        if 0.72 < ry <= 0.86 and 0.13 <= rx <= 0.87:
+            if lbtn_pressed and (now - float(session.get("last_reroll_click_ts") or 0.0)) > 0.6:
+                session["last_reroll_click_ts"] = now
+                QTimer.singleShot(500, self._trigger_post_augment_click_scan)
+            return
+        # Exclude top/bottom HUD chrome outside the 3 augment card bodies.
         if not (0.18 <= ry <= 0.72):
+            session["hover_slot"] = None
+            session["hover_started_ts"] = 0.0
             return
         slot = None
         if 0.13 <= rx < 0.38:
@@ -1088,29 +1234,40 @@ class QtApp(QMainWindow):
             slot = 1
         elif 0.62 <= rx <= 0.87:
             slot = 2
-        if slot is not None:
-            now = time.monotonic()
-            choices = session.get("choices") or []
-            if slot < len(choices) and choices[slot]:
-                session["last_hover_slot"] = slot
-                session["last_hover_ts"] = now
-            if lbtn_pressed:
-                # Lock on the first real card-body click (even if OCR missed that slot's text)
-                # so post-close chessboard clicks/hovers can NEVER overwrite the picked slot.
-                session["clicked_slot"] = slot
-                session["clicked_ts"] = now
-                session["click_locked"] = True
-                QTimer.singleShot(650, self._trigger_post_augment_click_scan)
+        if slot is None:
+            session["hover_slot"] = None
+            session["hover_started_ts"] = 0.0
+            return
+        choices = session.get("choices") or []
+        has_choice = (slot < len(choices) and bool(choices[slot]))
+        if has_choice:
+            session["last_hover_slot"] = slot
+            session["last_hover_ts"] = now
+            # Track stable dwell on a card (>= 0.16s) as an anti-cheat-resilient fallback when GetAsyncKeyState is blocked.
+            if session.get("hover_slot") != slot:
+                session["hover_slot"] = slot
+                session["hover_started_ts"] = now
+            elif (now - float(session.get("hover_started_ts") or now)) >= 0.16:
+                session["last_stable_slot"] = slot
+                session["last_stable_ts"] = now
+        if lbtn_pressed:
+            # Lock on the first real card-body click (even if OCR missed that slot's text)
+            # so post-close chessboard clicks/hovers can NEVER overwrite the picked slot.
+            session["clicked_slot"] = slot
+            session["clicked_ts"] = now
+            session["click_locked"] = True
+            QTimer.singleShot(650, self._trigger_post_augment_click_scan)
 
     def exit_augment_view(self):
-        """Exit the augment 3-choice view on the overlay and return to normal comp recommendations."""
+        """Exit the augment 3-choice or artifact 4-choice view on the overlay and return to comp recommendations."""
         self.last_augment_comparison = None
         self._active_aug_session = None
         if isinstance(self.last_board_scan, dict):
             self.last_board_scan.pop("augment_comparison", None)
             self.last_board_scan.pop("augment_choices", None)
+            self.last_board_scan.pop("artifact_choices", None)
         self.update_overlay()
-        self.set_status("已退出海克斯界面，回到当前盘面阵容推荐。")
+        self.set_status("已退出选项界面，回到当前盘面阵容推荐。")
 
     def reset_overlay_to_initial(self):
         """Reset match progress and return the overlay cleanly to its initial ready state."""
@@ -1125,6 +1282,7 @@ class QtApp(QMainWindow):
         self.owned_augments.clear()
         self._last_auto_aug_round = None
         self.state.augments = []
+        self._save_active_match_state()
         self.quick_lookup.render_list(keep_selection=True)
         self.quick_lookup_overlay.panel.render_list(keep_selection=True)
         self.update_overlay()
@@ -1208,6 +1366,11 @@ class QtApp(QMainWindow):
         self._active_aug_session = None
         self._last_auto_aug_round = None
         self._pending_aug_pick = None
+        self._pillar_confirm_votes.clear()
+        self._user_removed_augments.clear()
+        self._recent_modal_choices.clear()
+        self._pvp_confirmed_count = 0
+        self._last_shop_activity_ts = 0.0
         self._empty_scan_streak = 0
         self._pending_scout_ts = 0.0
         self.last_augment_comparison = None
@@ -1328,8 +1491,6 @@ class QtApp(QMainWindow):
             return True
         if self._active_aug_session is not None or self.last_augment_comparison is not None:
             return True
-        if self.detected_layout == "tockers":
-            return True
         cur_stage = str((self.last_board_scan or {}).get("stage") or "").strip()
         if not cur_stage:
             return True
@@ -1349,7 +1510,8 @@ class QtApp(QMainWindow):
                 scan = self._get_board_scanner(catalog).scan(image, scan_augments=want_augs)
                 self.board_scan_results.put((scan, catalog, generation, restore, trigger, None))
             except Exception as err:
-                self.board_scan_results.put((None, catalog, generation, restore, trigger, str(err)))
+                tb = traceback.format_exc()[-600:]
+                self.board_scan_results.put((None, catalog, generation, restore, trigger, f"{err} || {tb}"))
 
         threading.Thread(target=lambda: context.run(run), name="board.scan", daemon=True).start()
 
@@ -1360,10 +1522,7 @@ class QtApp(QMainWindow):
         return None
 
     def _effective_calibration(self):
-        cal = load_calibration()
-        if abs(cal.get("shop_dx", 0.0)) < 1e-4 and self.detected_layout == "tockers":
-            return {**cal, "shop_dx": TOCKERS_SHOP_DX, "hud_dx": TOCKERS_HUD_DX}
-        return cal
+        return load_calibration()
 
     def _track_stage1_shop_purchases(self, stage, shop_units):
         """Infer bought 1-2 cost bench/board units in Stage 1 via flicker-proof shop-slot diffs.
@@ -1429,12 +1588,37 @@ class QtApp(QMainWindow):
         if newly_bought:
             debug.record("stage1.bench_purchase_inferred", bought=newly_bought, totals=dict(self.stage1_bought_counts))
 
+    def _record_unlocked_champions(self, scan_dict):
+        """Remember S19 unlockable champions once seen on board/recap or in the shop during this match."""
+        if not isinstance(scan_dict, dict):
+            return
+        from ..s19_mechanics import load_s19_mechanics
+        cmech = (load_s19_mechanics() or {}).get("champions") or {}
+        seen_now = set()
+        for row in (scan_dict.get("recap_units") or ()):
+            if isinstance(row, dict) and row.get("id"):
+                seen_now.add(str(row["id"]))
+        for uid, st in (scan_dict.get("unit_stars") or {}).items():
+            if uid and isinstance(st, int) and st >= 1:
+                seen_now.add(str(uid))
+        for uid in (scan_dict.get("shop_units") or ()):
+            if uid:
+                seen_now.add(str(uid))
+        newly = [uid for uid in seen_now if uid not in self.unlocked_champions and isinstance((cmech.get(uid) or {}).get("unlock"), dict)]
+        if newly:
+            self.unlocked_champions.update(newly)
+            self._save_active_match_state()
+            debug.record("match.champions_unlocked", unlocked=newly)
+
     def _with_manual_overrides(self, scan_dict):
         out = dict(scan_dict or {})
         if self.manual_owned_items:
             out["manual_owned_items"] = list(self.manual_owned_items.elements())
         if self.manual_ignored_items:
             out["manual_ignored_items"] = sorted(self.manual_ignored_items)
+        if self.unlocked_champions:
+            merged = set(out.get("unlocked_units") or ()) | self.unlocked_champions
+            out["unlocked_units"] = sorted(merged)
         return out
 
     def _apply_board_scan(self, scan, catalog, restore, trigger):
@@ -1482,10 +1666,32 @@ class QtApp(QMainWindow):
             )
             and (self.state.target_comp or self.owned_augments or self._match_peak_stage is not None)
         )
-        if self.overlay_prefs.get("auto_new_match", True) and (
-            is_new_match_transition(prev_ref, scan) or lobby_returned_early
-        ):
-            self._reset_match_progress(reason="auto_new_match")
+        raw_new_match = bool(
+            self.overlay_prefs.get("auto_new_match", True)
+            and (is_new_match_transition(prev_ref, scan) or lobby_returned_early)
+        )
+        if raw_new_match:
+            # When stage OCR missed (None), require 2 consecutive confirming scans before wiping a live match.
+            if new_st_now is None and not lobby_returned_early:
+                self._pending_new_match_streak += 1
+                if self._pending_new_match_streak >= 2:
+                    self._pending_new_match_streak = 0
+                    self._reset_match_progress(reason="auto_new_match")
+            else:
+                self._pending_new_match_streak = 0
+                self._reset_match_progress(reason="auto_new_match")
+        else:
+            self._pending_new_match_streak = 0
+        # Hard invariant: Stage 1 (1-1..1-4) can never legitimately carry owned augments from a prior match.
+        if new_st_now is not None and new_st_now[0] == 1 and (self.owned_augments or self.unlocked_champions):
+            stale_augs = list(self.owned_augments)
+            self.owned_augments = []
+            self.state.augments = []
+            self.unlocked_champions.clear()
+            self._last_auto_aug_round = None
+            self._pending_aug_pick = None
+            self._save_active_match_state()
+            debug.record("augment.stage1_stale_cleared", cleared=stale_augs, stage=scan.get("stage"))
         if new_st_now is not None or isinstance(new_lv_now, int):
             self._saw_lobby_gap = False
         st_tuple = _parse_stage_tuple(scan.get("stage"))
@@ -1494,10 +1700,12 @@ class QtApp(QMainWindow):
         lv_val = scan.get("level")
         if isinstance(lv_val, int) and (self._match_peak_level is None or lv_val > self._match_peak_level):
             self._match_peak_level = lv_val
-        if scan.get("layout") in ("pvp", "tockers"):
-            self.detected_layout = scan["layout"]
+        self.detected_layout = "pvp"
         # Stabilize combat-VFX occlusions on live/auto scans while keeping augment & shop fresh
         stabilized = self.scan_stabilizer.stabilize(scan) if trigger in ("auto", "hotkey", "button", "overlay") else dict(scan)
+        self._record_unlocked_champions(stabilized)
+        if self.unlocked_champions:
+            stabilized["unlocked_units"] = sorted(self.unlocked_champions)
         self._track_stage1_shop_purchases(stabilized.get("stage"), stabilized.get("shop_units"))
         st_s = str(stabilized.get("stage") or "")
         if self.stage1_bought_counts and (st_s.startswith("1-") or st_s == "2-1"):
@@ -1508,7 +1716,23 @@ class QtApp(QMainWindow):
         if stabilized.get("augment_choices"):
             stage = stabilized.get("stage")
             choices = list(stabilized["augment_choices"])
+            self._recent_modal_choices.update(c for c in choices if c)
             is_new_sess = (self._active_aug_session is None or self._active_aug_session.get("stage") != stage)
+            # If the augment modal re-opens on the SAME stage shortly after an auto-capture, the player had
+            # merely clicked "Hide Augments" to inspect the board — roll back that premature capture!
+            if is_new_sess and isinstance(self._last_auto_aug_round, dict):
+                prev_round = self._last_auto_aug_round
+                if (
+                    prev_round.get("stage") == stage
+                    and (time.monotonic() - float(prev_round.get("ts") or 0.0)) <= 35.0
+                ):
+                    premature_id = prev_round.get("picked")
+                    if premature_id and premature_id in self.owned_augments:
+                        self.owned_augments.remove(premature_id)
+                        self.state.augments = list(self.owned_augments)
+                        self._save_active_match_state()
+                        debug.record("augment.hide_modal_rollback", rolled_back=premature_id, stage=stage)
+                    self._last_auto_aug_round = None
             rerolled = (not is_new_sess and list(self._active_aug_session.get("choices") or []) != choices)
             if is_new_sess or rerolled:
                 try:
@@ -1519,7 +1743,10 @@ class QtApp(QMainWindow):
                 self._active_aug_session = {
                     "choices": choices, "stage": stage,
                     "last_hover_slot": None, "last_hover_ts": 0.0,
+                    "hover_slot": None, "hover_started_ts": 0.0,
+                    "last_stable_slot": None, "last_stable_ts": 0.0,
                     "clicked_slot": None, "clicked_ts": 0.0, "click_locked": False,
+                    "last_reroll_click_ts": 0.0,
                 }
             else:
                 self._active_aug_session["choices"] = choices
@@ -1544,8 +1771,8 @@ class QtApp(QMainWindow):
             self.update_overlay()
             return
 
-        # Augment modal just closed -> ONLY auto-record a confirmed card-body left-click
-        # (never guess from stale hover or post-close chessboard mouse movement!).
+        # Augment modal just closed -> prefer confirmed card-body click; if anti-cheat blocked
+        # GetAsyncKeyState, fall back to a fresh stable card-body dwell (<= 2.2s before close).
         if self._active_aug_session is not None:
             sess = self._active_aug_session
             self._active_aug_session = None
@@ -1555,24 +1782,53 @@ class QtApp(QMainWindow):
             c_slot = sess.get("clicked_slot")
             c_ts = float(sess.get("clicked_ts") or 0.0)
             click_fresh = (c_slot is not None and (now_c - c_ts) <= 25.0)
+            s_slot = sess.get("last_stable_slot")
+            s_ts = float(sess.get("last_stable_ts") or 0.0)
+            stable_age = round(now_c - s_ts, 2) if s_slot is not None else None
+            hover_fresh = (s_slot is not None and (now_c - s_ts) <= 2.2)
+
+            pillar_now = [a for a in (stabilized.get("pillar_augments") or ()) if a]
+            pillar_hit = next(
+                ((idx, c) for idx, c in enumerate(choices) if c and c in pillar_now and c not in self.owned_augments),
+                None,
+            )
+
+            picked = None
+            picked_slot = None
+            via = None
             if click_fresh and c_slot < len(choices) and choices[c_slot]:
-                picked = choices[c_slot]
+                picked, picked_slot, via = choices[c_slot], c_slot, "click"
+            elif pillar_hit is not None:
+                picked_slot, picked = pillar_hit
+                via = "pillar"
+            elif (not click_fresh) and hover_fresh and s_slot < len(choices) and choices[s_slot]:
+                picked, picked_slot, via = choices[s_slot], s_slot, "hover_at_close"
+
+            if picked:
                 self._pending_aug_pick = None
                 if picked not in self.owned_augments:
                     self.owned_augments.append(picked)
                     if len(self.owned_augments) > 4:
                         self.owned_augments = self.owned_augments[-4:]
                     self.state.augments = list(self.owned_augments)
+                    self._save_active_match_state()
                     self._last_auto_aug_round = {
                         "picked": picked, "choices": valid_choices, "stage": sess.get("stage"),
+                        "ts": now_c, "via": via,
                     }
-                    debug.record("augment.auto_captured", picked=picked, slot=c_slot,
-                                 via="click", choices=choices)
+                    debug.record("augment.auto_captured", picked=picked, slot=picked_slot,
+                                 via=via, hover_age=stable_age, choices=choices)
             else:
                 if click_fresh:
                     debug.record("augment.auto_capture_unresolved_slot", slot=c_slot, choices=choices)
+                else:
+                    debug.record("augment.session_closed_unconfirmed", clicked_slot=c_slot,
+                                 stable_slot=s_slot, hover_age=stable_age, choices=choices)
                 if len(valid_choices) >= 2:
                     self._pending_aug_pick = {"choices": valid_choices, "stage": sess.get("stage")}
+
+        # Left augment pedestal 2D icon+color auto-sync (recovers missed rounds, late launches, & tier siblings!)
+        self._sync_pillar_augments(stabilized.get("pillar_augments") or [], catalog)
 
         self.last_augment_comparison = None
         self.quick_lookup.apply_board_scan(stabilized)
@@ -1831,6 +2087,8 @@ class QtApp(QMainWindow):
                 get_collab_state=self._get_collab_state,
                 on_set_collab_highlight=self._set_collab_highlight,
                 on_copy_code=self.copy_team_code,
+                get_target_comp=lambda: self.state.target_comp,
+                on_lock_comp=self.set_overlay_lock_comp,
                 initial_tab=initial_tab,
                 parent=self,
             )
@@ -1993,11 +2251,12 @@ class QtApp(QMainWindow):
                 if generation != self.capture_generation or self.closed:
                     continue
                 if error:
+                    err_msg, _, err_tb = str(error).partition(" || ")
                     if restore:
                         self.showNormal()
                     if trigger != "auto":
-                        self.set_status("盘面扫描未完成：" + error)
-                    debug.record("board.scan_failed", trigger=trigger, reason=error)
+                        self.set_status("盘面扫描未完成：" + err_msg)
+                    debug.record("board.scan_failed", trigger=trigger, reason=err_msg, tb=err_tb or None)
                 elif scan:
                     self._apply_board_scan(scan, catalog, restore, trigger)
         except queue.Empty:
@@ -2022,6 +2281,62 @@ class QtApp(QMainWindow):
         self.drain_asset_sync()
         self.drain_release_check()
         self.update_overlay()
+
+    def _sync_pillar_augments(self, pillar_augs, catalog):
+        """Confirm and merge left-pedestal 2D-matched augments into owned_augments."""
+        if not pillar_augs or not catalog:
+            return
+        seen_now = set(pillar_augs)
+        for old_id in list(self._pillar_confirm_votes):
+            if old_id not in seen_now:
+                del self._pillar_confirm_votes[old_id]
+
+        def _base_family(aid: str) -> str:
+            import re as _re
+            return _re.sub(r"(?:PlusPlus|Plus|Gold|Prism|Silver|III|II|I)$", "", str(aid or ""))
+
+        changed = False
+        for aid in pillar_augs:
+            if not aid or aid in self._user_removed_augments:
+                continue
+            self._pillar_confirm_votes[aid] = self._pillar_confirm_votes.get(aid, 0) + 1
+            needed = 1 if aid in self._recent_modal_choices else 2
+            if self._pillar_confirm_votes[aid] < needed:
+                continue
+            if aid in self.owned_augments:
+                continue
+            fam = _base_family(aid)
+            existing_fam_idx = next(
+                (i for i, old in enumerate(self.owned_augments) if _base_family(old) == fam),
+                None,
+            )
+            if existing_fam_idx is not None:
+                old_id = self.owned_augments[existing_fam_idx]
+                self.owned_augments[existing_fam_idx] = aid
+                debug.record("augment.pillar_tier_corrected", old=old_id, new=aid)
+                changed = True
+            elif (
+                isinstance(self._last_auto_aug_round, dict)
+                and self._last_auto_aug_round.get("via") == "hover_at_close"
+                and aid in (self._last_auto_aug_round.get("choices") or ())
+                and self._last_auto_aug_round.get("picked") in self.owned_augments
+                and self._last_auto_aug_round.get("picked") != aid
+            ):
+                wrong_id = self._last_auto_aug_round["picked"]
+                w_idx = self.owned_augments.index(wrong_id)
+                self.owned_augments[w_idx] = aid
+                self._last_auto_aug_round = {**self._last_auto_aug_round, "picked": aid, "via": "pillar"}
+                debug.record("augment.pillar_replaced_hover", old=wrong_id, new=aid, owned=list(self.owned_augments))
+                changed = True
+            elif len(self.owned_augments) < 4:
+                self.owned_augments.append(aid)
+                debug.record("augment.pillar_synced", added=aid, owned=list(self.owned_augments))
+                changed = True
+        if changed:
+            self._pending_aug_pick = None
+            self.state.augments = list(self.owned_augments)
+            self._save_active_match_state()
+            self.last_direction_sig = None
 
     def shop_tick(self):
         """Track shop changes for Stage 1 openers, locked comps, collab highlights, and augment hover."""
@@ -2056,7 +2371,7 @@ class QtApp(QMainWindow):
         cal = load_calibration()
         shop_dy = cal["shop_dy"]
         # Capture lower card artwork + bottom name bar so buying/rolling even 1 card triggers an immediate diff.
-        rel_box = (0.23, max(0.0, 0.875 + shop_dy), 0.84, min(1.0, 0.998 + shop_dy))
+        rel_box = (0.18, max(0.0, 0.875 + shop_dy), 0.82, min(1.0, 0.998 + shop_dy))
         try:
             strip_img, client_size = capture.capture_subrect(win_obj, rel_box)
         except Exception:
@@ -2072,18 +2387,18 @@ class QtApp(QMainWindow):
             if max_slot_diff < 2.2:
                 return
         self._last_shop_fingerprint = fp
+        self._last_shop_activity_ts = time.monotonic()
         self.shop_scan_busy = True
         generation = self.capture_generation
-        prefer_tockers = (self.detected_layout == "tockers")
         context = copy_context()
 
         def run():
             try:
                 res = self._get_board_scanner(catalog).scan_shop_strip(
-                    strip_img, client_size, rel_box, calibration=cal, prefer_tockers=prefer_tockers
+                    strip_img, client_size, rel_box, calibration=cal,
                 )
                 self.shop_scan_results.put((
-                    res["shop_units"], res["shop_raw"], res.get("layout", "pvp"),
+                    res["shop_units"], res["shop_raw"], "pvp",
                     res["elapsed_ms"], generation, None,
                 ))
             except Exception as err:
@@ -2098,25 +2413,26 @@ class QtApp(QMainWindow):
                 self.shop_scan_busy = False
                 if generation != self.capture_generation or self.closed or error or shop_units is None:
                     continue
-                layout_changed = bool(layout in ("pvp", "tockers") and layout != self.detected_layout)
-                if layout in ("pvp", "tockers"):
-                    self.detected_layout = layout
+                self.detected_layout = "pvp"
                 if self.last_board_scan is None:
                     self.last_board_scan = {
                         "stage": None, "level": None, "gold": None,
                         "traits": [], "equipped_items": [], "inventory_items": [],
                         "inventory_components": {}, "recap_units": [],
                         "shop_units": list(shop_units),
-                        "layout": self.detected_layout,
+                        "layout": "pvp",
                     }
                     self.last_board_scan_time = time.monotonic()
                     changed = True
                 else:
                     prev = list(self.last_board_scan.get("shop_units") or [])
-                    changed = (prev != list(shop_units)) or layout_changed
+                    changed = (prev != list(shop_units))
                     self.last_board_scan["shop_units"] = list(shop_units)
-                    self.last_board_scan["layout"] = self.detected_layout
+                    self.last_board_scan["layout"] = "pvp"
                 self._track_stage1_shop_purchases(self.last_board_scan.get("stage"), shop_units)
+                self._record_unlocked_champions({"shop_units": shop_units})
+                if self.unlocked_champions:
+                    self.last_board_scan["unlocked_units"] = sorted(self.unlocked_champions)
                 if self.stage1_bought_counts and str(self.last_board_scan.get("stage") or "").startswith("1-"):
                     self.last_board_scan["stage1_owned_counts"] = dict(self.stage1_bought_counts)
                 if changed:
@@ -2142,7 +2458,14 @@ class QtApp(QMainWindow):
                 self._last_window_refresh = clock
                 self.refresh_windows()
         cur_stage = str((self.last_board_scan or {}).get("stage") or "")
-        if self._empty_scan_streak >= 3:
+        in_artifact_modal = bool((self.last_board_scan or {}).get("artifact_choices"))
+        if self._active_aug_session is not None:
+            # Fast polling while 3-augment modal is open: catches rerolls & modal-close in ~1s instead of 5s!
+            has_blank_slot = any(not c for c in (self._active_aug_session.get("choices") or ()))
+            scan_interval = 0.75 if has_blank_slot else 1.2
+        elif in_artifact_modal:
+            scan_interval = 1.2
+        elif self._empty_scan_streak >= 3:
             scan_interval = 12.0
         elif cur_stage.startswith("1-"):
             scan_interval = 3.0
@@ -2150,6 +2473,9 @@ class QtApp(QMainWindow):
             scan_interval = 5.0
         if (self.auto_board_scan and not self.board_scan_busy and not self.busy
                 and clock - self.last_auto_board_attempt >= scan_interval):
+            # Yield to active D-rolling so 5s full scans never stall instant shop highlights!
+            if self._active_aug_session is None and (clock - self._last_shop_activity_ts) < 2.0:
+                return
             self.last_auto_board_attempt = clock
             self.scan_current_board(trigger="auto")
 
@@ -2158,6 +2484,7 @@ class QtApp(QMainWindow):
         self.state = GameState(season=self.catalog.season, patch=self.catalog.patch,
                                catalog_snapshot=self.catalog.snapshot) if self.catalog else GameState()
         self.owned_augments = []
+        self.unlocked_champions.clear()
         self.excluded_comps.clear()
         self.active_collab_units = []
         self.active_collab_group_id = None
@@ -2182,9 +2509,16 @@ class QtApp(QMainWindow):
         self._active_aug_session = None
         self._last_auto_aug_round = None
         self._pending_aug_pick = None
+        self._pillar_confirm_votes.clear()
+        self._user_removed_augments.clear()
+        self._recent_modal_choices.clear()
+        self._pvp_confirmed_count = 0
+        self._last_shop_activity_ts = 0.0
         self._empty_scan_streak = 0
         self._saw_lobby_gap = False
+        self._pending_new_match_streak = 0
         self._pending_scout_ts = 0.0
+        self._save_active_match_state()
         self.last_augment_comparison = None
         self._last_shop_fingerprint = None
         if self.shop_highlight:

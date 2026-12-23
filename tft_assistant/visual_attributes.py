@@ -35,7 +35,12 @@ def base_item_id(identifier):
 
 
 def item_directory(catalog, root=DATA / "assets/items"):
-    key = json.dumps([catalog.season, catalog.version, catalog.entities["items"]], sort_keys=True)
+    # Keep cache directory hash stable when local supplemental emblems are merged into catalog.entities["items"].
+    base_items = {
+        k: v for k, v in (catalog.entities.get("items") or {}).items()
+        if not (isinstance(v, dict) and v.get("_supplemental"))
+    }
+    key = json.dumps([catalog.season, catalog.version, base_items], sort_keys=True)
     return Path(root) / hashlib.sha256(key.encode()).hexdigest()[:20]
 
 
@@ -45,7 +50,8 @@ def fetch_items(catalog, root=DATA / "assets/items"):
     def fetch(pair):
         identifier, entry = pair
         filename = entry.get("image", {}).get("full", "")
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+\.png", filename) or not re.fullmatch(r"[0-9.]+", catalog.version):
+        cdn_url = entry.get("cdn_url")
+        if not cdn_url and (not re.fullmatch(r"[A-Za-z0-9_.-]+\.png", filename) or not re.fullmatch(r"[0-9.]+", catalog.version)):
             return False
         path = folder / (hashlib.sha256(identifier.encode()).hexdigest()[:20] + ".png")
         try:
@@ -53,7 +59,7 @@ def fetch_items(catalog, root=DATA / "assets/items"):
                 with Image.open(path) as icon:
                     icon.verify()
                 return True
-            url = f"https://ddragon.leagueoflegends.com/cdn/{catalog.version}/img/tft-item/{filename}"
+            url = cdn_url or f"https://ddragon.leagueoflegends.com/cdn/{catalog.version}/img/tft-item/{filename}"
             request = urllib.request.Request(url, headers=HTTP_HEADERS)
             with urllib.request.urlopen(request, timeout=15) as response:
                 content = response.read(1_000_001)

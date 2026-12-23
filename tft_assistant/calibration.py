@@ -10,6 +10,13 @@ CALIBRATION_PATH = DATA / "config/calibration.json"
 TOCKERS_SHOP_DX = -0.0341
 TOCKERS_HUD_DX = -0.0380
 
+# Centered height-scaled bottom shop & HUD geometry (exact across 16:9, maximized windowed, 16:10, and 21:9).
+SHOP_CENTER_CX = 0.0194
+SHOP_STEP_H = 0.1863
+SHOP_CARD_W_H = 0.1804
+SHOP_NAME_W_H = 0.1320
+SHOP_STRIP_W_H = 0.9313
+
 DEFAULT_CALIBRATION: dict[str, float] = {
     "hud_dx": 0.0,
     "hud_dy": 0.0,
@@ -78,15 +85,11 @@ def clear_calibration_cache():
 def shop_strip_rect(cx: int, cy: int, cw: int, ch: int, cfg: dict[str, float] | None = None) -> tuple[int, int, int, int]:
     """Return screen rect (x, y, w, h) for the bottom 5-card shop highlight strip."""
     c = sanitize_calibration(cfg) if cfg is not None else load_calibration()
-    # Measured pixel-exact 5-card shop span: x in [0.2961, 0.7918] (center 0.5440, step 0.1000),
-    # y in [0.8595, 0.9935]. Add ~0.0023 horizontal & ~0.0020 vertical padding for outer glow.
-    base_center_x = 0.5440 + c["shop_dx"]
-    base_w = 0.5004 * c["shop_w_scale"]
-    x0 = max(0.0, min(0.95, base_center_x - base_w / 2.0))
-    y0 = max(0.0, min(0.95, 0.8575 + c["shop_dy"]))
-    strip_x = cx + round(cw * x0)
-    strip_y = cy + round(ch * y0)
-    strip_w = round(cw * base_w)
+    # Bottom shop scales with client height around screen center (cx = +0.0125*h, total 5-card span = 0.956*h).
+    center_x = cw / 2.0 + SHOP_CENTER_CX * ch + c["shop_dx"] * cw
+    strip_w = min(cw, max(100, round(SHOP_STRIP_W_H * ch * c["shop_w_scale"])))
+    strip_x = cx + max(0, min(cw - strip_w, round(center_x - strip_w / 2.0)))
+    strip_y = cy + round(ch * max(0.0, min(0.95, 0.8593 + c["shop_dy"])))
     strip_h = round(ch * 0.1380)
     return strip_x, strip_y, strip_w, strip_h
 
@@ -112,23 +115,26 @@ def compute_preview_boxes(w: int, h: int, cfg: dict[str, float] | None = None) -
     boxes = [
         {"group": "hud", "label": "阶段", "color": "#5CC8FF", "rect": rect_rel(0.400, 0.008, 0.440, 0.038)},
         {"group": "hud", "label": "等级", "color": "#F5DC9B",
-         "rect": rect_h(-0.610 + hud_dx, 0.802 + hud_dy, -0.475 + hud_dx, 0.854 + hud_dy)},
+         "rect": rect_h(-0.665 + hud_dx, 0.802 + hud_dy, -0.555 + hud_dx, 0.854 + hud_dy)},
         {"group": "hud", "label": "金币", "color": "#F5DC9B",
-         "rect": rect_h(0.012 + hud_dx, 0.802 + hud_dy, 0.125 + hud_dx, 0.854 + hud_dy)},
+         "rect": rect_h(-0.055 + hud_dx, 0.802 + hud_dy, 0.048 + hud_dx, 0.854 + hud_dy)},
         {"group": "traits", "label": "左侧羁绊栏", "color": "#C084FC",
          "rect": rect_rel(0.094 * h / w + trait_dx, 0.248, 0.192 * h / w + trait_dx, 0.720)},
     ]
 
-    # Shop highlight strip & 5 card slots
+    # Shop highlight strip & 5 card slots (centered h-scaled coordinates)
     sx, sy, sw, sh = shop_strip_rect(0, 0, w, h, c)
     boxes.append({"group": "shop", "label": "商店穿透高亮区 (5格)", "color": "#48C78E", "rect": (sx, sy, sx + sw, sy + sh)})
-    step = 0.1000 * shop_sc
-    start_x = 0.5440 + shop_dx - (2.0 * step + 0.0476 * shop_sc)
+    step_h = SHOP_STEP_H * shop_sc
+    start_cx = SHOP_CENTER_CX - (2.0 * step_h + (SHOP_CARD_W_H / 2.0) * shop_sc)
+    dx_px = shop_dx * w
     for i in range(5):
-        x0 = start_x + i * step
+        cx0 = start_cx + i * step_h
+        x0 = max(0, round(w / 2.0 + cx0 * h + dx_px))
+        x1 = min(w, round(w / 2.0 + (cx0 + SHOP_NAME_W_H * shop_sc) * h + dx_px))
         boxes.append({
             "group": "shop_txt", "label": f"店{i + 1}", "color": "#48C78E",
-            "rect": rect_rel(x0, 0.965 + shop_dy, x0 + 0.072 * shop_sc, 0.993 + shop_dy),
+            "rect": (x0, max(0, round((0.963 + shop_dy) * h)), x1, min(h, round((0.994 + shop_dy) * h))),
         })
 
     # Augment 3-choice centered title bands
