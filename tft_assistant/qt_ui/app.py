@@ -412,6 +412,34 @@ class QtApp(QMainWindow):
         hl.addWidget(log_btn)
         main_lay.addWidget(header_frame)
 
+        # Startup Comp-Pool Tip Banner (visible whenever full 100+ comp pool is active; auto-hides once configured)
+        self._pool_tip_dismissed = False
+        self.pool_tip_bar = QFrame()
+        self.pool_tip_bar.setStyleSheet(
+            "QFrame { background-color: rgba(229, 197, 122, 0.10); "
+            "border-bottom: 1px solid rgba(229, 197, 122, 0.28); }"
+        )
+        ptl = QHBoxLayout(self.pool_tip_bar)
+        ptl.setContentsMargins(16, 6, 16, 6)
+        ptl.setSpacing(10)
+        pt_lbl = QLabel("提示：建议先将常用阵容设置到「推荐池」，否则全量榜单参与推荐可能会过于杂乱。")
+        pt_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11.5px; font-weight: 600;")
+        pt_lbl.setWordWrap(True)
+        ptl.addWidget(pt_lbl, 1)
+        pt_btn = QPushButton("立即设置推荐池")
+        pt_btn.setProperty("variant", "gold")
+        pt_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        pt_btn.clicked.connect(self.show_comp_pool)
+        ptl.addWidget(pt_btn)
+        pt_close = QPushButton("×")
+        pt_close.setProperty("variant", "ghost")
+        pt_close.setFixedWidth(28)
+        pt_close.setToolTip("本次暂不提示")
+        pt_close.clicked.connect(self._dismiss_pool_tip)
+        ptl.addWidget(pt_close)
+        main_lay.addWidget(self.pool_tip_bar)
+        self.pool_tip_bar.setVisible(not bool(self.comp_pool.get("enabled")))
+
         # Center Quick Lookup Panel
         self._panel_actions = dict(
             request_update=lambda: self.update_comp_rankings(manual=True),
@@ -868,6 +896,11 @@ class QtApp(QMainWindow):
         src = source or (self.quick_lookup.source() if hasattr(self, "quick_lookup") else "metatft")
         return active_pool_ids(self.comp_pool, src, self.ranking_catalog or self.catalog)
 
+    def _dismiss_pool_tip(self):
+        self._pool_tip_dismissed = True
+        if hasattr(self, "pool_tip_bar"):
+            self.pool_tip_bar.hide()
+
     def _refresh_pool_button(self):
         if not hasattr(self, "pool_button"):
             return
@@ -884,6 +917,8 @@ class QtApp(QMainWindow):
             self.pool_button.setProperty("variant", "")
         self.pool_button.style().unpolish(self.pool_button)
         self.pool_button.style().polish(self.pool_button)
+        if hasattr(self, "pool_tip_bar"):
+            self.pool_tip_bar.setVisible((not enabled) and (not getattr(self, "_pool_tip_dismissed", False)))
 
     def apply_comp_pool(self, pool):
         self.comp_pool = save_comp_pool(pool)
@@ -2212,7 +2247,12 @@ class QtApp(QMainWindow):
     def show_welcome_guide(self, force=False):
         if not force and self.overlay_prefs.get("welcome_seen"):
             return
-        dlg = QtWelcomeGuideDialog(self, on_open_calibration=self.show_calibration, parent=self)
+        dlg = QtWelcomeGuideDialog(
+            self,
+            on_open_calibration=self.show_calibration,
+            on_open_pool=self.show_comp_pool,
+            parent=self,
+        )
         dlg.exec()
         if not self.overlay_prefs.get("welcome_seen"):
             self.overlay_prefs["welcome_seen"] = True
@@ -2221,7 +2261,12 @@ class QtApp(QMainWindow):
     def _maybe_show_welcome(self):
         if self.closed or not self.isVisible() or self.overlay_prefs.get("welcome_seen"):
             return
-        self._welcome_dialog = QtWelcomeGuideDialog(self, on_open_calibration=self.show_calibration, parent=self)
+        self._welcome_dialog = QtWelcomeGuideDialog(
+            self,
+            on_open_calibration=self.show_calibration,
+            on_open_pool=self.show_comp_pool,
+            parent=self,
+        )
         self._welcome_dialog.finished.connect(self._mark_welcome_seen)
         self._welcome_dialog.show()
         self._welcome_dialog.raise_()

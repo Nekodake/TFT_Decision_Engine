@@ -24,6 +24,21 @@ OVERLAY_RICH_WIDTH = 416
 DETAIL_POPUP_WIDTH = 404
 
 
+def _show_layout_widgets(layout):
+    """Ensure freshly inserted widgets (including inside nested sub-layouts) are polished & visible before measuring."""
+    for i in range(layout.count()):
+        it = layout.itemAt(i)
+        if it is None:
+            continue
+        w = it.widget()
+        if w is not None:
+            w.ensurePolished()
+            if w.isHidden():
+                w.show()
+        elif it.layout() is not None:
+            _show_layout_widgets(it.layout())
+
+
 def _clear_layout(layout):
     while layout.count():
         item = layout.takeAt(0)
@@ -746,48 +761,58 @@ class QtDetailPopup(QWidget):
         self.pinned = pinned
         comp_tab = self._board_tab_override.get(detail.get("comp_id"))
         render_key = (detail.get("key"), pinned, comp_tab)
-        if render_key != self.current_key:
-            self.current_key = render_key
-            _clear_layout(self.body_layout)
-            if detail.get("kind") == "augment":
-                self._render_augment(detail)
+        needs_rebuild = (render_key != self.current_key)
+        if needs_rebuild:
+            self.setUpdatesEnabled(False)
+        try:
+            if needs_rebuild:
+                self.current_key = render_key
+                _clear_layout(self.body_layout)
+                if detail.get("kind") == "augment":
+                    self._render_augment(detail)
+                else:
+                    self._render_comp(detail)
+                _show_layout_widgets(self.body_layout)
+                self._scroll.verticalScrollBar().setValue(0)
+
+            sr = _screen_rect_for(overlay_window)
+            pw = self.width()
+            # Activate content layout synchronously so dynamic in-place refreshes never read a stale/clipped sizeHint.
+            self._content.setFixedWidth(pw - 26)
+            if self._content.layout():
+                self._content.layout().invalidate()
+                self._content.layout().activate()
+            self._content.adjustSize()
+            content_h = max(
+                self._content.sizeHint().height(),
+                self._content.minimumSizeHint().height(),
+                self._content.height(),
+            ) + 16
+            ph = min(sr.height() - 24, max(120, content_h))
+            if self.height() != ph or self.width() != pw:
+                self.resize(pw, ph)
+
+            ox, oy, ow = overlay_window.x(), overlay_window.y(), overlay_window.width()
+            # Always prefer opening to the RIGHT of the overlay so expanding never covers the center chessboard.
+            if ox + ow + 10 + pw <= sr.right() - 8:
+                x = ox + ow + 10
+            elif ox - pw - 10 >= sr.left() + 8:
+                x = ox - pw - 10
             else:
-                self._render_comp(detail)
-            self._scroll.verticalScrollBar().setValue(0)
-
-        sr = _screen_rect_for(overlay_window)
-        pw = self.width()
-        # Activate content layout synchronously so dynamic in-place refreshes never read a stale/clipped sizeHint.
-        self._content.setFixedWidth(pw - 26)
-        if self._content.layout():
-            self._content.layout().invalidate()
-            self._content.layout().activate()
-        self._content.adjustSize()
-        content_h = max(
-            self._content.sizeHint().height(),
-            self._content.minimumSizeHint().height(),
-            self._content.height(),
-        ) + 16
-        ph = min(sr.height() - 24, max(120, content_h))
-        self.resize(pw, ph)
-
-        ox, oy, ow = overlay_window.x(), overlay_window.y(), overlay_window.width()
-        # Always prefer opening to the RIGHT of the overlay so expanding never covers the center chessboard.
-        if ox + ow + 10 + pw <= sr.right() - 8:
-            x = ox + ow + 10
-        elif ox - pw - 10 >= sr.left() + 8:
-            x = ox - pw - 10
-        else:
-            x = max(sr.left() + 8, min(ox + ow + 10, sr.right() - pw - 8))
-        if not pinned and anchor_widget is not None:
-            try:
-                ay = anchor_widget.mapToGlobal(QPoint(0, 0)).y()
-            except RuntimeError:
+                x = max(sr.left() + 8, min(ox + ow + 10, sr.right() - pw - 8))
+            if not pinned and anchor_widget is not None:
+                try:
+                    ay = anchor_widget.mapToGlobal(QPoint(0, 0)).y()
+                except RuntimeError:
+                    ay = oy
+            else:
                 ay = oy
-        else:
-            ay = oy
-        y = max(sr.top() + 8, min(ay, sr.bottom() - ph - 8))
-        self.move(x, y)
+            y = max(sr.top() + 8, min(ay, sr.bottom() - ph - 8))
+            if self.x() != x or self.y() != y:
+                self.move(x, y)
+        finally:
+            if needs_rebuild:
+                self.setUpdatesEnabled(True)
         show_overlay_noactivate(self)
         self.visible = True
 
@@ -1070,26 +1095,58 @@ class QtAdviceOverlay(QWidget):
         self._apply_collapse_layout()
 
     def _fit_height(self):
-        """Force the frameless overlay window to shrink cleanly to its current content height."""
+        """Resize the frameless overlay smoothly to its content height without ever collapsing upward."""
         try:
+            root_lay = self.layout()
+            if self.collapsed:
+                self.shell_layout.invalidate()
+                self.shell_layout.activate()
+                if root_lay is not None:
+                    root_lay.invalidate()
+                    root_lay.activate()
+                hdr_h = self.header_widget.sizeHint().height() + 14
+                target_w = max(300, min(480, root_lay.sizeHint().width() if root_lay is not None else 360))
+                hint_h = max(34, min(hdr_h, root_lay.sizeHint().height() if root_lay is not None else hdr_h))
+                self.setMinimumHeight(0)
+                self.setMaximumHeight(16777215)
+                if self.height() != hint_h or self.width() != target_w:
+                    self.resize(target_w, hint_h)
+                return
+
+            target_w = OVERLAY_RICH_WIDTH if self.structured_mode else OVERLAY_TEXT_WIDTH
+            if self.structured_mode:
+                # Freshly inserted child widgets inside an already-visible container remain hidden
+                # until the next Qt event loop turn; show & polish them (including nested sub-layouts)
+                # first so sizeHint never reads 0 and collapses the window upward to the 52px header!
+                _show_layout_widgets(self.structured_layout)
+                self.structured_container.setFixedWidth(max(200, target_w - 20))
             self.structured_layout.invalidate()
             self.structured_layout.activate()
-            self.structured_container.adjustSize()
             self.shell_layout.invalidate()
             self.shell_layout.activate()
-            if self.layout():
-                self.layout().invalidate()
-                self.layout().activate()
+            if root_lay is not None:
+                root_lay.invalidate()
+                root_lay.activate()
             self.setMinimumHeight(0)
             self.setMaximumHeight(16777215)
-            self.adjustSize()
-            lay_h = self.layout().sizeHint().height() if self.layout() else 0
-            hint_h = max(34, self.sizeHint().height(), lay_h)
-            if not self.collapsed and self.structured_mode and self.structured_layout.count() > 0:
-                body_h = self.structured_layout.sizeHint().height()
-                if body_h > 0:
-                    hint_h = max(hint_h, body_h + 52)
-            self.resize(self.width(), hint_h)
+
+            # Compute exact heightForWidth without calling adjustSize() (which causes an upward
+            # shrink-and-snap double resize on Windows WA_TranslucentBackground overlays).
+            hfw = root_lay.totalHeightForWidth(target_w) if (root_lay is not None and root_lay.hasHeightForWidth()) else -1
+            lay_h = root_lay.sizeHint().height() if root_lay is not None else 0
+            hint_h = max(34, hfw, lay_h, self.sizeHint().height())
+
+            if self.structured_mode and self.structured_layout.count() > 0:
+                body_w = max(200, target_w - 20)
+                body_hfw = self.structured_layout.totalHeightForWidth(body_w) if self.structured_layout.hasHeightForWidth() else -1
+                body_h = max(body_hfw, self.structured_layout.sizeHint().height())
+                if body_h <= 10:
+                    # Layout still settling: never collapse upward to header-only height.
+                    return
+                hint_h = max(hint_h, body_h + 52)
+
+            if self.height() != hint_h or self.width() != target_w:
+                self.resize(target_w, hint_h)
         except RuntimeError:
             pass
 
@@ -1804,9 +1861,9 @@ class QtAdviceOverlay(QWidget):
                     if refreshed:
                         self._active_detail = refreshed
                         self.detail_popup.show_for(None, self, refreshed, self._catalog, pinned=True)
+                self._apply_collapse_layout()
             finally:
                 self.setUpdatesEnabled(True)
-            self._apply_collapse_layout()
         self._set_visible(show)
 
     def hide_overlay(self):

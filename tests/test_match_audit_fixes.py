@@ -659,41 +659,78 @@ class MatchAuditRegressionTests(unittest.TestCase):
                 self.assertIsNotNone(sera)
                 self.assertTrue(sera["owned"], f"Expected Seraphine owned=True when {trait_id} is active")
 
-        # 4. Switching overlay from locked -> augments must keep expanded height (not squished to ~52px)
+        # 4. Switching overlay across locked / shop-hit / augments must NEVER transiently collapse upward to ~52px
         from PySide6.QtWidgets import QApplication
         from tft_assistant.qt_ui.overlay import QtAdviceOverlay
 
         app = QApplication.instance() or QApplication([])
-        ov = QtAdviceOverlay(lambda: None)
-        try:
-            locked_payload = build_overlay_payload(
-                {
-                    "stage": "4-1", "level": 7, "gold": 20, "traits": [],
-                    "equipped_items": [], "inventory_items": [],
-                    "inventory_components": {}, "shop_units": [None] * 5, "recap_units": [],
-                },
-                self.catalog,
-                target_comp=target,
-                library=mt,
-            )
-            ov.update_structured(locked_payload, show=True, catalog=self.catalog)
-            app.processEvents()
-            aug_payload = build_overlay_payload(
-                {
-                    "stage": "4-2", "level": 7, "gold": 20, "traits": [],
-                    "equipped_items": [], "inventory_items": [],
-                    "inventory_components": {}, "shop_units": [None] * 5, "recap_units": [],
-                    "augment_choices": ["DA_MoneyMonsoon", "DA_CryMeARiver", "SYNTH_GOLD_21"],
-                },
-                self.catalog,
-                target_comp=target,
-                library=mt,
-            )
-            ov.update_structured(aug_payload, show=True, catalog=self.catalog)
-            app.processEvents()
-            self.assertGreaterEqual(ov.height(), 150)
-        finally:
-            ov.close_overlay()
+        with patch("tft_assistant.qt_ui.overlay.save_overlay_prefs", side_effect=lambda p, *a, **kw: p):
+            ov = QtAdviceOverlay(lambda: None)
+            if ov.collapsed:
+                ov.toggle_collapsed()
+            observed_heights = []
+            orig_resize = ov.resize
+
+            def _track_resize(w, h=None):
+                hh = w.height() if h is None else h
+                if not ov.collapsed:
+                    observed_heights.append(hh)
+                return orig_resize(w) if h is None else orig_resize(w, h)
+
+            ov.resize = _track_resize
+            try:
+                locked_payload = build_overlay_payload(
+                    {
+                        "stage": "4-1", "level": 7, "gold": 20, "traits": [],
+                        "equipped_items": [], "inventory_items": [],
+                        "inventory_components": {}, "shop_units": [None] * 5, "recap_units": [],
+                    },
+                    self.catalog,
+                    target_comp=target,
+                    library=mt,
+                )
+                ov.update_structured(locked_payload, show=True, catalog=self.catalog)
+                app.processEvents()
+                locked_shop_payload = build_overlay_payload(
+                    {
+                        "stage": "4-1", "level": 7, "gold": 20, "traits": [],
+                        "equipped_items": [], "inventory_items": [],
+                        "inventory_components": {}, "shop_units": ["DA_Seraphine19_Indie", None, None, None, None], "recap_units": [],
+                    },
+                    self.catalog,
+                    target_comp=target,
+                    library=mt,
+                )
+                ov.update_structured(locked_shop_payload, show=True, catalog=self.catalog)
+                app.processEvents()
+                aug_payload = build_overlay_payload(
+                    {
+                        "stage": "4-2", "level": 7, "gold": 20, "traits": [],
+                        "equipped_items": [], "inventory_items": [],
+                        "inventory_components": {}, "shop_units": [None] * 5, "recap_units": [],
+                        "augment_choices": ["DA_MoneyMonsoon", "DA_CryMeARiver", "SYNTH_GOLD_21"],
+                    },
+                    self.catalog,
+                    target_comp=target,
+                    library=mt,
+                )
+                ov.update_structured(aug_payload, show=True, catalog=self.catalog)
+                app.processEvents()
+                self.assertGreaterEqual(ov.height(), 150)
+                self.assertTrue(observed_heights)
+                self.assertGreaterEqual(
+                    min(observed_heights), 150,
+                    f"Overlay transiently collapsed upward during update: heights={observed_heights}",
+                )
+                # Collapse & expand roundtrip should still shrink cleanly and restore cleanly
+                ov.toggle_collapsed()
+                app.processEvents()
+                self.assertLessEqual(ov.height(), 60)
+                ov.toggle_collapsed()
+                app.processEvents()
+                self.assertGreaterEqual(ov.height(), 150)
+            finally:
+                ov.close_overlay()
 
     def test_scarce_carry_component_caution_and_instant_augment_reroll_drain(self):
         from tft_assistant.comp_library import CompLibrary

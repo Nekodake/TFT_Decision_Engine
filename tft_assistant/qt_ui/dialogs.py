@@ -977,14 +977,15 @@ class QtSettingsDialog(QDialog):
 
 
 class QtWelcomeGuideDialog(QDialog):
-    """Concise 3-step first-run checklist to prevent fullscreen/recap-panel pitfalls."""
+    """Concise 4-step first-run checklist to prevent fullscreen/recap-panel/noisy-pool pitfalls."""
 
-    def __init__(self, app_ref=None, *, on_open_calibration=None, parent=None):
+    def __init__(self, app_ref=None, *, on_open_calibration=None, on_open_pool=None, parent=None):
         super().__init__(parent)
         self.app_ref = app_ref
         self.on_open_calibration = on_open_calibration
+        self.on_open_pool = on_open_pool
         self.setWindowTitle(f"欢迎使用云顶决策助手 · TDE v{APP_VERSION}")
-        self.resize(580, 410)
+        self.resize(590, 480)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
         apply_dark_titlebar(self)
 
@@ -992,7 +993,7 @@ class QtWelcomeGuideDialog(QDialog):
         lay.setContentsMargins(18, 16, 18, 16)
         lay.setSpacing(10)
 
-        title = QLabel(f"开局前 30 秒必看（3 步防踩坑） · v{APP_VERSION}")
+        title = QLabel(f"开局前 30 秒必看（4 步防踩坑） · v{APP_VERSION}")
         title.setFont(qfont(13, True))
         title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         lay.addWidget(title)
@@ -1003,15 +1004,19 @@ class QtWelcomeGuideDialog(QDialog):
 
         steps = [
             (
-                "1. 游戏画面请设为「无边框窗口化」",
+                "1. 强烈建议先设置常用阵容到「推荐池」",
+                "榜单默认包含全赛季上百套阵容，直接开启全量推荐可能会过于杂乱；点击顶部「推荐池」挑选几套你顺手的常用阵容，盘面方向与装备建议会精准很多。",
+            ),
+            (
+                "2. 游戏画面请设为「无边框窗口化」",
                 "独占全屏会遮挡所有游戏内悬浮窗；如果是 16:10 笔记本、2K/4K 缩放或发现底部商店框略偏，可随时点击「设置 → 画面坐标校准与自检」微调对齐。",
             ),
             (
-                "2. 对局中保持展开右侧「伤害统计栏」",
+                "3. 对局中保持展开右侧「伤害统计栏」",
                 "助手通过识别右侧伤害统计面板获取你场上的英雄名单与星级（无需读内存）；展开后锁阵成型进度、1~3 阶段打工隐藏与「已二星核心卡自动停亮」才会生效。",
             ),
             (
-                "3. 记住两个顺手快捷键（可在设置自由更换）",
+                "4. 记住两个顺手快捷键（可在设置自由更换）",
                 "默认 F7 随时显/隐小建议悬浮窗，F8 立即扫描盘面；1-1~1-3 每 3 秒快扫并追踪备战席凑对子，2-1 起每 5 秒静默巡检。如需用 OBS 录屏演示，在「设置」开启「录屏演示模式」即可。",
             ),
         ]
@@ -1033,6 +1038,11 @@ class QtWelcomeGuideDialog(QDialog):
         lay.addStretch(1)
         brow = QHBoxLayout()
         brow.setSpacing(8)
+        if on_open_pool:
+            pool_btn = QPushButton("立即配置推荐池")
+            pool_btn.setProperty("variant", "gold")
+            pool_btn.clicked.connect(self._open_pool)
+            brow.addWidget(pool_btn)
         if on_open_calibration:
             cal_btn = QPushButton("前往画面坐标校准")
             cal_btn.setProperty("variant", "ghost")
@@ -1048,6 +1058,11 @@ class QtWelcomeGuideDialog(QDialog):
         ok_btn.clicked.connect(self.accept)
         brow.addWidget(ok_btn)
         lay.addLayout(brow)
+
+    def _open_pool(self):
+        self.accept()
+        if self.on_open_pool:
+            self.on_open_pool()
 
     def _open_cal(self):
         self.accept()

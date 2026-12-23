@@ -232,8 +232,8 @@ class UpdaterTests(unittest.TestCase):
 
         from tft_assistant.qt_ui.dialogs import QtChangelogDialog, load_local_changelog
         entries = load_local_changelog()
-        self.assertGreaterEqual(len(entries), 6)
-        self.assertEqual(entries[0]["version"], "1.2.5")
+        self.assertGreaterEqual(len(entries), 7)
+        self.assertEqual(entries[0]["version"], "1.2.6")
         cdlg = QtChangelogDialog(on_check_update=lambda: None)
         self.assertIn("更新日志", cdlg.windowTitle())
         cdlg.close()
