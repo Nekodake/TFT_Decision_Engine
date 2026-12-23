@@ -1,15 +1,24 @@
 {
-  "version": "1.2.6",
-  "tag": "v1.2.6",
-  "name": "云顶决策助手 TDE v1.2.6",
+  "version": "1.2.7",
+  "tag": "v1.2.7",
+  "name": "云顶决策助手 TDE v1.2.7",
   "published_at": "2026-12-23",
-  "size": 152099928,
-  "sha256": "77e767763512ea386712aa26a28838f830930603eccf502ec29db24a89125b15",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.2.6",
+  "size": 152107130,
+  "sha256": "2164480ed2157adf7512262559089a56a31df59da58831381b8f8e0069833f64",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.2.7",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.2.6/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.2.7/TDE_Win64_Portable.zip"
   ],
+  "patch": {
+    "filename": "TDE_Patch.zip",
+    "runtime_hash": "f6e472ed31d59067",
+    "size": 8904513,
+    "sha256": "62555f997bed80c305f4d822f65b7f43e7e880f16ca2f6d9d1548a364f4637bd",
+    "download_urls": [
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.2.7/TDE_Patch.zip"
+    ]
+  },
   "notes": "1. 彻底修复普通成装锻造器偶发误判成「光明装提示」的问题：新增图标内圈金黄边框 + 右下角金黄标记联合像素检测，精准区分光明 5/4 选 1 与普通成装 4 选 1。\n2. 全新国内极速更新引擎：新增约 8 MB 轻量增量补丁包（TDE_Patch.zip，含底层运行库 ABI 安全校验）与 4 镜像并发测速竞速 + 低速自动熔断切源（安装 v1.2.7 后，后续版本升级将自动走 ~8 MB 极速增量包）。\n（v1.2.5 / v1.2.6 玩家可直接点击软件内一键升级；v1.2.4 及更早版本 Win11 用户请点下方网盘覆盖更新一次即可恢复后续一键自动更新。）"
 }
