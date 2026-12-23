@@ -1,0 +1,127 @@
+name: Build & Publish TDE Portable Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach TDE_Win64_Portable.zip (e.g. v1.2.1)"
+        required: true
+        default: "v1.2.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install runtime and PyInstaller dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Sync latest S19 data pack and offline icons (champions, items, augments)
+        shell: pwsh
+        run: |
+          $script = @'
+          from tft_assistant.data import DATA, DataStore
+          from tft_assistant.unit_identity import fetch_portraits
+          from tft_assistant.visual_attributes import fetch_items
+          from tft_assistant.augment_pillar import fetch_augment_icons
+
+          store = DataStore()
+          try:
+              cat = store.sync(auto_latest=True)
+              print(f"Synced fresh pack: S{cat.season} patch={cat.patch} ddragon={cat.version}")
+          except Exception as err:
+              print(f"Full sync fallback ({err}); using bundled repo pack...")
+              cat = store.load()
+              try:
+                  cat = store.refresh_comps(cat)
+              except Exception as err2:
+                  print(f"Comps refresh skipped ({err2})")
+
+          c_cnt = fetch_portraits(cat, DATA / "assets" / "champions")
+          i_cnt = fetch_items(cat, DATA / "assets" / "items")
+          a_cnt = fetch_augment_icons(cat, DATA / "assets" / "augments")
+          print(f"Offline icons ready: champions={c_cnt}, items={i_cnt}, augments={a_cnt}")
+          '@
+          python -c $script
+
+      - name: Run unit tests before packaging
+        shell: pwsh
+        run: |
+          python -m unittest tests.test_artifacts tests.test_early_and_unlocks tests.test_updater tests.test_match_audit_fixes -v
+
+      - name: Build TDE.exe, smoke-test, pack zip and update latest_release.json
+        shell: pwsh
+        run: |
+          python scripts/package_release.py --write-manifest
+
+      - name: Upload TDE_Win64_Portable.zip to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          Write-Host "Target release tag: $tag"
+
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          $relJson = gh api "repos/${{ github.repository }}/releases/tags/$tag" 2>$null
+          $exists = ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($relJson))
+          $ErrorActionPreference = $prevEap
+
+          if ($exists) {
+            $rel = $relJson | ConvertFrom-Json
+            foreach ($asset in $rel.assets) {
+              if ($asset.name -eq "TDE_Win64_Portable.zip") {
+                Write-Host "Removing existing asset id=$($asset.id) state=$($asset.state)"
+                gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$($asset.id)" | Out-Null
+              }
+            }
+            gh release upload $tag dist/TDE_Win64_Portable.zip --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+          } else {
+            gh release create $tag dist/TDE_Win64_Portable.zip --title "云顶决策助手 TDE $tag 正式便携版（S19 棱彩音乐盛典）" --generate-notes --latest
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+          }
+
+      - name: Commit updated latest_release.json (exact SHA-256 & size) to main
+        shell: pwsh
+        run: |
+          Copy-Item latest_release.json "$env:TEMP\latest_release.json" -Force
+          git checkout -- .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          Copy-Item "$env:TEMP\latest_release.json" latest_release.json -Force
+          $dirty = git status --porcelain latest_release.json
+          if ($dirty) {
+            git add latest_release.json
+            git commit -m "chore(release): sync latest_release.json SHA-256 for built portable zip [skip ci]"
+            git push origin main
+          } else {
+            Write-Host "latest_release.json unchanged."
+          }
