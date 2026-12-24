@@ -346,24 +346,45 @@ def set_overlay_allow_capture(allow: bool) -> bool:
     return _OVERLAY_ALLOW_CAPTURE
 
 
+def _set_overlay_affinity(widget, hwnd, allow_capture: bool) -> bool:
+    """Return whether the overlay is now excluded from screen capture."""
+    user = ctypes.windll.user32
+    user.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user.SetWindowDisplayAffinity.restype = wintypes.BOOL
+    affinity = 0x00000000 if allow_capture else 0x00000011
+    if user.SetWindowDisplayAffinity(hwnd, affinity):
+        return not allow_capture
+
+    # Windows 10 can return ERROR_NOT_ENOUGH_MEMORY (8) when changing affinity
+    # on a Qt per-pixel alpha window. Retry outside layered mode, not per scan.
+    if ctypes.GetLastError() != 8:
+        return False
+    GWL_EXSTYLE, WS_EX_LAYERED = -20, 0x00080000
+    style = user.GetWindowLongW(hwnd, GWL_EXSTYLE)
+    if not (style & WS_EX_LAYERED):
+        return False
+    if not user.SetWindowLongW(hwnd, GWL_EXSTYLE, style & ~WS_EX_LAYERED):
+        return False
+    try:
+        return bool(user.SetWindowDisplayAffinity(hwnd, affinity)) and not allow_capture
+    finally:
+        user.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+        # Rebuild the alpha surface. QtAdviceOverlay overrides update(text, show).
+        QWidget.update(widget)
+
+
 def apply_overlay_capture_visibility(widget, allow_capture: bool | None = None) -> bool:
     """Immediately update Win32 SetWindowDisplayAffinity on a live overlay QWidget without restart."""
     if widget is None:
         return False
     allow = _OVERLAY_ALLOW_CAPTURE if allow_capture is None else bool(allow_capture)
     try:
-        hwnd = int(widget.winId())
-        user = ctypes.windll.user32
-        user.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
-        user.SetWindowDisplayAffinity.restype = wintypes.BOOL
-        affinity = 0x00000000 if allow else 0x00000011
-        ok = bool(user.SetWindowDisplayAffinity(wintypes.HWND(hwnd), affinity))
-        excluded = (not allow) and ok
-        if hasattr(widget, "excluded_from_capture"):
-            widget.excluded_from_capture = excluded
-        return excluded
+        excluded = _set_overlay_affinity(widget, wintypes.HWND(int(widget.winId())), allow)
     except Exception:
-        return False
+        excluded = False
+    if hasattr(widget, "excluded_from_capture"):
+        widget.excluded_from_capture = excluded
+    return excluded
 
 
 def configure_overlay_win32(widget):
@@ -382,12 +403,7 @@ def configure_overlay_win32(widget):
         set_ptr(wintypes.HWND(hwnd), -20, ex_style)
         # Detach owner so minimizing main window never hides this overlay.
         set_ptr(wintypes.HWND(hwnd), -8, 0)
-        user.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
-        user.SetWindowDisplayAffinity.restype = wintypes.BOOL
-        affinity = 0x00000000 if _OVERLAY_ALLOW_CAPTURE else 0x00000011
-        ok = bool(user.SetWindowDisplayAffinity(wintypes.HWND(hwnd), affinity))
-        excluded = (not _OVERLAY_ALLOW_CAPTURE) and ok
-        return hwnd, excluded
+        return hwnd, _set_overlay_affinity(widget, wintypes.HWND(hwnd), _OVERLAY_ALLOW_CAPTURE)
     except Exception:
         return 0, False
 

@@ -1,13 +1,14 @@
 """Automated tests for the PySide6 Frosted Obsidian Glass UI (方案 B)."""
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtWidgets import QApplication
 
 from tft_assistant import capture
 from tft_assistant.data import DATA
 from tft_assistant.overlay_model import DEFAULT_OVERLAY_PREFS
+from tft_assistant.qt_ui import theme
 from tft_assistant.qt_ui.app import QtApp
 from tft_assistant.qt_ui.dialogs import (
     QtAugmentHelperDialog, QtCompDetailDialog, QtDiagnosticsDialog, QtSettingsDialog, QtTimelineDialog,
@@ -28,6 +29,59 @@ def _ensure_qapp():
     return app
 
 
+@unittest.skipUnless(sys.platform == "win32", "Win32 display affinity")
+class OverlayAffinityTests(unittest.TestCase):
+    def setUp(self):
+        self.overlay = Mock(excluded_from_capture=False)
+        self.overlay.winId.return_value = 123
+        self.user = Mock()
+        self.user.GetWindowLongW.return_value = 0x080800A8  # layered, click-through, no focus
+        self.user.GetWindowLongPtrW.return_value = 0x080800A8
+        self.user.SetWindowLongW.return_value = 0x080800A8
+        for p in (patch.object(theme.ctypes.windll, "user32", self.user),
+                  patch.object(theme.ctypes, "GetLastError", return_value=8),
+                  patch.object(theme, "QWidget"), patch.object(theme, "_OVERLAY_ALLOW_CAPTURE", False)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_layered_retry_keeps_overlay_visible_during_auto_scan(self):
+        self.user.SetWindowDisplayAffinity.side_effect = [False, True]
+        hwnd, self.overlay.excluded_from_capture = theme.configure_overlay_win32(self.overlay)
+        self.assertEqual(hwnd, 123)
+        self.assertTrue(self.overlay.excluded_from_capture)
+        self.assertEqual([c.args[1] for c in self.user.SetWindowDisplayAffinity.call_args_list], [17, 17])
+        self.assertEqual([c.args[2] for c in self.user.SetWindowLongW.call_args_list[-2:]],
+                         [0x080000A8, 0x080800A8])
+        app = Mock(closed=False, board_scan_busy=False, recording_mode=False, overlay=self.overlay)
+        with patch.object(capture, "is_foreground", return_value=True), patch.object(capture, "capture"):
+            QtApp._capture_board_visible(app, Mock(), Mock(), "auto")
+        self.overlay.hide_overlay.assert_not_called()
+        app._start_board_scan.assert_called_once()
+
+    def test_failed_retry_restores_window_style_and_invalidates_exclusion(self):
+        self.overlay.excluded_from_capture = True
+        self.user.SetWindowDisplayAffinity.side_effect = [False, False]
+        self.assertFalse(theme.apply_overlay_capture_visibility(self.overlay, False))
+        self.assertFalse(self.overlay.excluded_from_capture)
+        self.assertEqual(self.user.SetWindowLongW.call_args.args[2], 0x080800A8)
+
+    def test_recording_mode_can_clear_affinity_after_retry(self):
+        self.user.SetWindowDisplayAffinity.side_effect = [False, True]
+        self.assertFalse(theme.apply_overlay_capture_visibility(self.overlay, True))
+        self.assertEqual([c.args[1] for c in self.user.SetWindowDisplayAffinity.call_args_list], [0, 0])
+
+    def test_other_errors_do_not_change_window_style(self):
+        self.user.SetWindowDisplayAffinity.return_value = False
+        theme.ctypes.GetLastError.return_value = 87
+        self.assertFalse(theme.apply_overlay_capture_visibility(self.overlay, False))
+        self.user.SetWindowLongW.assert_not_called()
+
+    def test_success_does_not_touch_layered_style(self):
+        self.user.SetWindowDisplayAffinity.return_value = True
+        self.assertTrue(theme.apply_overlay_capture_visibility(self.overlay, False))
+        self.user.SetWindowLongW.assert_not_called()
+
+
 @unittest.skipUnless((DATA / "current.json").exists(), "requires local S19 catalog")
 class QtSchemeBTests(unittest.TestCase):
     @classmethod
@@ -35,7 +89,9 @@ class QtSchemeBTests(unittest.TestCase):
         cls.qapp = _ensure_qapp()
 
     def test_main_window_f7_overlay_locked_focus_pin_mini_board_and_dialogs(self):
-        with patch("tft_assistant.qt_ui.overlay.load_overlay_prefs", return_value=dict(DEFAULT_OVERLAY_PREFS)), \
+        # A real game window would auto-show the overlay before the first F7.
+        with patch.object(capture, "windows", return_value=[]), \
+             patch("tft_assistant.qt_ui.overlay.load_overlay_prefs", return_value=dict(DEFAULT_OVERLAY_PREFS)), \
              patch("tft_assistant.qt_ui.overlay.save_overlay_prefs"), \
              patch("tft_assistant.qt_ui.app.load_overlay_prefs", return_value=dict(DEFAULT_OVERLAY_PREFS)), \
              patch.object(QtApp, "save_strategy"), \
@@ -424,7 +480,8 @@ class QtSchemeBTests(unittest.TestCase):
         self.assertFalse(is_new_match_transition({"stage": "4-2", "level": 8}, {"stage": None, "level": 8}))
 
         # 2. Live QtApp overlay augment exit + reset button + automatic new match reset
-        with patch("tft_assistant.qt_ui.app.save_overlay_prefs", lambda *a, **k: None), \
+        with patch.object(capture, "windows", return_value=[]), \
+             patch("tft_assistant.qt_ui.app.save_overlay_prefs", lambda *a, **k: None), \
              patch("tft_assistant.qt_ui.overlay.save_overlay_prefs", lambda *a, **k: None), \
              patch.object(QtApp, "save_strategy", lambda self: None):
             win = QtApp(start_hotkeys=False)
