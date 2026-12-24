@@ -1,15 +1,15 @@
 {
-  "version": "1.3.2",
-  "tag": "v1.3.2",
-  "name": "云顶决策助手 TDE v1.3.2",
+  "version": "1.3.3",
+  "tag": "v1.3.3",
+  "name": "云顶决策助手 TDE v1.3.3",
   "published_at": "2026-12-24",
   "size": 152218092,
   "sha256": "4f4442f82ba9c7f5a68a530c070d215dc253a56059f1cdbdee2d28bfc022dffe",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.2",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.3",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.2/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.3/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
@@ -17,8 +17,8 @@
     "size": 9013303,
     "sha256": "486d0f92a49b8d7dd94ea2e8d733e320d14549432649fae4a02a45b24ef5b43a",
     "download_urls": [
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.2/TDE_Patch.zip"
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.3/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 全新四源数据驱动「神器/光明装/成装/纹章」引擎：融合 MetaTFT 百万场统计 + TFT Academy 冠军专家评级 + 实证 Top-10 英雄 + 阵内实测 Delta；神器五档定级（定阵T0/顺手T1/特化T2*/偏弱T3），鱼骨头/禁忌雕像封顶预警，智慧末刃不强定阵，疾射火炮精准特化莫德凯撒；自动挖掘补全萨勒芬妮/雷克顿/安妮/希瓦娜等热门英雄适配。\\n2. 新增 S19 全 22 纹章深度引擎与纹章四选一 2D 识别：上线「史密奇/后期幸存者偏差」自动纠偏（舞者/音乐制作人/高能流行）及全盘零羁绊损失下卡校验；S19 工具箱升级为 5 页（含光明/成装双源榜 + 纹章转阵模拟器）。\\n3. 彻底根治部分缩放环境下悬浮窗向上闪烁（离屏整页构建 + 原子容器切换）；自动更新器全面加固（修复 jsDelivr 缓存跳过增量包、新增 HTTP Range 断点续传、改用抗杀软原生批处理替换并严禁吞错）。"
+  "notes": "1. Top-3 卡片新增一键「锁」按钮并弱化「避」防误触；2 阶段后未锁阵且 #1 契合度 ≥ 45% 时同步开启商店高亮框；对局中顶部「重置」改为两步确认防误清。\n2. 修复棋子穿戴散件打工 + 备战散件未识别「可立刻合」的问题（标注含棋子散件），并提升场上亮色成装视觉召回率且防止刚合成后旧散件回弹。\n3. 海克斯全面补齐 MetaTFT 兜底评级与 15 个漏导评级（终身黄铜/散件自助餐/团结一致等），强化 I/II/III 段位纠偏，并在进入 2-1/3-2/4-2 前 15 秒开启 1.2 秒快速海克斯探测。\n4. 2~4 阶段选秀自动用副C/副坦补齐 3 顺位；悬停详情浮窗随后台扫描实时同步；新增血量单帧骤降抗毛刺滤波。"
 }

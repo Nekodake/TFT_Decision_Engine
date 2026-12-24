@@ -742,11 +742,12 @@ class QtSchemeBTests(unittest.TestCase):
                 lc_9 = build_late_cap_and_emblem_hint(det_9, det_9.get("units"), None, None, None, cat)
                 self.assertTrue(lc_9["cap_line"].startswith("10人口补强"))
                 self.assertNotIn("蔚", lc_9["cap_line"])
-                # 6 Ocean Song with redundant 1-cost Zoe (431006) surfaces a clear flex_swap_line note
+                # 6 Ocean Song with a redundant low-cost Ocean Song filler (431006) surfaces a clear flex_swap_line note
                 det_os = lib_mt.details("431006")
                 lc_os = build_late_cap_and_emblem_hint(det_os, det_os.get("units"), None, None, None, cat)
-                self.assertIn("佐伊", lc_os.get("flex_swap_line") or "")
-                self.assertIn("6 海之歌", lc_os.get("flex_swap_line") or "")
+                flex_line = lc_os.get("flex_swap_line") or ""
+                self.assertIn("可换挂件位", flex_line)
+                self.assertIn("6 海之歌", flex_line)
 
                 # 3) Dark bought-out shop strip cleanly returns [None]*5 in pure PvP single-path mode
                 from PIL import Image

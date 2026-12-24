@@ -163,6 +163,8 @@ class QtApp(QMainWindow):
         self.state = GameState()
         self.decisions = []
         self.owned_augments = []
+        self._aug_round_burst_until = 0.0
+        self._aug_burst_stage = None
         self.unlocked_champions = set()
         self.gwen_salvage_encounter = False
         self.excluded_comps = set()
@@ -910,6 +912,7 @@ class QtApp(QMainWindow):
         self.quick_lookup_overlay.panel.render_list(keep_selection=True)
         self.update_overlay()
         self.set_status("已恢复全部被排除的同行阵容。")
+        debug.record("comp.excluded_updated", excluded=[])
 
     def _active_allowed_comps(self, source=None):
         src = source or (self.quick_lookup.source() if hasattr(self, "quick_lookup") else "metatft")
@@ -1982,6 +1985,8 @@ class QtApp(QMainWindow):
         if new_st_now is not None and new_st_now[0] == 1 and (self.owned_augments or self.unlocked_champions):
             stale_augs = list(self.owned_augments)
             self.owned_augments = []
+            self._aug_round_burst_until = 0.0
+            self._aug_burst_stage = None
             self.state.augments = []
             self.unlocked_champions.clear()
             self._last_auto_aug_round = None
@@ -2151,6 +2156,16 @@ class QtApp(QMainWindow):
             catalog,
             in_combat=bool(stabilized.get("in_combat")),
         )
+        # Fast augment burst probing when entering 2-1 / 3-2 / 4-2 so quick 5s picks are never missed by 5s polling.
+        _AUG_ROUND_EXPECTED = {"2-1": 1, "3-2": 2, "4-2": 3}
+        st_now_aug = str(stabilized.get("stage") or "")
+        exp_augs = _AUG_ROUND_EXPECTED.get(st_now_aug)
+        if exp_augs is not None and len(self.owned_augments) < exp_augs and self._active_aug_session is None:
+            if self._aug_burst_stage != st_now_aug:
+                self._aug_burst_stage = st_now_aug
+                self._aug_round_burst_until = time.monotonic() + 15.0
+        elif self._active_aug_session is not None or (exp_augs is not None and len(self.owned_augments) >= exp_augs):
+            self._aug_round_burst_until = 0.0
 
         self.last_augment_comparison = None
         self.quick_lookup.apply_board_scan(stabilized)
@@ -2714,7 +2729,11 @@ class QtApp(QMainWindow):
             self.overlay_prefs.get(k, True) for k in ("opener_pair", "opener_econ", "opener_holder", "opener_frontline")
         )
         want_highlight = bool(
-            (self.shop_highlight_enabled and (self.state.target_comp or (opener_on and stage.startswith("1-"))))
+            (self.shop_highlight_enabled and (
+                self.state.target_comp
+                or (opener_on and stage.startswith("1-"))
+                or (self.last_board_direction_top and stage and not stage.startswith("1-"))
+            ))
             or self.collab_shop_highlight
         )
         # Keep lightweight fingerprint-gated shop tracking alive throughout Stages 1-3 even before comp lock,
@@ -2885,11 +2904,12 @@ class QtApp(QMainWindow):
             (self.last_board_scan or {}).get("armory_choices")
             or (self.last_board_scan or {}).get("artifact_choices")
         )
+        in_aug_burst = bool(clock < getattr(self, "_aug_round_burst_until", 0.0))
         if self._active_aug_session is not None:
             # Fast polling while 3-augment modal is open: catches rerolls & modal-close in ~1s instead of 5s!
             has_blank_slot = any(not c for c in (self._active_aug_session.get("choices") or ()))
             scan_interval = 0.75 if has_blank_slot else 1.2
-        elif in_artifact_modal:
+        elif in_artifact_modal or in_aug_burst:
             scan_interval = 1.2
         elif self._empty_scan_streak >= 3:
             scan_interval = 6.5
@@ -2900,10 +2920,11 @@ class QtApp(QMainWindow):
         if (self.auto_board_scan and not self.board_scan_busy and not self.busy
                 and clock - self.last_auto_board_attempt >= scan_interval):
             # Yield briefly to active D-rolling so 5s scans never stall shop highlights,
-            # but NEVER yield during an armory modal or starve full scans past 6s!
+            # but NEVER yield during an armory modal, augment burst window, or starve full scans past 6s!
             if (
                 self._active_aug_session is None
                 and not in_artifact_modal
+                and not in_aug_burst
                 and (clock - self._last_shop_activity_ts) < 2.0
                 and (clock - self.last_board_scan_time) < 6.0
             ):
@@ -2916,6 +2937,8 @@ class QtApp(QMainWindow):
         self.state = GameState(season=self.catalog.season, patch=self.catalog.patch,
                                catalog_snapshot=self.catalog.snapshot) if self.catalog else GameState()
         self.owned_augments = []
+        self._aug_round_burst_until = 0.0
+        self._aug_burst_stage = None
         self.unlocked_champions.clear()
         self.gwen_salvage_encounter = False
         self.excluded_comps.clear()

@@ -112,7 +112,21 @@ def _role_anchors(entry, comp, library):
     return carry, tank, core_items, early_holders, early_units, carry_items, carry_damage
 
 
-def _gear_fit(entry, comp, finished, parts, recipes, core_items=None, carry_items=None, carry_damage="hybrid"):
+def _can_craft_from_pools(recipe, bench_parts: Counter, worn_parts: Counter | None = None) -> bool:
+    if not recipe or len(recipe) != 2:
+        return False
+    c1, c2 = recipe[0], recipe[1]
+    worn = worn_parts or Counter()
+    if c1 == c2:
+        return bench_parts.get(c1, 0) >= 2 or (bench_parts.get(c1, 0) >= 1 and worn.get(c1, 0) >= 1)
+    return (
+        (bench_parts.get(c1, 0) >= 1 and bench_parts.get(c2, 0) >= 1)
+        or (bench_parts.get(c1, 0) >= 1 and worn.get(c2, 0) >= 1)
+        or (bench_parts.get(c2, 0) >= 1 and worn.get(c1, 0) >= 1)
+    )
+
+
+def _gear_fit(entry, comp, finished, parts, recipes, core_items=None, carry_items=None, carry_damage="hybrid", *, worn_parts=None):
     # Count duplicates in the source build. Also allow the library's displayed
     # alternatives, but don't count a displayed item twice for the same build.
     wanted = Counter(item for build in comp.get("builds", []) for item in build.get("items", [])
@@ -126,6 +140,7 @@ def _gear_fit(entry, comp, finished, parts, recipes, core_items=None, carry_item
     norm_finished = Counter()
     for k, v in finished.items():
         norm_finished[base_item_id(k)] += v
+    all_parts = parts + (worn_parts or Counter())
     matched = list((wanted & norm_finished).elements())
     needed, carry_needed = Counter(), Counter()
     craftable, carry_craftable = [], []
@@ -136,7 +151,7 @@ def _gear_fit(entry, comp, finished, parts, recipes, core_items=None, carry_item
         needed.update(recipe * copies)
         if item in carry_items:
             carry_needed.update(recipe * copies)
-        if Counter(recipe) <= parts:
+        if _can_craft_from_pools(recipe, parts, worn_parts):
             craftable.append(item)
             if item in carry_items:
                 carry_craftable.append(item)
@@ -144,17 +159,17 @@ def _gear_fit(entry, comp, finished, parts, recipes, core_items=None, carry_item
     core_set = set(core_items or ())
     matched_pts = sum(1.35 if item in core_set else 1.0 for item in matched)
     # Assign shared components to carry recipes first, then count only remaining copies at the lower rate.
-    hits = (needed & parts).total()
-    carry_hits = (carry_needed & parts).total()
+    hits = (needed & all_parts).total()
+    carry_hits = (carry_needed & all_parts).total()
     craft_pts = .45 * min(2, len(carry_craftable)) + .18 * (len(craftable) > len(carry_craftable))
     points = matched_pts + craft_pts + .26 * carry_hits + .18 * (hits - carry_hits)
-    fit = min(1.0, points / max(3.2, finished.total() + .65 * parts.total()))
-    # Raw uncrafted bench components alone should never saturate gear fit to 100%.
+    fit = min(1.0, points / max(3.2, finished.total() + .65 * all_parts.total()))
+    # Raw uncrafted components alone should never saturate gear fit to 100%.
     if finished.total() == 0:
         fit = min(fit, .62)
-    if not carry_craftable and parts.total() >= 2 and parts.total() + finished.total() >= 3:
-        ad_parts = parts.get("DA_Component_BFSword", 0) + parts.get("DA_Component_RecurveBow", 0)
-        ap_parts = parts.get("DA_Component_NeedlesslyLargeRod", 0) + parts.get("DA_Component_TearOfTheGoddess", 0)
+    if not carry_craftable and all_parts.total() >= 2 and all_parts.total() + finished.total() >= 3:
+        ad_parts = all_parts.get("DA_Component_BFSword", 0) + all_parts.get("DA_Component_RecurveBow", 0)
+        ap_parts = all_parts.get("DA_Component_NeedlesslyLargeRod", 0) + all_parts.get("DA_Component_TearOfTheGoddess", 0)
         if ((carry_damage == "ap" and ad_parts >= ap_parts + 2)
                 or (carry_damage == "ad" and ap_parts >= ad_parts + 2)):
             fit *= .78
@@ -178,6 +193,7 @@ class BoardScanStabilizer:
         self._match_recap_units: dict[str, dict] = {}
         # Match-level persistence for player HP & monotonic level (carried across dimmed/occluded frames)
         self._match_hp: int | None = None
+        self._pending_hp_drop: tuple[int, int] | None = None
         self._match_level: int | None = None
         # Match-level persistence for Gwen Scissors opening encounter
         self._gwen_salvage_encounter: bool = False
@@ -190,6 +206,7 @@ class BoardScanStabilizer:
         self._match_unit_stars.clear()
         self._match_recap_units.clear()
         self._match_hp = None
+        self._pending_hp_drop = None
         self._match_level = None
         self._gwen_salvage_encounter = False
         self._combat_stage = None
@@ -226,7 +243,18 @@ class BoardScanStabilizer:
             out["level"] = self._match_level
         cur_hp = out.get("hp")
         if isinstance(cur_hp, int) and 1 <= cur_hp <= 100:
-            self._match_hp = cur_hp
+            if self._match_hp is not None and (self._match_hp - cur_hp) > 25:
+                # Require 2 consecutive consistent frames before accepting a >25 HP plunge
+                # (prevents single-frame OCR misreads like 69 -> 30 from triggering low-HP survival mode).
+                if self._pending_hp_drop is not None and abs(self._pending_hp_drop[0] - cur_hp) <= 5:
+                    self._match_hp = cur_hp
+                    self._pending_hp_drop = None
+                else:
+                    self._pending_hp_drop = (cur_hp, 1)
+                    out["hp"] = self._match_hp
+            else:
+                self._match_hp = cur_hp
+                self._pending_hp_drop = None
         elif cur_hp is None and self._match_hp is not None:
             out["hp"] = self._match_hp
 
@@ -266,13 +294,19 @@ class BoardScanStabilizer:
             already = merged_eq[item_id] + cur_bench_eq[item_id] + cur_inv_finished[item_id]
             if saved_cnt > already:
                 merged_eq[item_id] += (saved_cnt - already)
-        # Also carry forward any short-window equipped components (never re-add completed items now on the item bench!)
+        # Also carry forward any short-window equipped components (never re-add completed items now on the item bench,
+        # and never resurrect a consumed loose component right after a new completed item was crafted onto a unit!)
         if recent:
             for prev in recent[-2:]:
                 prev_eq = Counter(prev.get("equipped_items") or [])
+                prev_fin_total = sum(c for k, c in prev_eq.items() if k and "Component_" not in k)
+                cur_fin_total = sum(c for k, c in cur_eq.items() if k and "Component_" not in k)
+                crafted_new_finished = cur_fin_total > prev_fin_total
                 if prev_eq.total() > cur_eq.total():
                     for item, cnt in prev_eq.items():
                         if cur_inv_finished.get(item, 0) > 0:
+                            continue
+                        if crafted_new_finished and "Component_" in str(item):
                             continue
                         if cnt > merged_eq[item]:
                             merged_eq[item] = cnt
@@ -521,6 +555,13 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
     strengths = {str(row["comp"]["id"]): row["strength"] for row in library.rankings[goal]}
     recipes = library.academy.get("recipes") or catalog.pack.get("recipes", {})
     parts = Counter(scan.get("inventory_components") or {})
+    worn_parts = Counter(
+        item for item in (
+            list(scan.get("equipped_items") or [])
+            + list(scan.get("bench_equipped_items") or [])
+        )
+        if item and "Component_" in str(item)
+    )
     held = (
         Counter(scan.get("equipped_items") or [])
         + Counter(scan.get("bench_equipped_items") or [])
@@ -650,7 +691,7 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
         )
         item_fit, items, crafts, hits, carry_craftable = _gear_fit(
             entry, comp, finished, parts, recipes, core_items=core_items,
-            carry_items=carry_items, carry_damage=carry_damage,
+            carry_items=carry_items, carry_damage=carry_damage, worn_parts=worn_parts,
         )
         shared = [name for name in entry["traits"] if name in traits]
         trait_fit = sum(traits[name] for name in shared) / max(3, len(traits))

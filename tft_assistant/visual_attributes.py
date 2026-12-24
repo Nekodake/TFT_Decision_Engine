@@ -286,6 +286,17 @@ def scan_unit_slots(image, icons):
                 detected_count = max(detected_count, count)
         # Always probe slot 0 directly even when arena brightness hides the dark bottom edge,
         # then follow confirmed slots sequentially across the 3 adjacent equipment positions.
+        def _accept_unit_match(m, *, strict_first: bool = False) -> bool:
+            if m.get("status") != "matched" or is_consumable(m.get("id")):
+                return False
+            sc = float(m.get("score") or 0.0)
+            mg = float(m.get("margin") or 0.0)
+            if strict_first:
+                # Without a confirmed dark item border, keep strict score gating so solid-blue arena floor
+                # tiles under unequipped units never false-match Tear of the Goddess.
+                return sc >= .82
+            return sc >= .80 or mg >= .16
+
         matches = []
         previous_matched = False
         for index in range(3):
@@ -294,9 +305,7 @@ def scan_unit_slots(image, icons):
             xx = start_x + index*step
             box = (xx, start_y, xx+size, start_y+size)
             match = icons.identify(image, normalized_box(box, image))
-            min_score = .82 if (detected_count == 0 and index == 0) else .80
-            previous_matched = (match.get("status") == "matched" and match.get("score", 0) >= min_score
-                                and not is_consumable(match["id"]))
+            previous_matched = _accept_unit_match(match, strict_first=(detected_count == 0 and index == 0))
             if previous_matched:
                 matches.append(match)
                 detected_count = max(detected_count, index+1)
@@ -307,8 +316,7 @@ def scan_unit_slots(image, icons):
             if any(abs(rect[0] - coord) < size*.5 for coord in confirmed_x):
                 continue
             match = icons.identify(image, normalized_box(rect, image))
-            if (match.get("status") == "matched" and match.get("score", 0) >= .80
-                    and not is_consumable(match["id"])):
+            if _accept_unit_match(match, strict_first=False):
                 matches.append(match)
         for match in sorted(matches, key=lambda item: -item["score"]):
             if not any(abs(match["bbox"][0]-old["bbox"][0])*width/1000 < size*.5 for old in equipment):

@@ -936,11 +936,15 @@ class QtAdviceOverlay(QWidget):
             header.addWidget(self.s19_btn)
         self.pin_btn = _mini_btn("固定详情", self.toggle_detail_pin, active=False)
         header.addWidget(self.pin_btn)
+        self._reset_confirm_armed = False
+        self._reset_confirm_timer = QTimer(self)
+        self._reset_confirm_timer.setSingleShot(True)
+        self._reset_confirm_timer.timeout.connect(self._disarm_reset_confirm)
         if self.on_reset_initial:
             self.reset_btn = _mini_btn(
                 "重置",
-                self.on_reset_initial,
-                tooltip="回到初始状态：退出海克斯/锁阵并清空本局记录（适合进入下一局）",
+                self._handle_reset_click,
+                tooltip="回到初始状态：退出海克斯/锁阵并清空本局记录（对局中需连点两次防误触）",
             )
             header.addWidget(self.reset_btn)
         else:
@@ -1001,6 +1005,40 @@ class QtAdviceOverlay(QWidget):
         self.setWindowOpacity(self.opacity)
         self._handle, self.excluded_from_capture = configure_overlay_win32(self)
         debug.record("overlay.ready", backend="PySide6", excluded_from_capture=self.excluded_from_capture, opacity=self.opacity)
+
+    def _disarm_reset_confirm(self):
+        self._reset_confirm_armed = False
+        if self.reset_btn is not None:
+            self.reset_btn.setText("重置")
+            self.reset_btn.setStyleSheet(
+                f"QPushButton {{ background: rgba(255, 255, 255, 0.06); color: {FG_SOFT_HEX}; "
+                "border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 6px; padding: 2px 7px; font-size: 10px; font-weight: 700; }"
+                f"QPushButton:hover {{ background: rgba(255, 255, 255, 0.14); color: {FG_HEX}; }}"
+            )
+
+    def _handle_reset_click(self):
+        if not self.on_reset_initial:
+            return
+        payload = self._last_payload if isinstance(self._last_payload, dict) else {}
+        active_match = bool(
+            payload.get("has_target")
+            or payload.get("mode") in ("locked", "augments", "artifacts")
+            or payload.get("owned_augment_chips")
+        )
+        if active_match and not self._reset_confirm_armed:
+            self._reset_confirm_armed = True
+            if self.reset_btn is not None:
+                self.reset_btn.setText("确认重置?")
+                self.reset_btn.setStyleSheet(
+                    "QPushButton { background: rgba(255, 92, 92, 0.28); color: #FFD0D0; "
+                    "border: 1px solid rgba(255, 110, 110, 0.85); border-radius: 6px; padding: 2px 7px; font-size: 10px; font-weight: 700; }"
+                    "QPushButton:hover { background: rgba(255, 92, 92, 0.42); color: #FFFFFF; }"
+                )
+            self._reset_confirm_timer.start(3000)
+            return
+        self._reset_confirm_timer.stop()
+        self._disarm_reset_confirm()
+        self.on_reset_initial()
 
     def _save_prefs(self):
         self.prefs["x"] = max(0, self.x())
@@ -1314,10 +1352,18 @@ class QtAdviceOverlay(QWidget):
             bg="rgba(229, 197, 122, 0.18)" if rank == 1 else "rgba(255, 255, 255, 0.07)",
             border="rgba(229, 197, 122, 0.40)" if rank == 1 else "rgba(255, 255, 255, 0.12)",
         ))
+        if self.on_lock_comp and item.get("id"):
+            top.addWidget(_mini_btn(
+                "锁",
+                lambda _=False, cid=item["id"]: self._handle_lock_comp(cid),
+                active=(rank == 1),
+                tooltip="锁定此阵容：立即开启专属商店高亮、星级追踪与海克斯定向评分",
+            ))
         if self.on_exclude_comp and item.get("id"):
             top.addWidget(_mini_btn(
                 "避",
                 lambda _=False, cid=item["id"]: self._handle_exclude_comp(cid),
+                active=False,
                 tooltip="有同行：排除此阵容，立即重排备选转阵",
             ))
         cl.addLayout(top)
@@ -1745,7 +1791,9 @@ class QtAdviceOverlay(QWidget):
             self._hover_timer.stop()
             self._pending_hover = None
             self._hovered_card = None
-            if not self.detail_pinned:
+            was_popup_visible = bool(self.detail_popup.visible)
+            refreshed_popup = self._find_updated_detail(payload) if (self.detail_pinned or was_popup_visible) else None
+            if not self.detail_pinned and not (was_popup_visible and refreshed_popup):
                 self._hide_popup_now()
             self.structured_signature = signature
 
@@ -1924,11 +1972,13 @@ class QtAdviceOverlay(QWidget):
                     self.shell_layout.removeWidget(old_container)
                     old_container.setParent(None)
                     old_container.deleteLater()
-                if self.detail_pinned and show:
-                    refreshed = self._find_updated_detail(payload)
+                if show and (self.detail_pinned or was_popup_visible):
+                    refreshed = refreshed_popup or self._find_updated_detail(payload)
                     if refreshed:
                         self._active_detail = refreshed
-                        self.detail_popup.show_for(None, self, refreshed, self._catalog, pinned=True)
+                        self.detail_popup.show_for(None, self, refreshed, self._catalog, pinned=self.detail_pinned)
+                    elif not self.detail_pinned:
+                        self._hide_popup_now()
                 self._apply_collapse_layout()
             finally:
                 self.setUpdatesEnabled(True)

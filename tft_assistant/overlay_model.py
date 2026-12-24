@@ -645,6 +645,41 @@ def _lotus_substitute_item(item_id: str, group: dict | None, existing_ids: set[s
     return None
 
 
+def _can_craft_recipe(recipe, bench_parts: Counter, worn_parts: Counter | None = None) -> tuple[bool, bool]:
+    """Return (can_craft_now, uses_worn_component) under exact TFT rules.
+
+    Bench components combine freely with bench or champion-worn components,
+    whereas two worn components cannot combine directly without selling a unit.
+    """
+    if not recipe or len(recipe) != 2:
+        return False, False
+    c1, c2 = recipe[0], recipe[1]
+    worn = worn_parts or Counter()
+    if c1 == c2:
+        if bench_parts.get(c1, 0) >= 2:
+            return True, False
+        if bench_parts.get(c1, 0) >= 1 and worn.get(c1, 0) >= 1:
+            return True, True
+        return False, False
+    if bench_parts.get(c1, 0) >= 1 and bench_parts.get(c2, 0) >= 1:
+        return True, False
+    if (bench_parts.get(c1, 0) >= 1 and worn.get(c2, 0) >= 1) or (
+        bench_parts.get(c2, 0) >= 1 and worn.get(c1, 0) >= 1
+    ):
+        return True, True
+    return False, False
+
+
+def _worn_components_from_scan(scan) -> Counter:
+    return Counter(
+        item for item in (
+            list((scan or {}).get("equipped_items") or ())
+            + list((scan or {}).get("bench_equipped_items") or ())
+        )
+        if item and "Component_" in str(item)
+    )
+
+
 def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
     """Compute craftable core items, data-driven carousel priorities, and Reforger component advice."""
     if not details or not catalog:
@@ -657,6 +692,8 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
     recipes = (catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes", {})
     lotus_active = has_jeweled_lotus(owned_augments, scan)
     parts = Counter((scan or {}).get("inventory_components") or {})
+    worn_parts = _worn_components_from_scan(scan)
+    all_parts = parts + worn_parts
     held_finished = Counter(
         base_item_id(item) for item in (
             list((scan or {}).get("equipped_items") or [])
@@ -799,8 +836,12 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
             carry_needed_parts.update(req)
             for comp_id in recipe:
                 carry_part_items.setdefault(comp_id, item_name)
-        if item_id not in seen_craft and req <= parts:
+        can_craft, uses_worn = _can_craft_recipe(recipe, parts, worn_parts)
+        if item_id not in seen_craft and can_craft:
             seen_craft.add(item_id)
+            rec_label = "+".join(catalog.name(c) for c in recipe)
+            if uses_worn:
+                rec_label += "·含棋子散件"
             craftable_now.append({
                 "id": item_id,
                 "name": item_name,
@@ -808,7 +849,8 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
                 "role": role,
                 "components": [catalog.name(c) for c in recipe],
                 "component_ids": list(recipe),
-                "recipe": "+".join(catalog.name(c) for c in recipe),
+                "recipe": rec_label,
+                "uses_worn": uses_worn,
             })
 
     stage_num, _ = _parse_stage((scan or {}).get("stage"))
@@ -836,7 +878,7 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
     )
     craft_caution_line = None
     tempo_slam_line = None
-    if low_hp_survival and parts.total() >= 2:
+    if low_hp_survival and all_parts.total() >= 2 and parts.total() >= 1:
         if craftable_now:
             top_names = " / ".join(c["name"] for c in craftable_now[:2])
             craft_caution_line = f"🩸 残血锁血(HP {player_hp})：散件应合尽合！立合【{top_names}】先保血"
@@ -844,7 +886,7 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
             flex_hits = []
             for fid in _TEMPO_FLEX_ORDER:
                 frec = recipes.get(fid) or []
-                if len(frec) == 2 and Counter(frec) <= parts:
+                if len(frec) == 2 and _can_craft_recipe(frec, parts, worn_parts)[0]:
                     fnm = catalog.name(fid)
                     if fnm and fnm not in flex_hits:
                         flex_hits.append(fnm)
@@ -864,14 +906,14 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
         #   because they can be cleanly disassembled back into components -> encourage slamming at >=2 components!
         # - Otherwise, trigger anti-hoarding tempo slams when holding >=4 raw components with no BiS craftable.
         slam_threshold = 2 if salvage_mode else 4
-        if not craftable_now and parts.total() >= slam_threshold:
+        if not craftable_now and all_parts.total() >= slam_threshold and parts.total() >= 1:
             comp_alt_ids = set().union(*role_alt_pool.values()) if role_alt_pool else set()
             alt_hits: list[str] = []
             for fid in _TEMPO_FLEX_ORDER:
                 if fid not in comp_alt_ids:
                     continue
                 frec = recipes.get(fid) or []
-                if len(frec) == 2 and Counter(frec) <= parts:
+                if len(frec) == 2 and _can_craft_recipe(frec, parts, worn_parts)[0]:
                     fnm = catalog.name(fid)
                     if fnm and fnm not in alt_hits:
                         alt_hits.append(fnm)
@@ -880,7 +922,7 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
             if len(alt_hits) < 2:
                 for fid in _TEMPO_FLEX_ORDER:
                     frec = recipes.get(fid) or []
-                    if len(frec) == 2 and Counter(frec) <= parts:
+                    if len(frec) == 2 and _can_craft_recipe(frec, parts, worn_parts)[0]:
                         fnm = catalog.name(fid)
                         if fnm and fnm not in alt_hits:
                             alt_hits.append(fnm)
@@ -979,9 +1021,9 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
         # Data-driven per-comp role weighting + strong instant-slam & scarce-carry-component priority.
         # Picking a component that IMMEDIATELY completes a missing 主C core item with an existing bench
         # component should strongly outrank un-craftable tank belts/vests.
-        deficit = needed_parts - parts
+        deficit = needed_parts - all_parts
         part_scores = Counter()
-        avail = Counter(parts)
+        avail = Counter(all_parts)
         weights = prio_profile["weights"]
         p_bonus = prio_profile["pair_bonus"]
         instant_slam_map: dict[str, tuple[int, str]] = {}
@@ -1049,8 +1091,56 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
             [(cid, cnt) for cid, cnt in deficit.items() if cnt > 0 and "Component_" in cid],
             key=lambda pair: (-round(part_scores.get(pair[0], 0.0), 3), -pair[1], prio_rank.get(pair[0], 99), catalog.name(pair[0])),
         )
-        if not ranked_parts and ref_carousel:
-            ranked_parts = [(cid, 1) for cid in ref_carousel if "Component_" in cid][:3]
+        # Backfill up to 3 priority components when main Carry+Tank deficit has <3 components
+        # (e.g., Stage 4 when Carry is already 3-itemed and Tank only lacks 1 Belt).
+        if len(ranked_parts) < 3:
+            seen_cids = {cid for cid, _ in ranked_parts}
+            # 1) Secondary carry / tank missing item recipes
+            sec_rem = Counter(remaining_held)
+            sec_avail = Counter(avail)
+            for _, grp in secondary_gear(details.get("gear") or [])[:2]:
+                uobj = grp.get("unit") or {}
+                item_list = builds.get(uobj.get("id"), grp.get("summary") or [])
+                for it in item_list[:3]:
+                    iid = it.get("id")
+                    if not iid or "Component_" in iid:
+                        continue
+                    if lotus_active and base_item_id(iid) in _SPELL_CRIT_CORE_ITEMS:
+                        continue
+                    if sec_rem[iid] > 0:
+                        sec_rem[iid] -= 1
+                        continue
+                    rec = recipes.get(iid) or []
+                    if len(rec) != 2:
+                        continue
+                    c1, c2 = rec[0], rec[1]
+                    for need_c, other_c in ((c1, c2), (c2, c1)):
+                        if len(ranked_parts) >= 3:
+                            break
+                        if "Component_" in need_c and need_c not in seen_cids:
+                            seen_cids.add(need_c)
+                            ranked_parts.append((need_c, 1))
+                            if sec_avail[other_c] > 0 and need_c not in instant_slam_map:
+                                _mark_instant(need_c, "副C", it.get("name") or catalog.name(iid))
+                    if len(ranked_parts) >= 3:
+                        break
+                if len(ranked_parts) >= 3:
+                    break
+            # 2) Reference carousel priority components / completed item recipes
+            if len(ranked_parts) < 3 and ref_carousel:
+                for ref_id in ref_carousel:
+                    if len(ranked_parts) >= 3:
+                        break
+                    if "Component_" in ref_id and ref_id not in seen_cids:
+                        seen_cids.add(ref_id)
+                        ranked_parts.append((ref_id, 1))
+                    else:
+                        for p in (recipes.get(ref_id) or ()):
+                            if len(ranked_parts) >= 3:
+                                break
+                            if "Component_" in p and p not in seen_cids:
+                                seen_cids.add(p)
+                                ranked_parts.append((p, 1))
         carousel_components = [
             {
                 "id": cid,
@@ -1171,14 +1261,15 @@ def flexible_item_slams(scan, catalog, *, source="metatft", goal="win",
                         excluded_comps=None, allowed_comps=None, library=None):
     """Recommend flexible early-game item slams craftable now that keep the most meta lines open."""
     parts = Counter((scan or {}).get("inventory_components") or {})
-    if not catalog or parts.total() < 2:
+    worn_parts = _worn_components_from_scan(scan)
+    if not catalog or parts.total() < 1 or (parts + worn_parts).total() < 2:
         return []
     recipes = (catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes", {})
     craftable_recipes = {}
     for item_id, recipe in recipes.items():
         if "Component_" in item_id or len(recipe) != 2:
             continue
-        if Counter(recipe) <= parts:
+        if _can_craft_recipe(recipe, parts, worn_parts)[0]:
             craftable_recipes[item_id] = recipe
     if not craftable_recipes:
         return []
@@ -3987,6 +4078,9 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
     top_carousel_line = None
     top_reforge_line = None
     top_seraphine_alert = None
+    top_roster_ids = []
+    top_three_star_ids = []
+    top_early_shop_ids = []
     candidates = rec["candidates"]
     for idx, cand in enumerate(candidates[:3]):
         cid = cand["id"]
@@ -4013,6 +4107,9 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         if show_seraphine and not top_seraphine_alert and (detail.get("tempo_plan") or {}).get("seraphine_alert"):
             top_seraphine_alert = detail["tempo_plan"]["seraphine_alert"]
         if idx == 0:
+            top_roster_ids = [u["id"] for u in units if u.get("id")]
+            top_three_star_ids = list(three_star_ids)
+            top_early_shop_ids = list(detail.get("early_shop_ids") or [])
             if gear_hints["craftable_now"]:
                 top_craft_line = "可立刻合：" + " / ".join(f"{c['name']}({c['recipe']})" for c in gear_hints["craftable_now"][:2])
             if gear_hints["carousel_components"]:
@@ -4084,11 +4181,22 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
     ) if not target_comp else None
     opener_banner = opener["banner_line"] if opener else None
     opener_bought_badges = opener.get("bought_badges", []) if opener else []
-    shop_slots = opener["shop_slots"] if opener else []
+    stage_num_u, _ = _parse_stage(stage_str)
+    top_fit_pct = int((candidates[0].get("fit_pct") or 0)) if candidates else 0
+    if opener:
+        shop_slots = opener["shop_slots"]
+    elif not target_comp and top_roster_ids and stage_num_u is not None and stage_num_u >= 2 and top_fit_pct >= 45:
+        # In Stage 2+ unlocked mode with a clear #1 direction (>=45% fit), still highlight #1's shop cards
+        # so players who haven't clicked "锁" yet still get shop highlights matching "商店可拿".
+        shop_slots = _shop_highlight_slots(
+            scan, top_roster_ids, top_three_star_ids, catalog,
+            early_ids=top_early_shop_ids, prefs=cfg,
+        )
+    else:
+        shop_slots = []
     if opener and opener["shop_line"]:
         shop_line = opener["shop_line"]
     # Stage 1 declutter: hide the 3 jittery low-fit late-game comp cards until Stage 2-1 or explicit lock/expand.
-    stage_num_u, _ = _parse_stage(stage_str)
     is_stage1 = bool(stage_num_u == 1)
     stage1_compact = bool(opener is not None and not target_comp and not force_list)
     preview_names = [it["name"] for it in items[:2] if it.get("name")]
@@ -4142,7 +4250,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
            tuple(p["id"] for p in pending_aug_opts),
            tuple(excluded), tuple(sorted(allowed)),
            opener_banner, tuple((b["id"], b["count"]) for b in opener_bought_badges),
-           tuple((s["slot"], s["id"], s["style"], s["priority"], s["tag"]) for s in shop_slots),
+           tuple((s.get("slot"), s.get("id"), s.get("style"), s.get("priority"), s.get("tag")) for s in shop_slots),
            tuple((it["id"], it["fit_pct"], it["sub_top"], it["is_target"],
                   (it.get("seraphine_highlight") or {}).get("tone")) for it in items))
     return {
