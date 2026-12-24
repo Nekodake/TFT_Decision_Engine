@@ -738,7 +738,22 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             elif af.get("damage_bias") in ("ad", "ap") and af.get("damage_bias") == carry_damage:
                 aug_synergy_pts += 0.06
         matched_emblems = [e for e in held_emblems if e["trait_name"] in entry_trait_set]
-        emblem_bonus = min(0.26, 0.18 * len(matched_emblems))
+        emblem_bonus = 0.0
+        emblem_notes = []
+        if matched_emblems:
+            from .item_intelligence import emblem_stats_table, evaluate_emblem_for_comp
+            _emb_tbl = emblem_stats_table(catalog)
+            _det_for_emb = entry_lib.details(key)
+            for me in matched_emblems[:2]:
+                ev_e = evaluate_emblem_for_comp(catalog, me["item_id"], _det_for_emb, emblem_table=_emb_tbl)
+                if ev_e.get("prismatic_jump") or (isinstance(ev_e.get("comp_delta"), (int, float)) and ev_e["comp_delta"] <= -0.40):
+                    emblem_bonus += 0.22
+                elif ev_e.get("reaches_next_bp"):
+                    emblem_bonus += 0.18
+                else:
+                    emblem_bonus += 0.14
+                emblem_notes.append(f"【{me['item_name']}】{ev_e['summary']}")
+            emblem_bonus = min(0.28, round(emblem_bonus, 3))
         art_bonus, art_reasons = (
             artifact_comp_bonus(catalog, held_artifacts, entry_lib.details(key), stats_table=art_stats)
             if held_artifacts else (0.0, [])
@@ -785,7 +800,10 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
         if art_reasons:
             reasons.extend(art_reasons[:2])
         if matched_emblems:
-            reasons.append("已持有 " + "、".join(e["item_name"] for e in matched_emblems[:2]) + " · 直通高羁绊变阵")
+            if emblem_notes:
+                reasons.append("已持转职：" + " / ".join(emblem_notes[:2]))
+            else:
+                reasons.append("已持有 " + "、".join(e["item_name"] for e in matched_emblems[:2]) + " · 直通高羁绊变阵")
         if carry_craftable:
             reasons.append("可直合主C核心装 " + names(carry_craftable[:2]))
         if matched_req_augs:

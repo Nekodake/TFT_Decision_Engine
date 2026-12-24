@@ -1,15 +1,24 @@
 {
-  "version": "1.3.1",
-  "tag": "v1.3.1",
-  "name": "云顶决策助手 TDE v1.3.1",
+  "version": "1.3.2",
+  "tag": "v1.3.2",
+  "name": "云顶决策助手 TDE v1.3.2",
   "published_at": "2026-12-24",
-  "size": 152107130,
-  "sha256": "2164480ed2157adf7512262559089a56a31df59da58831381b8f8e0069833f64",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.1",
+  "size": 177583720,
+  "sha256": "38f20108686bbca8a8219bc7cfc280a4861da6ee71fc6a872735b290cdf0583e",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.2",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.1/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.2/TDE_Win64_Portable.zip"
   ],
-  "notes": "1. 海克斯决策大脑专项精修：彻底修复「英勇福袋++ / 团队建设 / 贸易中心 / 顶尖构筑」等复制器与立刻免费D牌海克斯在 4-2 及残血时被误当慢热纯经济扣分的问题。\n2. 修复「盗宗逆徒（禁止升3星）」反向归类为赌狗的问题：赌狗阵强制警示勿拿，速8/速9运营强力推荐。\n3. 残血锁血（HP<=35）新增「诅咒冠冕」等双倍扣血高风险海克斯降权警示；修复「杖/剑/带之工匠」随机成装区分主副C、实时扣减场上已穿戴成装、修正「版税」冠冕战力属性及补全「100%的风头归我」战斗标签。\n（v1.2.7 / v1.3.0 用户可直接享受 ~8.5 MB 极速增量补丁秒级升级！）"
+  "patch": {
+    "filename": "TDE_Patch.zip",
+    "runtime_hash": "ae9ba90f0007ab3f",
+    "size": 10156605,
+    "sha256": "ebad9659f748af1d45548442a48a39f668dfb8458d1ad5820147bba7b8ef0bee",
+    "download_urls": [
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.2/TDE_Patch.zip"
+    ]
+  },
+  "notes": "1. 全新四源数据驱动「神器/光明装/成装/纹章」引擎：融合 MetaTFT 百万场统计 + TFT Academy 冠军专家评级 + 实证 Top-10 英雄 + 阵内实测 Delta；神器五档定级（定阵T0/顺手T1/特化T2*/偏弱T3），鱼骨头/禁忌雕像封顶预警，智慧末刃不强定阵，疾射火炮精准特化莫德凯撒；自动挖掘补全萨勒芬妮/雷克顿/安妮/希瓦娜等热门英雄适配。\\n2. 新增 S19 全 22 纹章深度引擎与纹章四选一 2D 识别：上线「史密奇/后期幸存者偏差」自动纠偏（舞者/音乐制作人/高能流行）及全盘零羁绊损失下卡校验；S19 工具箱升级为 5 页（含光明/成装双源榜 + 纹章转阵模拟器）。\\n3. 彻底根治部分缩放环境下悬浮窗向上闪烁（离屏整页构建 + 原子容器切换）；自动更新器全面加固（修复 jsDelivr 缓存跳过增量包、新增 HTTP Range 断点续传、改用抗杀软原生批处理替换并严禁吞错）。"
 }

@@ -25,7 +25,7 @@ DETAIL_POPUP_WIDTH = 404
 
 
 def _show_layout_widgets(layout):
-    """Ensure freshly inserted widgets (including inside nested sub-layouts) are polished & visible before measuring."""
+    """Deeply polish, show, and activate every widget & nested widget layout (e.g. inside GlassCard) before measuring."""
     for i in range(layout.count()):
         it = layout.itemAt(i)
         if it is None:
@@ -33,10 +33,18 @@ def _show_layout_widgets(layout):
         w = it.widget()
         if w is not None:
             w.ensurePolished()
+            child_lay = w.layout()
+            if child_lay is not None:
+                _show_layout_widgets(child_lay)
+                child_lay.invalidate()
+                child_lay.activate()
             if w.isHidden():
                 w.show()
         elif it.layout() is not None:
-            _show_layout_widgets(it.layout())
+            sub = it.layout()
+            _show_layout_widgets(sub)
+            sub.invalidate()
+            sub.activate()
 
 
 def _clear_layout(layout):
@@ -1095,8 +1103,12 @@ class QtAdviceOverlay(QWidget):
         self._save_prefs()
         self._apply_collapse_layout()
 
-    def _fit_height(self):
-        """Resize the frameless overlay smoothly to its content height without ever collapsing upward."""
+    def _ensure_fixed_width(self, width: int):
+        if self.minimumWidth() != width or self.maximumWidth() != width:
+            self.setFixedWidth(width)
+
+    def _fit_height(self, *, allow_shrink: bool = True):
+        """Resize the frameless overlay atomically to its exact settled height without upward collapse."""
         try:
             root_lay = self.layout()
             if self.collapsed:
@@ -1108,19 +1120,20 @@ class QtAdviceOverlay(QWidget):
                 hdr_h = self.header_widget.sizeHint().height() + 14
                 target_w = max(300, min(480, root_lay.sizeHint().width() if root_lay is not None else 360))
                 hint_h = max(34, min(hdr_h, root_lay.sizeHint().height() if root_lay is not None else hdr_h))
-                self.setMinimumHeight(0)
-                self.setMaximumHeight(16777215)
+                if self.minimumHeight() != 0:
+                    self.setMinimumHeight(0)
+                if self.maximumHeight() != 16777215:
+                    self.setMaximumHeight(16777215)
                 if self.height() != hint_h or self.width() != target_w:
                     self.resize(target_w, hint_h)
                 return
 
             target_w = OVERLAY_RICH_WIDTH if self.structured_mode else OVERLAY_TEXT_WIDTH
+            body_w = max(200, target_w - 20)
             if self.structured_mode:
-                # Freshly inserted child widgets inside an already-visible container remain hidden
-                # until the next Qt event loop turn; show & polish them (including nested sub-layouts)
-                # first so sizeHint never reads 0 and collapses the window upward to the 52px header!
+                if self.structured_container.minimumWidth() != body_w or self.structured_container.maximumWidth() != body_w:
+                    self.structured_container.setFixedWidth(body_w)
                 _show_layout_widgets(self.structured_layout)
-                self.structured_container.setFixedWidth(max(200, target_w - 20))
             self.structured_layout.invalidate()
             self.structured_layout.activate()
             self.shell_layout.invalidate()
@@ -1128,23 +1141,27 @@ class QtAdviceOverlay(QWidget):
             if root_lay is not None:
                 root_lay.invalidate()
                 root_lay.activate()
-            self.setMinimumHeight(0)
-            self.setMaximumHeight(16777215)
+            if self.minimumHeight() != 0:
+                self.setMinimumHeight(0)
+            if self.maximumHeight() != 16777215:
+                self.setMaximumHeight(16777215)
 
-            # Compute exact heightForWidth without calling adjustSize() (which causes an upward
-            # shrink-and-snap double resize on Windows WA_TranslucentBackground overlays).
+            hdr_h = max(26, self.header_widget.sizeHint().height())
             hfw = root_lay.totalHeightForWidth(target_w) if (root_lay is not None and root_lay.hasHeightForWidth()) else -1
             lay_h = root_lay.sizeHint().height() if root_lay is not None else 0
             hint_h = max(34, hfw, lay_h, self.sizeHint().height())
 
             if self.structured_mode and self.structured_layout.count() > 0:
-                body_w = max(200, target_w - 20)
                 body_hfw = self.structured_layout.totalHeightForWidth(body_w) if self.structured_layout.hasHeightForWidth() else -1
-                body_h = max(body_hfw, self.structured_layout.sizeHint().height())
+                body_sh = self.structured_layout.sizeHint().height()
+                body_h = max(body_hfw, body_sh)
                 if body_h <= 10:
                     # Layout still settling: never collapse upward to header-only height.
                     return
-                hint_h = max(hint_h, body_h + 52)
+                hint_h = max(hint_h, body_h + hdr_h + 26)
+
+            if not allow_shrink and hint_h < self.height():
+                hint_h = self.height()
 
             if self.height() != hint_h or self.width() != target_w:
                 self.resize(target_w, hint_h)
@@ -1163,22 +1180,28 @@ class QtAdviceOverlay(QWidget):
             self.hud_label.setText("")
             self.setMinimumWidth(300)
             self.setMaximumWidth(480)
-            self._fit_height()
+            self._fit_height(allow_shrink=True)
         else:
             self.brand_label.setText("TDE" if brand_pixmap(18) else "◆ TDE")
-            self.divider.show()
+            if self.divider.isHidden():
+                self.divider.show()
             if self.structured_mode:
                 self.hud_label.setText((self._last_payload or {}).get("hud_badge", ""))
-                self.plain_label.hide()
-                self.structured_container.show()
-                self.setFixedWidth(OVERLAY_RICH_WIDTH)
+                if not self.plain_label.isHidden():
+                    self.plain_label.hide()
+                if self.structured_container.isHidden():
+                    self.structured_container.show()
+                self._ensure_fixed_width(OVERLAY_RICH_WIDTH)
             else:
                 self.hud_label.setText("")
-                self.structured_container.hide()
-                self.plain_label.show()
-                self.setFixedWidth(OVERLAY_TEXT_WIDTH)
-            self._fit_height()
-            QTimer.singleShot(0, self._fit_height)
+                if not self.structured_container.isHidden():
+                    self.structured_container.hide()
+                if self.plain_label.isHidden():
+                    self.plain_label.show()
+                self._ensure_fixed_width(OVERLAY_TEXT_WIDTH)
+            self._fit_height(allow_shrink=True)
+            # Only grow (never shrink upward) if async font metrics add a few pixels on next tick.
+            QTimer.singleShot(0, lambda: self._fit_height(allow_shrink=False))
 
     def _card_hover(self, card, detail, entered):
         if entered:
@@ -1718,162 +1741,189 @@ class QtAdviceOverlay(QWidget):
         self.text = None
         signature = payload.get("signature")
         if signature != self.structured_signature:
+            # Always clear pending/hovered card refs before swapping out child cards so _hover_timer never fires on deleted C++ widgets.
+            self._hover_timer.stop()
+            self._pending_hover = None
+            self._hovered_card = None
+            if not self.detail_pinned:
+                self._hide_popup_now()
+            self.structured_signature = signature
+
+            # Build the entire new page OFF-TREE (detached QWidget) so the live visible layered window
+            # NEVER has an empty 0-height intermediate state that collapses upward on Windows DWM!
+            old_container = self.structured_container
+            new_container = QWidget()
+            new_container.setFixedWidth(max(200, OVERLAY_RICH_WIDTH - 20))
+            new_layout = QVBoxLayout(new_container)
+            new_layout.setContentsMargins(0, 2, 0, 0)
+            new_layout.setSpacing(6)
+            self.structured_layout = new_layout
+
+            mode = payload.get("mode", "comps")
+            if mode == "augments":
+                aug_bar = QHBoxLayout()
+                aug_bar.setSpacing(6)
+                tl = QLabel(payload.get("target_line") or "海克斯三选一推荐")
+                tl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
+                aug_bar.addWidget(tl, 1)
+                if self.on_exit_augment:
+                    aug_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出海克斯界面，回到当前盘面阵容推荐"))
+                self.structured_layout.addLayout(aug_bar)
+                for idx, item in enumerate(payload.get("items", [])[:3], 1):
+                    self._add_augment_card(item, idx)
+            elif mode == "artifacts":
+                art_bar = QHBoxLayout()
+                art_bar.setSpacing(6)
+                tl = QLabel(payload.get("target_line") or "装备锻造器推荐")
+                tl.setStyleSheet("color: #FFD18A; font-size: 11px; font-weight: 700;")
+                art_bar.addWidget(tl, 1)
+                if self.on_exit_augment:
+                    art_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出装备选择界面，回到当前盘面阵容推荐"))
+                self.structured_layout.addLayout(art_bar)
+                for idx, item in enumerate(payload.get("items", [])[:5], 1):
+                    self._add_artifact_card(item, idx)
+            elif mode == "locked":
+                self._add_locked_card(payload)
+                self._add_owned_augments_row(payload)
+            else:
+                if payload.get("has_target") and self.on_toggle_list:
+                    bar = QHBoxLayout()
+                    lbl = QLabel("当前预览 Top 3 推荐")
+                    lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                    bar.addWidget(lbl, 1)
+                    bar.addWidget(_mini_btn("返回锁阵专注", lambda: self.on_toggle_list(False), active=True))
+                    self.structured_layout.addLayout(bar)
+                elif payload.get("is_stage1") and not payload.get("stage1_compact") and self.on_toggle_list:
+                    bar = QHBoxLayout()
+                    lbl = QLabel("一阶段参考方向预览")
+                    lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                    bar.addWidget(lbl, 1)
+                    bar.addWidget(_mini_btn("返回极简", lambda: self.on_toggle_list(False), active=True))
+                    self.structured_layout.addLayout(bar)
+                if payload.get("opener_banner"):
+                    banner = QLabel(payload["opener_banner"])
+                    banner.setWordWrap(True)
+                    banner.setStyleSheet(
+                        f"background: {BG_HEX}; color: {GOLD_BRIGHT_HEX}; "
+                        f"border: 1px solid {GOLD_DIM_HEX}; border-left: 3px solid {GOLD_HEX}; "
+                        "border-radius: 7px; padding: 4px 8px; font-size: 10.5px; font-weight: 700;"
+                    )
+                    self.structured_layout.addWidget(banner)
+                bought_badges = payload.get("opener_bought_badges") or []
+                if bought_badges:
+                    brow = QHBoxLayout()
+                    brow.setSpacing(4)
+                    bl = QLabel("已购：")
+                    bl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                    brow.addWidget(bl)
+                    for b in bought_badges[:5]:
+                        pix = self.icon_cache.get(b["id"], 16, item=False, radius=4)
+                        brow.addWidget(_BoughtUnitChip(
+                            b["id"], b["name"], b["count"], pix,
+                            on_adjust=self.on_adjust_stage1_bought,
+                        ))
+                    brow.addStretch(1)
+                    self.structured_layout.addLayout(brow)
+                if payload.get("emblem_line"):
+                    em = QLabel("✦ " + payload["emblem_line"])
+                    em.setWordWrap(True)
+                    em.setStyleSheet(
+                        "background: rgba(186, 134, 252, 0.16); color: #E2C6FF; "
+                        "border: 1px solid rgba(186, 134, 252, 0.45); border-radius: 7px; "
+                        "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    )
+                    self.structured_layout.addWidget(em)
+                if payload.get("artifact_line"):
+                    ar = QLabel("✦ " + payload["artifact_line"])
+                    ar.setWordWrap(True)
+                    ar.setStyleSheet(
+                        "background: rgba(255, 179, 71, 0.16); color: #FFD18A; "
+                        "border: 1px solid rgba(255, 179, 71, 0.55); border-radius: 7px; "
+                        "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    )
+                    self.structured_layout.addWidget(ar)
+                items = payload.get("items", [])
+                if payload.get("stage1_compact"):
+                    if payload.get("stage1_preview_line"):
+                        prow = QHBoxLayout()
+                        prow.setSpacing(5)
+                        pl = QLabel(payload["stage1_preview_line"])
+                        pl.setWordWrap(True)
+                        pl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                        prow.addWidget(pl, 1)
+                        if self.on_toggle_list:
+                            prow.addWidget(_mini_btn(
+                                "看阵容",
+                                lambda: self.on_toggle_list(True),
+                                tooltip="提前展开 Top 3 阵容推荐",
+                            ))
+                        self.structured_layout.addLayout(prow)
+                elif not items:
+                    empty = QLabel("等待识别更多盘面线索…")
+                    empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px; padding: 10px 0;")
+                    self.structured_layout.addWidget(empty)
+                else:
+                    for idx, item in enumerate(items[:3], 1):
+                        self._add_comp_card(item, idx)
+                if payload.get("excluded_count") and self.on_clear_excluded:
+                    ex_bar = QHBoxLayout()
+                    el = QLabel(f"已避开 {payload['excluded_count']} 套同行阵容")
+                    el.setStyleSheet(f"color: {WARN_HEX}; font-size: 10px; font-weight: 700;")
+                    ex_bar.addWidget(el, 1)
+                    ex_bar.addWidget(_mini_btn("全部恢复", self.on_clear_excluded))
+                    self.structured_layout.addLayout(ex_bar)
+                if payload.get("craft_line"):
+                    cl = QLabel("◆ " + payload["craft_line"])
+                    cl.setWordWrap(True)
+                    cl.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700;")
+                    self.structured_layout.addWidget(cl)
+                if payload.get("slam_line"):
+                    sl = QLabel("◆ " + payload["slam_line"])
+                    sl.setWordWrap(True)
+                    sl.setStyleSheet(f"background: rgba(72, 199, 142, 0.11); color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 10px; font-weight: 700;")
+                    self.structured_layout.addWidget(sl)
+                if payload.get("carousel_line"):
+                    cr = QLabel(payload["carousel_line"])
+                    cr.setStyleSheet(f"background: rgba(255, 255, 255, 0.045); color: {GOLD_BRIGHT_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
+                    self.structured_layout.addWidget(cr)
+                if payload.get("reforge_line"):
+                    rf = QLabel("↻ " + payload["reforge_line"])
+                    rf.setWordWrap(True)
+                    rf.setStyleSheet(
+                        "background: rgba(92, 200, 255, 0.12); color: #7ED8FF; "
+                        "border: 1px solid rgba(92, 200, 255, 0.35); border-radius: 8px; "
+                        "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+                    )
+                    self.structured_layout.addWidget(rf)
+                if payload.get("shop_line"):
+                    sh = QLabel(payload["shop_line"])
+                    sh.setWordWrap(True)
+                    sh.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
+                    self.structured_layout.addWidget(sh)
+                self._add_owned_augments_row(payload)
+            if payload.get("footer"):
+                ft = QLabel(payload["footer"])
+                ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                self.structured_layout.addWidget(ft)
+
+            # Deeply polish & activate the off-tree container BEFORE touching the visible overlay!
+            _show_layout_widgets(new_layout)
+            new_layout.invalidate()
+            new_layout.activate()
+
             self.setUpdatesEnabled(False)
             try:
-                # Always clear pending/hovered card refs before destroying child cards so _hover_timer never fires on deleted C++ widgets.
-                self._hover_timer.stop()
-                self._pending_hover = None
-                self._hovered_card = None
-                if not self.detail_pinned:
-                    self._hide_popup_now()
-                self.structured_signature = signature
-                _clear_layout(self.structured_layout)
-                mode = payload.get("mode", "comps")
-                if mode == "augments":
-                    aug_bar = QHBoxLayout()
-                    aug_bar.setSpacing(6)
-                    tl = QLabel(payload.get("target_line") or "海克斯三选一推荐")
-                    tl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
-                    aug_bar.addWidget(tl, 1)
-                    if self.on_exit_augment:
-                        aug_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出海克斯界面，回到当前盘面阵容推荐"))
-                    self.structured_layout.addLayout(aug_bar)
-                    for idx, item in enumerate(payload.get("items", [])[:3], 1):
-                        self._add_augment_card(item, idx)
-                elif mode == "artifacts":
-                    art_bar = QHBoxLayout()
-                    art_bar.setSpacing(6)
-                    tl = QLabel(payload.get("target_line") or "装备锻造器推荐")
-                    tl.setStyleSheet("color: #FFD18A; font-size: 11px; font-weight: 700;")
-                    art_bar.addWidget(tl, 1)
-                    if self.on_exit_augment:
-                        art_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出装备选择界面，回到当前盘面阵容推荐"))
-                    self.structured_layout.addLayout(art_bar)
-                    for idx, item in enumerate(payload.get("items", [])[:5], 1):
-                        self._add_artifact_card(item, idx)
-                elif mode == "locked":
-                    self._add_locked_card(payload)
-                    self._add_owned_augments_row(payload)
+                old_idx = self.shell_layout.indexOf(old_container)
+                if old_idx >= 0:
+                    self.shell_layout.insertWidget(old_idx, new_container)
                 else:
-                    if payload.get("has_target") and self.on_toggle_list:
-                        bar = QHBoxLayout()
-                        lbl = QLabel("当前预览 Top 3 推荐")
-                        lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                        bar.addWidget(lbl, 1)
-                        bar.addWidget(_mini_btn("返回锁阵专注", lambda: self.on_toggle_list(False), active=True))
-                        self.structured_layout.addLayout(bar)
-                    elif payload.get("is_stage1") and not payload.get("stage1_compact") and self.on_toggle_list:
-                        bar = QHBoxLayout()
-                        lbl = QLabel("一阶段参考方向预览")
-                        lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                        bar.addWidget(lbl, 1)
-                        bar.addWidget(_mini_btn("返回极简", lambda: self.on_toggle_list(False), active=True))
-                        self.structured_layout.addLayout(bar)
-                    if payload.get("opener_banner"):
-                        banner = QLabel(payload["opener_banner"])
-                        banner.setWordWrap(True)
-                        banner.setStyleSheet(
-                            f"background: {BG_HEX}; color: {GOLD_BRIGHT_HEX}; "
-                            f"border: 1px solid {GOLD_DIM_HEX}; border-left: 3px solid {GOLD_HEX}; "
-                            "border-radius: 7px; padding: 4px 8px; font-size: 10.5px; font-weight: 700;"
-                        )
-                        self.structured_layout.addWidget(banner)
-                    bought_badges = payload.get("opener_bought_badges") or []
-                    if bought_badges:
-                        brow = QHBoxLayout()
-                        brow.setSpacing(4)
-                        bl = QLabel("已购：")
-                        bl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                        brow.addWidget(bl)
-                        for b in bought_badges[:5]:
-                            pix = self.icon_cache.get(b["id"], 16, item=False, radius=4)
-                            brow.addWidget(_BoughtUnitChip(
-                                b["id"], b["name"], b["count"], pix,
-                                on_adjust=self.on_adjust_stage1_bought,
-                            ))
-                        brow.addStretch(1)
-                        self.structured_layout.addLayout(brow)
-                    if payload.get("emblem_line"):
-                        em = QLabel("✦ " + payload["emblem_line"])
-                        em.setWordWrap(True)
-                        em.setStyleSheet(
-                            "background: rgba(186, 134, 252, 0.16); color: #E2C6FF; "
-                            "border: 1px solid rgba(186, 134, 252, 0.45); border-radius: 7px; "
-                            "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                        )
-                        self.structured_layout.addWidget(em)
-                    if payload.get("artifact_line"):
-                        ar = QLabel("✦ " + payload["artifact_line"])
-                        ar.setWordWrap(True)
-                        ar.setStyleSheet(
-                            "background: rgba(255, 179, 71, 0.16); color: #FFD18A; "
-                            "border: 1px solid rgba(255, 179, 71, 0.55); border-radius: 7px; "
-                            "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                        )
-                        self.structured_layout.addWidget(ar)
-                    items = payload.get("items", [])
-                    if payload.get("stage1_compact"):
-                        if payload.get("stage1_preview_line"):
-                            prow = QHBoxLayout()
-                            prow.setSpacing(5)
-                            pl = QLabel(payload["stage1_preview_line"])
-                            pl.setWordWrap(True)
-                            pl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                            prow.addWidget(pl, 1)
-                            if self.on_toggle_list:
-                                prow.addWidget(_mini_btn(
-                                    "看阵容",
-                                    lambda: self.on_toggle_list(True),
-                                    tooltip="提前展开 Top 3 阵容推荐",
-                                ))
-                            self.structured_layout.addLayout(prow)
-                    elif not items:
-                        empty = QLabel("等待识别更多盘面线索…")
-                        empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px; padding: 10px 0;")
-                        self.structured_layout.addWidget(empty)
-                    else:
-                        for idx, item in enumerate(items[:3], 1):
-                            self._add_comp_card(item, idx)
-                    if payload.get("excluded_count") and self.on_clear_excluded:
-                        ex_bar = QHBoxLayout()
-                        el = QLabel(f"已避开 {payload['excluded_count']} 套同行阵容")
-                        el.setStyleSheet(f"color: {WARN_HEX}; font-size: 10px; font-weight: 700;")
-                        ex_bar.addWidget(el, 1)
-                        ex_bar.addWidget(_mini_btn("全部恢复", self.on_clear_excluded))
-                        self.structured_layout.addLayout(ex_bar)
-                    if payload.get("craft_line"):
-                        cl = QLabel("◆ " + payload["craft_line"])
-                        cl.setWordWrap(True)
-                        cl.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700;")
-                        self.structured_layout.addWidget(cl)
-                    if payload.get("slam_line"):
-                        sl = QLabel("◆ " + payload["slam_line"])
-                        sl.setWordWrap(True)
-                        sl.setStyleSheet(f"background: rgba(72, 199, 142, 0.11); color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 10px; font-weight: 700;")
-                        self.structured_layout.addWidget(sl)
-                    if payload.get("carousel_line"):
-                        cr = QLabel(payload["carousel_line"])
-                        cr.setStyleSheet(f"background: rgba(255, 255, 255, 0.045); color: {GOLD_BRIGHT_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
-                        self.structured_layout.addWidget(cr)
-                    if payload.get("reforge_line"):
-                        rf = QLabel("↻ " + payload["reforge_line"])
-                        rf.setWordWrap(True)
-                        rf.setStyleSheet(
-                            "background: rgba(92, 200, 255, 0.12); color: #7ED8FF; "
-                            "border: 1px solid rgba(92, 200, 255, 0.35); border-radius: 8px; "
-                            "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
-                        )
-                        self.structured_layout.addWidget(rf)
-                    if payload.get("shop_line"):
-                        sh = QLabel(payload["shop_line"])
-                        sh.setWordWrap(True)
-                        sh.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
-                        self.structured_layout.addWidget(sh)
-                    self._add_owned_augments_row(payload)
-                if payload.get("footer"):
-                    ft = QLabel(payload["footer"])
-                    ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                    self.structured_layout.addWidget(ft)
+                    self.shell_layout.addWidget(new_container)
+                self.structured_container = new_container
+                if old_container is not None:
+                    old_container.hide()
+                    self.shell_layout.removeWidget(old_container)
+                    old_container.setParent(None)
+                    old_container.deleteLater()
                 if self.detail_pinned and show:
                     refreshed = self._find_updated_detail(payload)
                     if refreshed:

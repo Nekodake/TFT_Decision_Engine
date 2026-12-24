@@ -725,7 +725,7 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
         if cnt > 0 and is_artifact_item(iid):
             ev = recommend_artifact_for_comp(catalog, iid, details)
             rep_id = ev.get("replaces_id")
-            if rep_id and ev.get("fit_tone") in ("gold", "good"):
+            if rep_id and ev.get("holder_id"):
                 remaining_held[rep_id] += cnt
     missing = []
     for item_id, item_name, unit_name, role in desired:
@@ -3497,95 +3497,53 @@ def build_held_emblem_advice(held_emblems, details, scan, catalog, *, candidates
     traits_m = mech.get("traits") or {}
 
     if details:
-        units = list(details.get("units") or [])
-        uids = [u["id"] for u in units if isinstance(u, dict) and u.get("id")]
-        ev = evaluate_board_traits(uids, mechanics=mech) if uids else {"counts": {}}
-        counts = ev.get("counts") or {}
-        role_gear = list(core_gear(details.get("gear") or []))
-        carry_id = role_gear[0][1]["unit"]["id"] if role_gear and role_gear[0][1].get("unit") else None
-        tank_id = next((g["unit"]["id"] for r, g in role_gear if r == "主坦" and g.get("unit")), None)
-        protected = {x for x in (carry_id, tank_id) if x}
-        protected.update(
-            u["id"] for u in (details.get("three_star_targets") or ())
-            if isinstance(u, dict) and u.get("id")
-        )
-
+        from .item_intelligence import emblem_stats_table, evaluate_emblem_for_comp
         all_lk_traits, _ = _comp_trait_name_sets(details, catalog)
         matching = [e for e in held_emblems if e["trait_name"] in all_lk_traits]
         non_matching = [e for e in held_emblems if e["trait_name"] not in all_lk_traits]
         if not matching or is_late_formed:
             return None
 
+        emb_tbl = emblem_stats_table(catalog)
         parts = []
-        used_holders = set()
+        used_holders: set[str] = set()
         for emb in matching[:2]:
-            tid = emb.get("trait_id")
-            tnm = emb.get("trait_name") or ""
-            inm = emb.get("item_name") or f"{tnm}纹章"
-            base_cnt = int(counts.get(tid, 0)) if tid else 0
-            bps = (traits_m.get(tid) or {}).get("breakpoints") or []
-            cur_bp = max([b for b in bps if b <= base_cnt], default=0)
-            nxt_bp = next((b for b in bps if b > base_cnt), None)
-
-            holder_cands = []
-            same_trait_low = []
-            for u in units:
-                uid = u.get("id")
-                if not uid:
-                    continue
-                utraits = set((champs_m.get(uid) or {}).get("traits") or ())
-                cost = int(u.get("cost") or (champs_m.get(uid) or {}).get("cost") or 1)
-                uname = u.get("name") or catalog.name(uid)
-                if tid and tid in utraits:
-                    if uid not in protected and cost <= 3:
-                        same_trait_low.append((cost, uname))
-                else:
-                    allow_carry = (tid in _CARRY_PREFERRED_EMBLEMS)
-                    if uid != carry_id or allow_carry:
-                        rank_h = (
-                            1 if uname in used_holders else 0,
-                            -1 if (uid == carry_id and allow_carry) else (0 if uid != tank_id else 1),
-                            -cost,
-                            uname,
-                        )
-                        holder_cands.append((rank_h, uname))
-            holder_cands.sort(key=lambda r: r[0])
-            same_trait_low.sort(key=lambda r: (r[0], r[1]))
-            holder_nm = holder_cands[0][1] if holder_cands else "高费副C/前排"
-            used_holders.add(holder_nm)
-            drop_nm = same_trait_low[0][1] if same_trait_low else None
-
-            if nxt_bp and base_cnt + 1 >= nxt_bp:
-                parts.append(f"【{inm}】给{holder_nm}直开 {nxt_bp}{tnm}")
-            elif nxt_bp and base_cnt + 2 == nxt_bp:
-                parts.append(f"【{inm}】给{holder_nm}（再补1张开 {nxt_bp}{tnm}）")
-            elif drop_nm and cur_bp > 0:
-                parts.append(f"【{inm}】给{holder_nm}，可下低费{drop_nm}腾1人口挂五费")
-            elif cur_bp > 0:
-                parts.append(f"【{inm}】给{holder_nm}稳保 {cur_bp}{tnm} 或升人口冲高阶")
-            else:
-                parts.append(f"【{inm}】给{holder_nm}补足{tnm}羁绊")
+            eid = emb.get("item_id") or ""
+            inm = emb.get("item_name") or f"{emb.get('trait_name', '')}纹章"
+            ev_e = evaluate_emblem_for_comp(
+                catalog, eid, details, scan=scan, emblem_table=emb_tbl, exclude_holders=used_holders,
+            )
+            if ev_e.get("holder_name"):
+                used_holders.add(ev_e["holder_name"])
+            parts.append(f"【{inm}】{ev_e['summary']}")
 
         if non_matching and len(parts) < 2:
             nm0 = non_matching[0]
             parts.append(f"另持【{nm0['item_name']}】可挂1张凑2{nm0['trait_name']}或转阵")
         return "转职优化：" + " · ".join(parts)
 
+    from .item_intelligence import best_comps_for_emblem, emblem_stats_table
+    emb_tbl = emblem_stats_table(catalog)
     emb_names = " / ".join(e["item_name"] for e in held_emblems[:3])
     trait_set = {e["trait_name"] for e in held_emblems if e.get("trait_name")}
     trait_list = "/".join(e["trait_name"] for e in held_emblems[:2] if e.get("trait_name"))
-    fit_comps = []
-    for cand in (candidates or ()):
-        cname = cand.get("name") or ""
-        reasons_txt = " ".join(cand.get("reasons") or ())
-        if any(t in cname or f"{t}纹章" in reasons_txt or t in reasons_txt for t in trait_set):
-            if cname and cname not in fit_comps:
-                fit_comps.append(cname)
-        if len(fit_comps) >= 2:
-            break
+    first_eid = held_emblems[0].get("item_id") or ""
+    first_info = emb_tbl.get(first_eid) or {}
+    pivots = best_comps_for_emblem(catalog, first_eid, limit=2, emblem_table=emb_tbl) if first_eid else []
+    fit_comps = [p["name"] for p in pivots]
+    if not fit_comps:
+        for cand in (candidates or ()):
+            cname = cand.get("name") or ""
+            reasons_txt = " ".join(cand.get("reasons") or ())
+            if any(t in cname or f"{t}纹章" in reasons_txt or t in reasons_txt for t in trait_set):
+                if cname and cname not in fit_comps:
+                    fit_comps.append(cname)
+            if len(fit_comps) >= 2:
+                break
+    stat_tag = f"(均名{first_info['avg']:.2f})" if isinstance(first_info.get("avg"), (int, float)) else ""
     if fit_comps:
-        return f"已持转职：{emb_names} → 冲高{trait_list} · 强适配：{' / '.join(fit_comps)}"
-    return f"已持转职：{emb_names} → 优先冲高{trait_list} / 对应变阵"
+        return f"已持转职：{emb_names}{stat_tag} → 强适配：{' / '.join(fit_comps)}"
+    return f"已持转职：{emb_names}{stat_tag} → 优先冲高{trait_list} / 对应变阵"
 
 
 def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target_comp=None,
@@ -3696,16 +3654,19 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             "signature": sig,
         }
 
-    # 1b) Armory / Anvil selection mode (Artifact / Radiant / Completed / Component) takes priority after augments!
+    # 1b) Armory / Anvil selection mode (Artifact / Radiant / Completed / Component / Emblem)
     raw_armory_choices = [a for a in (scan.get("armory_choices") or scan.get("artifact_choices") or []) if a]
     if len(raw_armory_choices) >= 2:
         from .artifacts import compare_armory_choices, is_component_item, is_radiant_item
+        from .item_intelligence import is_emblem_item
         armory_kind = scan.get("armory_kind")
         if not armory_kind:
             if any(is_radiant_item(x) for x in raw_armory_choices):
                 armory_kind = "radiant"
             elif any(is_component_item(x) for x in raw_armory_choices):
                 armory_kind = "component"
+            elif any(is_emblem_item(x, catalog) for x in raw_armory_choices):
+                armory_kind = "emblem"
             elif scan.get("artifact_choices"):
                 armory_kind = "artifact"
             else:
@@ -3715,10 +3676,11 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             "五选一" if armory_kind == "radiant" else "四选一",
         )
         _ARMORY_UI = {
-            "artifact": (f"神器{_CHOICE_SUFFIX}", "神器", "神器强度与天胡直通推荐（未锁阵）"),
-            "radiant": (f"光明{_CHOICE_SUFFIX}", "光明装", "光明装强度推荐（未锁阵）"),
-            "completed": (f"成装{_CHOICE_SUFFIX}", "成装", "通用强势成装推荐（未锁阵）"),
+            "artifact": (f"神器{_CHOICE_SUFFIX}", "神器", "神器双源强度与定阵建议（未锁阵）"),
+            "radiant": (f"光明{_CHOICE_SUFFIX}", "光明装", "光明装双源实力推荐（未锁阵）"),
+            "completed": (f"成装{_CHOICE_SUFFIX}", "成装", "版本专家评级成装推荐（未锁阵）"),
             "component": (f"散件{_CHOICE_SUFFIX}", "散件", "通用核心散件推荐（未锁阵）"),
+            "emblem": (f"纹章{_CHOICE_SUFFIX}", "纹章", "纹章双源强度与直通变阵推荐（未锁阵）"),
         }
         badge_title, kind_lbl, unlocked_title = _ARMORY_UI.get(armory_kind, _ARMORY_UI["artifact"])
         stage_lbl = scan.get("stage") or "?"
@@ -3733,7 +3695,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             aid = row.get("id") or ""
             tier = row.get("tier") or "?"
             avg = row.get("avg")
-            if armory_kind in ("artifact", "radiant") and isinstance(avg, (int, float)) and avg < 9:
+            if armory_kind in ("artifact", "radiant", "emblem") and isinstance(avg, (int, float)) and avg < 9:
                 tag_parts = [f"{tier}级 {avg:.2f}"]
             else:
                 tag_parts = [f"{tier}级"]
@@ -4148,10 +4110,26 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         art_tbl_u = artifact_stats_table(catalog)
         a0 = held_arts_u[0]
         a_info = art_tbl_u.get(a0) or {}
-        pivots = _best_comps_for_artifact(catalog, a0, a_info, source=source, limit=2)
-        pivot_txt = " / ".join(p["name"] for p in pivots) if pivots else a_info.get("tag", "强势适配")
+        a_nm = a_info.get("name", catalog.name(a0))
+        a_avg = a_info.get("avg")
+        a_grade = a_info.get("power_grade", "situational")
         extra = f" 等{len(held_arts_u)}件" if len(held_arts_u) > 1 else ""
-        artifact_line = f"持有神器【{a_info.get('name', catalog.name(a0))}】{extra} → 强适配：{pivot_txt}"
+        avg_s = f"({a_avg:.2f})" if isinstance(a_avg, (int, float)) else ""
+        if a_grade == "weak":
+            artifact_line = f"持有神器【{a_nm}】{extra}{avg_s} · 数据偏弱，仅作过渡补位勿强定阵"
+        elif a_grade == "specialist":
+            emp_nms = "、".join(u["unit_name"] for u in (a_info.get("empirical_units") or [])[:2])
+            pivots = _best_comps_for_artifact(catalog, a0, a_info, source=source, limit=2)
+            ptxt = " / ".join(p["name"] for p in pivots) if pivots else (emp_nms or a_info.get("tag", ""))
+            artifact_line = f"持有特化神器【{a_nm}】{extra}{avg_s} → 仅特化：{ptxt}"
+        elif a_grade == "commit":
+            pivots = _best_comps_for_artifact(catalog, a0, a_info, source=source, limit=2)
+            ptxt = " / ".join(p["name"] for p in pivots) if pivots else a_info.get("tag", "强势适配")
+            artifact_line = f"持有定阵神器【{a_nm}】{extra}{avg_s} → 推荐直通：{ptxt}"
+        else:
+            pivots = _best_comps_for_artifact(catalog, a0, a_info, source=source, limit=2)
+            ptxt = " / ".join(p["name"] for p in pivots) if pivots else a_info.get("tag", "顺手补强")
+            artifact_line = f"持有顺手神器【{a_nm}】{extra}{avg_s} → 顺手配：{ptxt}（不必强定阵）"
 
     top_label = f"#1 {items[0]['name']} {items[0]['fit_pct']}%" if items else "待识别"
     collapsed_text = f"◆ {stage_str}  |  {top_label}" if stage_str else f"◆ {top_label}"

@@ -389,10 +389,10 @@ class QtApp(QMainWindow):
         self.opacity_button.clicked.connect(self.cycle_overlay_opacity)
         hl.addWidget(self.opacity_button)
 
-        s19_btn = QPushButton("史密奇/合奏")
+        s19_btn = QPushButton("S19工具箱")
         s19_btn.setProperty("variant", "gold")
-        s19_btn.setToolTip("史密奇 9 羁绊实时计算 / 琴女合奏适配速查 / 全 32 解锁条件表")
-        s19_btn.clicked.connect(lambda: self.show_s19_tools("smeech"))
+        s19_btn.setToolTip("史密奇 9 羁绊 / 琴女合奏 / 32 解锁表 / 神器·光明·成装双源榜 / 纹章转阵模拟器")
+        s19_btn.clicked.connect(lambda: self.show_s19_tools("artifacts"))
         hl.addWidget(s19_btn)
 
         self.pool_button = QPushButton("推荐池")
@@ -2516,13 +2516,15 @@ class QtApp(QMainWindow):
         dlg.exec()
 
     def _apply_update_and_quit(self, script_path):
-        from ..updater import launch_updater_script
+        from ..updater import is_frozen_portable, launch_updater_script
         debug.record("release.apply_update", script=str(script_path))
         launch_updater_script(script_path)
         self.close()
         app_inst = QApplication.instance()
         if app_inst is not None:
             QTimer.singleShot(120, app_inst.quit)
+        if is_frozen_portable() and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+            QTimer.singleShot(450, lambda: os._exit(0))
 
     def diagnostic_context(self):
         return {
