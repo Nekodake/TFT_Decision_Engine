@@ -5,12 +5,12 @@ import threading
 import time
 
 from PySide6.QtCore import QPoint, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPainterPathStroker, QPen, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .. import diagnostics as debug
 from ..calibration import shop_strip_rect
-from .theme import GOLD_BRIGHT_HEX, SUCCESS_HEX, configure_overlay_win32, qfont, show_overlay_noactivate
+from .theme import GOLD_BRIGHT_HEX, SUCCESS_HEX, configure_overlay_win32, native_overlay_compat_enabled, overlay_allow_capture, qfont, show_overlay_noactivate
 
 
 _LOW_KEY_STYLES = ("early", "holder")
@@ -22,6 +22,47 @@ _HIGHLIGHT_STYLES = {
     "holder": ("#5CC8FF", "打工"),
     "core": (SUCCESS_HEX, "核心"),
 }
+
+
+def _slot_visuals(width, height, entry, metrics):
+    """Shared geometry for paint and the optional narrow native window mask."""
+    idx = entry.get("slot", -1)
+    if not isinstance(idx, int) or not (0 <= idx < 5) or width < 50 or height < 20:
+        return None
+    card_step = width / 5.0
+    card_w = card_step * 0.968
+    card_h = max(10.0, height - 5.0)
+    x0 = idx * card_step + (card_step - card_w) / 2.0
+    rect = QRectF(x0, 2.5, card_w, card_h)
+    style = entry.get("style") or ("priority" if entry.get("priority") else "core")
+    color_hex, default_tag = _HIGHLIGHT_STYLES.get(style, _HIGHLIGHT_STYLES["core"])
+    tag = entry.get("tag") or default_tag
+    low_key = style in _LOW_KEY_STYLES
+    path = QPainterPath()
+    path.addRoundedRect(rect, 9, 9)
+    pill_w = min(card_w - 6, max(56, metrics.horizontalAdvance(tag) + 12))
+    pill = QRectF(rect.center().x() - pill_w / 2, rect.top() + 3, pill_w, 17)
+    return color_hex, tag, low_key, path, pill
+
+
+def shop_border_region(width, height, slots):
+    """Keep only the existing outline and tag; card interiors remain OS-level holes."""
+    from PySide6.QtCore import QRect
+    result = QRegion()
+    metrics = QFontMetrics(qfont(8, True))
+    for entry in slots:
+        visual = _slot_visuals(width, height, entry, metrics)
+        if visual is None:
+            continue
+        _, _, low_key, path, pill = visual
+        stroker = QPainterPathStroker()
+        stroker.setWidth(7.2 if low_key else 8.0)  # glow width plus AA margin
+        stroke = stroker.createStroke(path)
+        result = result.united(QRegion(stroke.toFillPolygon().toPolygon(), Qt.FillRule.OddEvenFill))
+        badge = QPainterPath()
+        badge.addRoundedRect(pill, 7, 7)
+        result = result.united(QRegion(badge.toFillPolygon().toPolygon(), Qt.FillRule.WindingFill))
+    return result.intersected(QRegion(QRect(0, 0, width, height)))
 
 
 def _make_click_through(widget):
@@ -132,7 +173,11 @@ class QtShopHighlightOverlay(QWidget):
             | Qt.WindowType.WindowDoesNotAcceptFocus
             | Qt.WindowType.WindowTransparentForInput,
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.masked_shop_compatibility = native_overlay_compat_enabled()
+        if self.masked_shop_compatibility:
+            self.setAutoFillBackground(True)
+        else:
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -237,12 +282,39 @@ class QtShopHighlightOverlay(QWidget):
         )
         changed = (not self.visible) or (not self.isVisible()) or (geom != self._last_geom) or (slots_sig != self._last_slots_sig)
 
+        if (self.masked_shop_compatibility and not self.excluded_from_capture
+                and not overlay_allow_capture()):
+            self.hide()
+            self.visible = False
+            self._last_geom = None
+            self._last_slots_sig = None
+            return
+
         if changed:
             self.slots = list(slots)
             self._last_geom = geom
             self._last_slots_sig = slots_sig
+            # A normal background is safe only if a non-empty narrow mask is
+            # established BEFORE showing the window. Never clear the mask to
+            # show a rectangular strip covering the cards.
+            if self.masked_shop_compatibility:
+                region = shop_border_region(lw, lh, slots)
+                if region.isEmpty():
+                    self.hide()
+                    self.visible = False
+                    self._last_geom = None
+                    self._last_slots_sig = None
+                    return
+                self.setMask(region)
             self.setGeometry(lx, ly, lw, lh)
             show_overlay_noactivate(self)
+            if (self.masked_shop_compatibility and not self.excluded_from_capture
+                    and not overlay_allow_capture()):
+                self.hide()
+                self.visible = False
+                self._last_geom = None
+                self._last_slots_sig = None
+                return
             _set_window_physical_rect(self, strip_x, strip_y, strip_w, strip_h)
             _make_click_through(self)
             self.visible = True
@@ -267,28 +339,16 @@ class QtShopHighlightOverlay(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setFont(qfont(8, True))
         w, h = self.width(), self.height()
-        # Strip holds 5 equal slots (step = w / 5.0); each card fills 96.8% of slot width.
-        card_step = w / 5.0
-        card_w = card_step * 0.968
-        card_h = max(10.0, h - 5.0)
-
         for entry in self.slots:
-            idx = entry.get("slot", -1)
-            if not (0 <= idx < 5):
+            visual = _slot_visuals(w, h, entry, painter.fontMetrics())
+            if visual is None:
                 continue
-            x0 = idx * card_step + (card_step - card_w) / 2.0
-            rect = QRectF(x0, 2.5, card_w, card_h)
-            style = entry.get("style") or ("priority" if entry.get("priority") else "core")
-            color_hex, default_tag = _HIGHLIGHT_STYLES.get(style, _HIGHLIGHT_STYLES["core"])
+            color_hex, tag, low_key, path, pill = visual
             color = QColor(color_hex)
-            tag = entry.get("tag") or default_tag
-            low_key = style in _LOW_KEY_STYLES
 
             # Soft outer glow + crisp 2.4px rounded frame
             glow = QColor(color)
             glow.setAlpha(44 if low_key else 52)
-            path = QPainterPath()
-            path.addRoundedRect(rect, 9, 9)
             painter.setPen(QPen(glow, 5.2 if low_key else 6.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)
@@ -296,9 +356,7 @@ class QtShopHighlightOverlay(QWidget):
             painter.setPen(QPen(color, 2.0 if low_key else 2.4))
             painter.drawPath(path)
 
-            # Leave room for longer opener tags without spilling into the next card.
-            pill_w = min(card_w - 6, max(56, painter.fontMetrics().horizontalAdvance(tag) + 12))
-            pill = QRectF(rect.center().x() - pill_w / 2, rect.top() + 3, pill_w, 17)
+            # Existing rounded tag, shared with the optional region mask.
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(12, 14, 20, 225))
             painter.drawRoundedRect(pill, 7, 7)

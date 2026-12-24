@@ -1,5 +1,6 @@
 """Scheme B (曜石毛玻璃) palette, QSS stylesheet, and Win32 DWM/overlay helpers."""
 import ctypes
+import os
 from ctypes import wintypes
 from pathlib import Path
 
@@ -334,6 +335,11 @@ def apply_dark_titlebar(widget):
 _OVERLAY_ALLOW_CAPTURE = False
 
 
+def native_overlay_compat_enabled() -> bool:
+    """Use the opt-in Windows native-surface compatibility mode."""
+    return os.name == "nt" and os.environ.get("TDE_NATIVE_OVERLAY_COMPAT") == "1"
+
+
 def overlay_allow_capture() -> bool:
     """Return True when Recording/Demo Mode allows screen recorders to capture overlays."""
     return _OVERLAY_ALLOW_CAPTURE
@@ -394,10 +400,19 @@ def configure_overlay_win32(widget):
 
 def show_overlay_noactivate(widget):
     """Display a WA_TranslucentBackground overlay topmost via Qt + Win32 without stealing focus."""
-    if not widget.isVisible():
+    was_visible = widget.isVisible()
+    if not was_visible:
         widget.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         widget.show()
     try:
+        # A visible, unchanged native window only needs a repaint. Reapplying
+        # ownership/style/position/display affinity at every refresh can cause
+        # a compositor transition even when there is no visibility change.
+        current_hwnd = int(widget.winId())
+        if (native_overlay_compat_enabled() and was_visible
+                and getattr(widget, "_tde_last_shown_hwnd", None) == current_hwnd):
+            QWidget.update(widget)
+            return
         hwnd, excluded = configure_overlay_win32(widget)
         if hasattr(widget, "excluded_from_capture"):
             widget.excluded_from_capture = excluded
@@ -405,7 +420,8 @@ def show_overlay_noactivate(widget):
         user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                       ctypes.c_int, ctypes.c_int, wintypes.UINT]
         # HWND_TOPMOST (-1), SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
-        user.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
+        if user.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040):
+            widget._tde_last_shown_hwnd = hwnd
     except Exception:
         pass
     QWidget.update(widget)

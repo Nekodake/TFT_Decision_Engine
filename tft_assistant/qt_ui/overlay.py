@@ -1,6 +1,6 @@
 """Scheme B Frosted Glass in-game overlay and non-activating hover/pinned detail popup."""
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPixmap
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
@@ -11,7 +11,7 @@ from ..overlay_model import DEFAULT_OVERLAY_PREFS, load_overlay_prefs, save_over
 from .theme import (
     BG_HEX, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_DIM_HEX, GOLD_HEX, MUTED_HEX,
     SUCCESS_BG, SUCCESS_HEX, WARN_BG, WARN_HEX,
-    brand_pixmap, configure_overlay_win32, qfont, show_overlay_noactivate,
+    brand_pixmap, configure_overlay_win32, native_overlay_compat_enabled, qfont, show_overlay_noactivate,
 )
 from .widgets import (
     ChampionPortrait, GlassCard, GlassSurface, HexBoardWidget,
@@ -22,6 +22,25 @@ from .widgets import (
 OVERLAY_TEXT_WIDTH = 320
 OVERLAY_RICH_WIDTH = 416
 DETAIL_POPUP_WIDTH = 404
+
+
+def configure_reference_surface(widget):
+    """Opt in to a solid card background when this host's glass surface is incompatible.
+
+    The ordinary style still uses the configured whole-window opacity. Do not
+    apply this to the transparent shop highlight, which would obscure cards.
+    Must be called before the native window is created.
+    """
+    opaque = native_overlay_compat_enabled()
+    if opaque:
+        widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        palette = widget.palette()
+        palette.setColor(QPalette.ColorRole.Window, QColor(BG_HEX))
+        widget.setPalette(palette)
+        widget.setAutoFillBackground(True)
+    else:
+        widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+    return opaque
 
 
 def _show_layout_widgets(layout):
@@ -164,7 +183,7 @@ class QtDetailPopup(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowDoesNotAcceptFocus,
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.opaque_reference_surface = configure_reference_surface(self)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.icon_cache = icon_cache
@@ -839,7 +858,7 @@ class QtAdviceOverlay(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowDoesNotAcceptFocus,
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.opaque_reference_surface = configure_reference_surface(self)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setWindowTitle("云顶即时建议")
@@ -991,7 +1010,8 @@ class QtAdviceOverlay(QWidget):
         self.move(init_x, init_y)
         self.setWindowOpacity(self.opacity)
         self._handle, self.excluded_from_capture = configure_overlay_win32(self)
-        debug.record("overlay.ready", backend="PySide6", excluded_from_capture=self.excluded_from_capture, opacity=self.opacity)
+        debug.record("overlay.ready", backend="PySide6", excluded_from_capture=self.excluded_from_capture,
+                     opacity=self.opacity, opaque_reference_surface=self.opaque_reference_surface)
 
     def _save_prefs(self):
         self.prefs["x"] = max(0, self.x())

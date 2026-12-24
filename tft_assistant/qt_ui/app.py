@@ -57,7 +57,7 @@ from .shop_highlight import QtShopHighlightOverlay
 from .theme import (
     APP_QSS, BG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX,
     MUTED_HEX, SURFACE_HEX, app_icon, apply_dark_titlebar,
-    apply_overlay_capture_visibility, brand_pixmap,
+    apply_overlay_capture_visibility, brand_pixmap, native_overlay_compat_enabled,
     qfont, set_overlay_allow_capture, set_windows_app_id,
 )
 from .widgets import PillToggle
@@ -184,6 +184,7 @@ class QtApp(QMainWindow):
         self.closed = False
         self.busy = False
         self.capture_inflight = False
+        self._auto_capture_paused_by_overlay = False
         self.capture_generation = 0
 
         self.recap_recognizer = None
@@ -1572,6 +1573,23 @@ class QtApp(QMainWindow):
                     self.update_overlay()
         self._last_game_hwnd = hwnd
 
+    def _background_capture_blocked(self):
+        """Keep the visible reference window stable when capture exclusion is unavailable."""
+        overlay = self.overlay
+        surfaces = (overlay, getattr(overlay, "detail_popup", None))
+        paused = native_overlay_compat_enabled() and not self.recording_mode and any(
+            surface is not None and surface.isVisible()
+            and getattr(surface, "excluded_from_capture", False) is not True
+            for surface in surfaces
+        )
+        was_paused = self._auto_capture_paused_by_overlay
+        self._auto_capture_paused_by_overlay = paused
+        if paused and not was_paused:
+            self.set_status("当前显示环境无法在截图中排除悬浮窗，已暂停自动扫描并保持阵容参考静态显示。")
+            debug.record("capture.auto_paused_for_visible_overlay")
+            self.update_overlay()
+        return paused
+
     def _capture_board_visible(self, target, catalog, trigger, restore=False):
         if self.closed or self.board_scan_busy:
             return
@@ -1584,6 +1602,8 @@ class QtApp(QMainWindow):
                 self.showNormal()
             if trigger != "auto":
                 self.set_status("请先切到《云顶之弈》游戏窗口再点击刷新或按快捷键扫描。")
+            return
+        if trigger == "auto" and self._background_capture_blocked():
             return
         if (not self.recording_mode
                 and self.overlay and getattr(self.overlay, "excluded_from_capture", False) is not True):
@@ -2080,7 +2100,10 @@ class QtApp(QMainWindow):
                     slots,
                     enabled=self.shop_highlight_enabled or self.collab_shop_highlight,
                     sound=self.shop_sound_enabled,
-                    game_active=bool(active and self.overlay_enabled and not hiding_for_capture),
+                    game_active=bool(
+                        active and self.overlay_enabled and not hiding_for_capture
+                        and not self._auto_capture_paused_by_overlay
+                    ),
                     calibration=self._effective_calibration(),
                 )
         else:
@@ -2516,6 +2539,8 @@ class QtApp(QMainWindow):
         index = self.window_picker.currentIndex()
         win_obj = self.windows[index] if 0 <= index < len(self.windows) else None
         if not win_obj or not capture.is_foreground(win_obj):
+            return
+        if self._background_capture_blocked():
             return
 
         cal = load_calibration()

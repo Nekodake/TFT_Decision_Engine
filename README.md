@@ -85,6 +85,17 @@
 
 ---
 
+### Windows 悬浮窗兼容模式
+
+如果 Windows 10 上悬浮窗随自动扫描频繁闪烁，可在退出 TDE 后，用 PowerShell 启动兼容模式：
+
+```powershell
+$env:TDE_NATIVE_OVERLAY_COMPAT = "1"
+.\start.cmd
+```
+
+便携版可将第二行换为 `.\TDE.exe`。 此模式改用深色普通背景和局部镂空边框，保持原有整窗透明度设置。若 Windows 仍无法将可见参考窗从截图中排除，暂停自动扫描，保留静态阵容参考与手动刷新。换用未设置此环境变量的终端，或先执行 `Remove-Item Env:TDE_NATIVE_OVERLAY_COMPAT` 即恢复原样式。
+
 ## 项目目录结构
 
 ```text
