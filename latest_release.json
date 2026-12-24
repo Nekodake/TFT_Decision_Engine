@@ -3,8 +3,8 @@
   "tag": "v1.3.2",
   "name": "云顶决策助手 TDE v1.3.2",
   "published_at": "2026-12-24",
-  "size": 177583720,
-  "sha256": "38f20108686bbca8a8219bc7cfc280a4861da6ee71fc6a872735b290cdf0583e",
+  "size": 152218092,
+  "sha256": "4f4442f82ba9c7f5a68a530c070d215dc253a56059f1cdbdee2d28bfc022dffe",
   "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.2",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
@@ -13,9 +13,9 @@
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
-    "runtime_hash": "ae9ba90f0007ab3f",
-    "size": 10156605,
-    "sha256": "ebad9659f748af1d45548442a48a39f668dfb8458d1ad5820147bba7b8ef0bee",
+    "runtime_hash": "f6e472ed31d59067",
+    "size": 9013303,
+    "sha256": "486d0f92a49b8d7dd94ea2e8d733e320d14549432649fae4a02a45b24ef5b43a",
     "download_urls": [
       "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.2/TDE_Patch.zip"
     ]
