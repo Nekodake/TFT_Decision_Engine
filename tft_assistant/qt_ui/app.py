@@ -1576,9 +1576,13 @@ class QtApp(QMainWindow):
         self.window_picker.clear()
         for w in self.windows:
             self.window_picker.addItem(f"{w.title.strip()} · {w.width}×{w.height}")
-        candidates = [i for i, w in enumerate(self.windows)
-                      if w.title.strip().casefold() == "tft" or "teamfight tactics" in w.title.lower() or "云顶之弈" in w.title]
-        self.window_picker.setCurrentIndex(candidates[0] if candidates else -1)
+        fg = capture.foreground_handle()
+        candidates = [i for i, w in enumerate(self.windows) if capture.is_likely_game_window(w)]
+        if candidates:
+            fg_hit = next((i for i in candidates if self.windows[i].handle == fg), None)
+            self.window_picker.setCurrentIndex(fg_hit if fg_hit is not None else candidates[0])
+        else:
+            self.window_picker.setCurrentIndex(-1)
 
     def resolve_capture_target(self, selected):
         available = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
@@ -2896,7 +2900,16 @@ class QtApp(QMainWindow):
             win_obj = self.windows[idx] if 0 <= idx < len(self.windows) else None
             if win_obj is not None and not capture.is_alive(win_obj):
                 self._saw_lobby_gap = True
-            if idx < 0 or (win_obj is not None and not capture.is_alive(win_obj)):
+            need_refresh = bool(idx < 0 or (win_obj is not None and not capture.is_alive(win_obj)))
+            if not need_refresh and win_obj is not None and not capture.is_foreground(win_obj):
+                # If another real TFT game window is now in the foreground (or current selection was a non-game window),
+                # automatically reattach without forcing the player to open the main window dropdown.
+                fg = capture.foreground_handle()
+                if fg and fg != win_obj.handle:
+                    avail = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
+                    if any(w.handle == fg and capture.is_likely_game_window(w) for w in avail):
+                        need_refresh = True
+            if need_refresh:
                 self._last_window_refresh = clock
                 self.refresh_windows()
         cur_stage = str((self.last_board_scan or {}).get("stage") or "")

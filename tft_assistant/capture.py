@@ -13,6 +13,74 @@ class Window:
     title: str
     width: int
     height: int
+    class_name: str = ""
+
+
+_NON_GAME_CLASSES = frozenset({
+    "Chrome_WidgetWin_0",
+    "Chrome_WidgetWin_1",
+    "MozillaWindowClass",
+    "ApplicationFrameWindow",
+    "CabinetWClass",
+    "ConsoleWindowClass",
+    "CASCADIA_HOSTING_WINDOW_CLASS",
+    "Notepad",
+    "TXGuiFoundation",
+    "WeChatMainWndForPC",
+})
+_GAME_WINDOW_CLASSES = frozenset({"RiotWindowClass", "UnrealWindow"})
+_NON_GAME_TITLE_MARKERS = (
+    "google chrome",
+    "microsoft edge",
+    "mozilla firefox",
+    "bilibili",
+    "哔哩哔哩",
+    "github",
+    "visual studio code",
+    " - chrome",
+    " - edge",
+    " - firefox",
+    "tft_decision_engine",
+    "云顶决策助手",
+)
+
+
+def is_likely_game_window(window: Window) -> bool:
+    """Return True when window looks like a real TFT/LoL game client, never a browser/IDE/chat app."""
+    if window is None:
+        return False
+    cls = str(getattr(window, "class_name", "") or "").strip()
+    if cls in _NON_GAME_CLASSES or cls.startswith("Qt"):
+        return False
+    title_low = str(getattr(window, "title", "") or "").strip().casefold()
+    if not title_low:
+        return False
+    if any(marker in title_low for marker in _NON_GAME_TITLE_MARKERS):
+        return False
+    if cls in _GAME_WINDOW_CLASSES:
+        return True
+    return (
+        title_low == "tft"
+        or title_low == "league of legends (tm) client"
+        or "teamfight tactics" in title_low
+        or "云顶之弈" in title_low
+    )
+
+
+def game_window_priority(window: Window) -> tuple[int, int, str]:
+    """Lower tuple sorts first: real Riot/Unreal game windows > exact TFT title > other windows."""
+    likely = is_likely_game_window(window)
+    cls = str(getattr(window, "class_name", "") or "").strip()
+    title_low = str(getattr(window, "title", "") or "").strip().casefold()
+    if likely and cls in _GAME_WINDOW_CLASSES:
+        rank = 0
+    elif likely and (title_low == "tft" or title_low == "league of legends (tm) client"):
+        rank = 1
+    elif likely:
+        rank = 2
+    else:
+        rank = 3
+    return (rank, 0 if any(w in title_low for w in ("league", "云顶", "teamfight", "tft")) else 1, window.title)
 
 
 def windows() -> list[Window]:
@@ -26,14 +94,17 @@ def windows() -> list[Window]:
         if length and user.IsWindowVisible(handle):
             buffer = ctypes.create_unicode_buffer(length + 1)
             user.GetWindowTextW(handle, buffer, len(buffer))
+            cls_buf = ctypes.create_unicode_buffer(256)
+            cls_len = user.GetClassNameW(handle, cls_buf, len(cls_buf))
+            cls_name = cls_buf.value if cls_len else ""
             rect = wintypes.RECT()
             user.GetClientRect(handle, ctypes.byref(rect))
             if rect.right >= 800 and rect.bottom >= 500:
-                result.append(Window(int(handle), buffer.value, rect.right, rect.bottom))
+                result.append(Window(int(handle), buffer.value, rect.right, rect.bottom, cls_name))
         return True
 
     user.EnumWindows(visit, 0)
-    return sorted(result, key=lambda window: (not any(word in window.title.lower() for word in ("league", "云顶", "teamfight", "tft")), window.title))
+    return sorted(result, key=game_window_priority)
 
 
 def foreground_handle():

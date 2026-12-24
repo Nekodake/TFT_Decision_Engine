@@ -1,15 +1,15 @@
 {
-  "version": "1.3.3",
-  "tag": "v1.3.3",
-  "name": "云顶决策助手 TDE v1.3.3",
+  "version": "1.3.4",
+  "tag": "v1.3.4",
+  "name": "云顶决策助手 TDE v1.3.4",
   "published_at": "2026-12-24",
   "size": 152218092,
   "sha256": "4f4442f82ba9c7f5a68a530c070d215dc253a56059f1cdbdee2d28bfc022dffe",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.3",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.4",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.3/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.4/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
@@ -17,8 +17,8 @@
     "size": 9013770,
     "sha256": "751d77dded5d9efc4e9fb14ebebdcda34fbf5626a1a7af8c84820b9b7291b407",
     "download_urls": [
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.3/TDE_Patch.zip"
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.4/TDE_Patch.zip"
     ]
   },
-  "notes": "1. Top-3 卡片新增一键「锁」按钮并弱化「避」防误触；2 阶段后未锁阵且 #1 契合度 ≥ 45% 时同步开启商店高亮框；对局中顶部「重置」改为两步确认防误清。\n2. 修复棋子穿戴散件打工 + 备战散件未识别「可立刻合」的问题（标注含棋子散件），并提升场上亮色成装视觉召回率且防止刚合成后旧散件回弹。\n3. 海克斯全面补齐 MetaTFT 兜底评级与 15 个漏导评级（终身黄铜/散件自助餐/团结一致等），强化 I/II/III 段位纠偏，并在进入 2-1/3-2/4-2 前 15 秒开启 1.2 秒快速海克斯探测。\n4. 2~4 阶段选秀自动用副C/副坦补齐 3 顺位；悬停详情浮窗随后台扫描实时同步；新增血量单帧骤降抗毛刺滤波。"
+  "notes": "1. 彻底修复开着 B 站/GitHub 等标题带「云顶之弈 / TFT」的浏览器页面时，TDE 误锁浏览器导致进入游戏后悬浮窗停在「待刷新」不扫描的问题。\n2. 新增 Win32 窗口类名严格校验，屏蔽 Chrome/Edge/Firefox/IDE/聊天软件等非游戏窗口，精准锁定真游戏客户端。\n3. 升级自动重连：只要真《云顶之弈》游戏窗口切至前台，3 秒内自动无感重连并恢复扫描与悬浮窗。"
 }

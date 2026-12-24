@@ -2041,6 +2041,19 @@ class MatchAuditRegressionTests(unittest.TestCase):
         finally:
             ov.close_overlay()
 
+        # 5) capture.is_likely_game_window rejects browser/IDE tabs titled with '云顶之弈'/'TFT' and prefers real TFT client
+        from tft_assistant.capture import Window, game_window_priority, is_likely_game_window
+        browser_bili = Window(101, "自制开源免费云顶之弈决策助手 - 哔哩哔哩 - Google Chrome", 2560, 1392, "Chrome_WidgetWin_1")
+        ide_win = Window(102, "TFT_Decision_Engine - Antigravity", 2560, 1400, "Chrome_WidgetWin_1")
+        real_tft = Window(103, "TFT", 2560, 1369, "RiotWindowClass")
+        real_cn = Window(104, "云顶之弈", 2560, 1369, "RiotWindowClass")
+        self.assertFalse(is_likely_game_window(browser_bili))
+        self.assertFalse(is_likely_game_window(ide_win))
+        self.assertTrue(is_likely_game_window(real_tft))
+        self.assertTrue(is_likely_game_window(real_cn))
+        ordered = sorted([browser_bili, ide_win, real_tft], key=game_window_priority)
+        self.assertEqual(ordered[0].handle, 103)
+
 
 if __name__ == "__main__":
     unittest.main()
