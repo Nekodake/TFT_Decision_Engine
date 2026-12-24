@@ -1,0 +1,318 @@
+"""Compact advice view: exercise layout and existing callbacks without live capture."""
+from copy import deepcopy
+import unittest
+from unittest.mock import patch
+
+from PySide6.QtCore import QPoint, QPointF, QRect, QEvent, Qt
+from PySide6.QtGui import QMouseEvent, QPalette
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+
+from tft_assistant.overlay_model import DEFAULT_OVERLAY_PREFS, build_overlay_payload
+from tft_assistant.qt_ui import overlay as ui
+from tft_assistant.qt_ui.theme import APP_QSS, BG_HEX
+from tft_assistant.qt_ui.widgets import ChampionPortrait, GlassCard
+from test_academy import academy_catalog
+
+
+def locked_payload():
+    detail = {"kind": "comp", "name": "Fixture lineup", "comp_id": "1",
+              "is_target": True, "key": ("comp", "1")}
+    return {
+        "mode": "locked", "comp_id": "1", "name": "Fixture lineup",
+        "signature": ("locked", 1), "hud_badge": "2-7",
+        "roster": [{"id": "unit1", "name": "Unit", "cost": 2, "stars": 1}],
+        "roster_progress_line": "Roster progress",
+        "unlock_line": "Fixture unlock",
+        "idle_item_line": "Fixture idle item",
+        "artifact_line": "Fixture artifact",
+        "craft_line": "Fixture craft", "carousel_line": "Fixture carousel",
+        "missing_gear_line": "Fixture missing gear",
+        "tempo_compact": "Fixture tempo", "pacing_hint": "Fixture pacing",
+        "owned_aug_line": "Recorded augment",
+        "detail": detail, "default_detail": detail,
+    }
+
+
+class CompactAdviceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        cls.app.setStyleSheet(APP_QSS)
+
+    def setUp(self):
+        self.prefs = patch.object(ui, "load_overlay_prefs", return_value=dict(DEFAULT_OVERLAY_PREFS))
+        self.save = patch.object(ui, "save_overlay_prefs")
+        self.prefs.start()
+        self.save_mock = self.save.start()
+        self.addCleanup(self.prefs.stop)
+        self.addCleanup(self.save.stop)
+        self.picks = []
+        self.stars = []
+        self.overlay = ui.QtAdviceOverlay(
+            lambda: None, on_pick_augment=lambda *args: self.picks.append(args),
+            on_lock_comp=lambda *args: None, on_toggle_unit_star=lambda *args: self.stars.append(args),
+            on_exit_augment=lambda: None, on_dismiss_pending_aug=lambda: None,
+        )
+        self.addCleanup(self.overlay.close_overlay)
+
+    def tick(self):
+        self.app.processEvents()
+        QTest.qWait(10)
+        self.app.processEvents()
+
+    def update(self, payload, show=True):
+        self.overlay.update_structured(payload, show)
+        self.tick()
+
+    def texts(self):
+        return [w.text() for w in self.overlay.findChildren(QLabel) if w.isVisible()]
+
+    def buttons(self, text):
+        return [b for b in self.overlay.findChildren(QPushButton) if b.isVisible() and b.text() == text]
+
+    def click(self, text):
+        buttons = self.buttons(text)
+        self.assertTrue(buttons, text)
+        QTest.mouseClick(buttons[0], Qt.MouseButton.LeftButton)
+        self.tick()
+
+    def test_locked_only_manual_compact_preserves_existing_advice_and_new_star_control(self):
+        o = self.overlay
+        self.update({"mode": "comps", "signature": ("unlocked",), "items": []})
+        self.assertFalse(self.buttons("精简建议"))
+        p = locked_payload()
+        self.update(p)
+        full_pos = QPoint(o.pos())
+        full_width = o.width()
+        self.assertTrue(self.buttons("精简建议"))
+        self.assertIsNone(o._compact_comp_id)
+        for field in ("roster_progress_line", "unlock_line", "idle_item_line"):
+            self.assertIn(p[field], " ".join(self.texts()))
+        self.click("精简建议")
+        self.assertIsNotNone(o._compact_comp_id)
+        self.assertFalse(o.header_widget.isVisible())
+        self.assertLess(o.width(), full_width)
+        self.assertNotIn(p["name"], " ".join(self.texts()))
+        self.assertNotIn(p["roster_progress_line"], " ".join(self.texts()))
+        for field in ("artifact_line", "craft_line", "carousel_line", "missing_gear_line",
+                      "tempo_compact", "pacing_hint", "owned_aug_line", "unlock_line", "idle_item_line"):
+            self.assertIn(p[field], " ".join(self.texts()))
+        self.assertFalse(any(w.isVisible() for w in o.findChildren(ChampionPortrait)))
+        p2 = deepcopy(p)
+        p2.update(signature=("locked", 2), hud_badge="3-2", craft_line="Updated craft",
+                  unlock_line="Updated unlock", idle_item_line="Updated idle item")
+        self.update(p2)
+        self.assertIn("Updated craft", " ".join(self.texts()))
+        self.assertNotIn("Fixture craft", " ".join(self.texts()))
+        for field in ("unlock_line", "idle_item_line"):
+            self.assertIn(p2[field], " ".join(self.texts()))
+            self.assertNotIn(p[field], " ".join(self.texts()))
+        self.assertIn("3-2", self.texts())
+        o.hide_overlay()
+        self.tick()
+        self.assertFalse(o.isVisible())
+        self.update(p2)
+        self.click("恢复")
+        self.assertIsNone(o._compact_comp_id)
+        self.assertEqual(o.pos(), full_pos)
+        self.assertEqual(o.width(), full_width)
+        self.assertTrue(o.header_widget.isVisible())
+        for field in ("roster_progress_line", "unlock_line", "idle_item_line"):
+            self.assertIn(p2[field], " ".join(self.texts()))
+        portraits = [w for w in o.findChildren(ChampionPortrait) if w.isVisible()]
+        self.assertEqual(len(portraits), 1)
+        QTest.mouseClick(portraits[0], Qt.MouseButton.LeftButton)
+        self.assertEqual(self.stars, [("unit1", False)])
+        self.save_mock.assert_not_called()
+
+    def test_pending_confirmation_and_selection_keep_the_same_lock_in_compact_mode(self):
+        p = locked_payload()
+        self.update(p)
+        self.click("精简建议")
+        p2 = deepcopy(p)
+        p2["signature"] = ("locked", "pending")
+        p2["pending_aug_pick"] = [{"id": f"aug{i}", "name": f"Pending {i}"} for i in range(3)]
+        self.update(p2)
+        self.assertEqual(self.overlay._compact_comp_id, "1")
+        self.assertTrue(self.buttons("Pending 2"))
+        # Confirm through the same original callback; no ranking or game action.
+        self.click("Pending 1")
+        self.assertEqual(self.picks[-1], ("aug1", None))
+        self.click("恢复")
+        self.assertTrue(self.buttons("精简建议"))
+        self.assertTrue(self.buttons("Pending 1"))
+        self.click("精简建议")
+        modal = {
+            "mode": "augments", "comp_id": "1", "signature": ("augments", 1),
+            "hud_badge": "3-2", "target_line": "Existing recommendation",
+            "items": [
+                {"id": f"choice{i}", "name": f"Choice {i}", "tags": "A",
+                 "fit_summary": "Existing reason", "fit_tone": "good",
+                 "recommended_comps_line": "Existing comps line"} for i in range(3)
+            ],
+        }
+        self.update(modal)
+        self.assertEqual(self.overlay._compact_comp_id, "1")
+        self.assertIn("Choice 2", self.texts())
+        self.assertIn("Existing comps line", self.texts())
+        self.assertTrue(self.buttons("恢复"))
+        cards = [w for w in self.overlay.findChildren(GlassCard) if w.isVisible()]
+        QTest.mouseClick(cards[0], Qt.MouseButton.LeftButton)
+        self.assertEqual(self.picks[-1], ("choice0", None))
+        armory = {"mode": "artifacts", "comp_id": "1", "signature": ("artifacts",),
+                  "target_line": "Existing armory", "items": []}
+        self.update(armory)
+        self.assertEqual(self.overlay._compact_comp_id, "1")
+        self.update(p)
+        self.assertEqual(self.overlay._compact_comp_id, "1")
+        self.update({"mode": "comps", "signature": ("unlocked",), "items": []})
+        self.assertIsNone(self.overlay._compact_comp_id)
+        self.assertFalse(self.buttons("精简建议"))
+        self.update(p)
+        self.assertIsNone(self.overlay._compact_comp_id)
+
+    def test_drag_full_screen_short_height_and_background_after_round_trips(self):
+        o = self.overlay
+        p = locked_payload()
+        p["pacing_hint"] = "Existing long advice " * 28
+        screen = self.app.primaryScreen().geometry()
+        work_area = QRect(screen.x(), screen.y(), screen.width(), screen.height() - 40)
+        with patch.object(ui, "_screen_rect_for", return_value=work_area):
+            self.update(p)
+            self.click("精简建议")
+            self.assertEqual(o.geometry().bottom(), screen.bottom())
+            self.assertGreater(o.geometry().bottom(), work_area.bottom())
+            o.move(screen.left(), screen.top() + 20)
+            start = o.compact_header.mapToGlobal(QPoint(5, 5))
+            local = o.mapFromGlobal(start)
+            o.mousePressEvent(QMouseEvent(QEvent.Type.MouseButtonPress,
+                                         QPointF(local), QPointF(start),
+                                         Qt.MouseButton.LeftButton,
+                                         Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+            self.assertIsNotNone(o._drag_offset)
+            end = QPoint(screen.right() - 1, screen.bottom() - 1)
+            o.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove,
+                                        QPointF(o.mapFromGlobal(end)), QPointF(end),
+                                        Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
+                                        Qt.KeyboardModifier.NoModifier))
+            o._drag_offset = None
+            self.tick()
+            self.assertEqual(o.geometry().bottom(), screen.bottom())
+            self.assertEqual(o.geometry().right(), screen.right())
+            height = o.height()
+            self.click("矮窗")
+            self.assertLess(o.height(), height)
+            self.assertGreater(o.compact_scroll.verticalScrollBar().maximum(), 0)
+            self.assertTrue(self.buttons("恢复"))
+            self.click("加高")
+            self.assertEqual(o.height(), height)
+            for _ in range(2):
+                self.click("恢复")
+                self.assertFalse(o.structured_container.autoFillBackground())
+                self.assertEqual(o.structured_container.palette().color(QPalette.ColorRole.Window).name(),
+                                 BG_HEX.lower())
+                self.click("精简建议")
+                self.assertFalse(o.structured_container.autoFillBackground())
+
+    def test_atomic_off_tree_swap_in_compact_and_full_modes(self):
+        o = self.overlay
+        p = locked_payload()
+        p["pacing_hint"] = "Existing long advice " * 32
+        self.update(p)
+        original_pos = QPoint(o.pos())
+        original = o.structured_container
+        observed = []
+        add_card = o._add_locked_card
+
+        def observe_build(payload):
+            # The old visible page must remain installed while the replacement
+            # is populated. The builder writes only into the detached layout.
+            old = o.structured_container
+            new = o.structured_layout.parentWidget()
+            self.assertIsNot(new, old)
+            self.assertIsNone(new.parent())
+            self.assertTrue(old.isVisible())
+            observed.append(old)
+            return add_card(payload)
+
+        with patch.object(o, "_add_locked_card", side_effect=observe_build):
+            self.click("精简建议")
+            compact_page = o.structured_container
+            self.assertIs(observed[-1], original)
+            self.assertIs(o.compact_scroll.widget(), compact_page)
+            self.assertEqual(o.shell_layout.indexOf(compact_page), -1)
+            self.click("矮窗")
+            sb = o.compact_scroll.verticalScrollBar()
+            self.assertGreater(sb.maximum(), 0)
+            sb.setValue(min(40, sb.maximum()))
+            scroll_value = sb.value()
+
+            p2 = deepcopy(p)
+            p2.update(signature=("locked", 2), craft_line="New fixture craft")
+            self.update(p2)
+            self.assertIs(observed[-1], compact_page)
+            self.assertIsNot(o.structured_container, compact_page)
+            self.assertIs(o.compact_scroll.widget(), o.structured_container)
+            self.assertIn("New fixture craft", " ".join(self.texts()))
+            self.assertEqual(sb.value(), min(scroll_value, sb.maximum()))
+            # Repeated identical payloads retain the existing page.
+            installed = o.structured_container
+            self.update(p2)
+            self.assertIs(o.structured_container, installed)
+            self.click("恢复")
+            self.assertIs(observed[-1], installed)
+            self.assertIsNone(o.compact_scroll.widget())
+            self.assertGreaterEqual(o.shell_layout.indexOf(o.structured_container), 0)
+            self.assertEqual(o.pos(), original_pos)
+        self.assertEqual(len(observed), 3)
+
+    def test_plain_and_target_change_exit_compact_and_restore_original_location(self):
+        o = self.overlay
+        p = locked_payload()
+        self.update(p)
+        original_pos = QPoint(o.pos())
+        self.click("精简建议")
+        o.update("Existing plain message", True)
+        self.tick()
+        self.assertIsNone(o._compact_comp_id)
+        self.assertFalse(o.compact_scroll.isVisible())
+        self.assertTrue(o.plain_label.isVisible())
+        self.assertEqual(o.pos(), original_pos)
+        self.update(p)
+        self.click("精简建议")
+        changed = deepcopy(p)
+        changed.update(comp_id="2", signature=("locked", 2), name="New fixture")
+        self.update(changed)
+        self.assertIsNone(o._compact_comp_id)
+        self.assertIsNone(o.compact_scroll.widget())
+        self.assertTrue(self.buttons("精简建议"))
+        self.assertEqual(o.pos(), original_pos)
+
+    def test_upstream_two_click_reset_still_requires_confirmation(self):
+        called = []
+        o = ui.QtAdviceOverlay(lambda: None, on_reset_initial=lambda: called.append(True))
+        self.addCleanup(o.close_overlay)
+        o.update_structured(locked_payload(), True)
+        self.tick()
+        QTest.mouseClick(o.reset_btn, Qt.MouseButton.LeftButton)
+        self.assertFalse(called)
+        self.assertTrue(o._reset_confirm_armed)
+        QTest.mouseClick(o.reset_btn, Qt.MouseButton.LeftButton)
+        self.assertEqual(called, [True])
+        self.assertFalse(o._reset_confirm_armed)
+
+    def test_selection_payload_exposes_existing_resolved_lock_id(self):
+        c = academy_catalog()
+        scan = {"stage": "3-2", "augment_choices": ["DA_Economy", "DA_Combat"]}
+        locked = build_overlay_payload(scan, c, target_comp="1")
+        unlocked = build_overlay_payload(scan, c)
+        self.assertEqual(locked["mode"], "augments")
+        self.assertEqual(locked["comp_id"], "1")
+        self.assertIsNone(unlocked["comp_id"])
+        self.assertEqual(len(locked["items"]), 2)
+        self.assertEqual(len(unlocked["items"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
