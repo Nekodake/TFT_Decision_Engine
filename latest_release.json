@@ -1,15 +1,15 @@
 {
-  "version": "1.3.0",
-  "tag": "v1.3.0",
-  "name": "云顶决策助手 TDE v1.3.0",
+  "version": "1.3.1",
+  "tag": "v1.3.1",
+  "name": "云顶决策助手 TDE v1.3.1",
   "published_at": "2026-12-24",
   "size": 152107130,
   "sha256": "2164480ed2157adf7512262559089a56a31df59da58831381b8f8e0069833f64",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.0",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.1",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.0/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.1/TDE_Win64_Portable.zip"
   ],
-  "notes": "1. 全新「全阶段纯 2D 羁绊反推棋子 + 1~3 阶段实时商店追踪」引擎：全程无需打开右侧「造成伤害」面板也能 95%~100% 精准识别全阶段棋子（完整支持 S19 K/DA 按星级计数、灰色 2/3 放宽与满行 1+/2+ 翻页溢出）。\n2. 新增纯 2D 血量识别 +「残血锁血/苟分模式」(HP<=35)、棱彩任务/特殊强化直推阵容、「珠光莲花 I/II」自动避重法爆无尽，以及「格温打捞术/打捞桶」专项鼓励合成策略。\n3. 全新零误报二星/三星瞬时停亮、选秀立合主C核心装强提权、速8/速9 经济海克斯均衡与推荐池联动。\n4. 全面升级神器物法分流与定位纠偏、锻造器/光明武器库全链路秒弹秒退与全部 20 套主流阵容 6 人口中期过渡。\n（v1.2.7 玩家本次将首次直接体验 ~8.5 MB 极速增量补丁 + 多镜像竞速，几秒自动升级！）"
+  "notes": "1. 海克斯决策大脑专项精修：彻底修复「英勇福袋++ / 团队建设 / 贸易中心 / 顶尖构筑」等复制器与立刻免费D牌海克斯在 4-2 及残血时被误当慢热纯经济扣分的问题。\n2. 修复「盗宗逆徒（禁止升3星）」反向归类为赌狗的问题：赌狗阵强制警示勿拿，速8/速9运营强力推荐。\n3. 残血锁血（HP<=35）新增「诅咒冠冕」等双倍扣血高风险海克斯降权警示；修复「杖/剑/带之工匠」随机成装区分主副C、实时扣减场上已穿戴成装、修正「版税」冠冕战力属性及补全「100%的风头归我」战斗标签。\n（v1.2.7 / v1.3.0 用户可直接享受 ~8.5 MB 极速增量补丁秒级升级！）"
 }

@@ -313,20 +313,22 @@ def _extract_comp_profile(catalog, comp, *, scan=None, bridge_academy=False):
             core_traits.add(tname)
             all_traits.add(tname)
 
-    # Missing core items & components (deducting already-owned items/components from live scan when provided)
+    # Missing core items & components (deducting already-owned equipped + bench items/components from live scan)
     recipes = reference(catalog).get("recipes") or catalog.pack.get("recipes", {})
     held_finished = Counter()
-    for iid in ((scan or {}).get("inventory_finished_items") or []):
-        if iid:
-            held_finished[base_item_id(iid)] += 1
+    for key in ("equipped_items", "bench_equipped_items", "inventory_items", "inventory_finished_items", "manual_owned_items"):
+        for iid in ((scan or {}).get(key) or []):
+            if iid and "Component_" not in str(iid):
+                held_finished[base_item_id(iid)] += 1
     held_parts = Counter({
         k: v for k, v in ((scan or {}).get("inventory_components") or {}).items()
         if isinstance(v, int) and v > 0
     })
     wanted_items = set()
     wanted_parts = Counter()
+    primary_wanted_parts = Counter()
     rem_finished = Counter(held_finished)
-    for b in builds[:2]:
+    for b_idx, b in enumerate(builds[:2]):
         for iid in (b.get("items") or [])[:3]:
             if not iid or "Component_" in iid:
                 continue
@@ -338,7 +340,10 @@ def _extract_comp_profile(catalog, comp, *, scan=None, bridge_academy=False):
             rec = recipes.get(bid) or []
             if len(rec) == 2:
                 wanted_parts.update(rec)
+                if b_idx == 0:
+                    primary_wanted_parts.update(rec)
     missing_parts = {p for p, c in (wanted_parts - held_parts).items() if c > 0}
+    primary_missing_parts = {p for p, c in (primary_wanted_parts - held_parts).items() if c > 0}
 
     return {
         "id": str(comp.get("id") or ""),
@@ -354,6 +359,7 @@ def _extract_comp_profile(catalog, comp, *, scan=None, bridge_academy=False):
         "damage_profile": _infer_damage_profile(catalog, comp),
         "wanted_items": wanted_items,
         "missing_parts": missing_parts,
+        "primary_missing_parts": primary_missing_parts,
         "preferred": preferred,
         "required": required,
         "bridged": bridged,
@@ -382,7 +388,10 @@ def _analyze_augment(catalog, augment_id):
     entry = catalog.entities.get("augments", {}).get(augment_id) or {}
     name = entry.get("name") or catalog.name(augment_id)
     desc = _strip_html(entry.get("description") or "")
-    tags = _augment_tags(catalog, augment_id)
+    tags = set(_augment_tags(catalog, augment_id))
+    # Backfill missing tags for untagged combat duo augments (e.g. DA_19_HundredPercentChanceOfSlay)
+    if not tags and any(w in desc for w in ("攻击速度", "法术强度", "攻击力", "护盾", "治疗", "伤害", "每次攻击", "暴击")):
+        tags.add("combat")
     brackets = [b.strip() for b in re.findall(r"【([^】]+)】", desc) if b.strip()]
 
     # 1. Detect linked S19 traits from brackets + title
@@ -465,18 +474,38 @@ def _analyze_augment(catalog, augment_id):
     )
     is_trait_specific = bool(linked_traits) and ("trait" in tags or is_emblem_or_tour or id_matched_trait)
 
-    # 2b. Distinguish immediate burst / high-cashflow econ augments (strong even at 4-2 with 0 prior econ)
+    # 2b. Distinguish immediate burst econ, duplicators, instant free rerolls, +1 team size crowns,
+    #     random-craft smiths, anti-3-star deals, and high-risk HP-drain/double-damage augments.
     im_gold = [int(m) for m in re.findall(r"(?:立刻|立即)?获得\s*(\d+)\s*金币", desc)]
     pr_gold = [int(m) for m in re.findall(r"每回合[^。；\n]{0,16}获得\s*(\d+)\s*金币", desc)]
     im_xp = [int(m) for m in re.findall(r"获得\s*(\d+)\s*经验", desc)]
+    im_rolls = [int(m) for m in re.findall(r"(?:立刻|立即)?获得\s*(\d+)\s*次免费(?:商店)?刷新", desc)]
+    val_units = [int(m) for m in re.findall(r"价值\s*(\d+)\s*金币的", desc)]
+    forbids_3star = ("不能再将弈子升至3星" in desc) or (augment_id == "DA_DuplicatorDeal")
+    has_duplicator = ("复制器" in desc) and not forbids_3star
+    dup_count = sum(int(m) for m in re.findall(r"(\d+)\s*个【(?:次级|微型)?英雄复制器】", desc))
+    if has_duplicator and dup_count == 0:
+        dup_count = 1
+    is_instant_reroll = bool(im_rolls and max(im_rolls) >= 8)
+    is_team_size = any(w in desc for w in ("最大队伍规模", "金铲铲冠冕", "金锅铲冠冕"))
+    is_hp_risk = any(w in desc for w in ("2倍的玩家伤害", "双倍伤害", "消耗玩家生命值", "生命值来购买"))
+    is_random_craft = bool(re.search(r"由【[^】]+】合成的随机成装", desc))
     is_burst_econ = bool(
-        "econ" in tags
-        and (
-            (im_gold and max(im_gold) >= 18)
-            or (pr_gold and max(pr_gold) >= 5)
-            or (im_xp and max(im_xp) >= 20)
-            or any(k in name for k in ("摇钱树", "投资++", "投资+", "对冲基金", "四喜临门", "扩展包++"))
+        (
+            "econ" in tags
+            and (
+                (im_gold and max(im_gold) >= 18)
+                or (pr_gold and max(pr_gold) >= 5)
+                or (im_xp and max(im_xp) >= 20)
+                or (val_units and max(val_units) >= 16)
+                or is_instant_reroll
+                or has_duplicator
+                or forbids_3star
+                or any(k in name for k in ("摇钱树", "投资++", "投资+", "对冲基金", "四喜临门", "扩展包++", "扩展包+"))
+            )
         )
+        or has_duplicator
+        or is_instant_reroll
     )
 
     # 3. Damage bias (AD vs AP) — only when clearly one-sided
@@ -493,7 +522,10 @@ def _analyze_augment(catalog, augment_id):
     # 4. Pace bias (low-cost reroll vs fast 8/9 leveling)
     has_reroll = any(w in combined for w in _REROLL_AUG_WORDS)
     has_fast = any(w in combined for w in _FAST_LEVEL_AUG_WORDS)
-    if has_reroll and not has_fast:
+    if forbids_3star:
+        # e.g. DA_DuplicatorDeal ("3 Champion Duplicators, cannot star up to 3★"): Fast 8/9 god-tier, NEVER reroll!
+        pace_bias = "fast_level"
+    elif has_reroll and not has_fast:
         pace_bias = "reroll"
     elif has_fast and not has_reroll:
         pace_bias = "fast_level"
@@ -513,6 +545,13 @@ def _analyze_augment(catalog, augment_id):
         "damage_bias": damage_bias,
         "pace_bias": pace_bias,
         "is_burst_econ": is_burst_econ,
+        "has_duplicator": has_duplicator,
+        "dup_count": dup_count,
+        "forbids_3star": forbids_3star,
+        "is_instant_reroll": is_instant_reroll,
+        "is_team_size": is_team_size,
+        "is_hp_risk": is_hp_risk,
+        "is_random_craft": is_random_craft,
     }
 
 
@@ -716,7 +755,16 @@ def score_augment_for_comp(
         # 3. Pace / archetype synergy (Reroll vs Fast 8/9)
         pace = profile["pace"]
         if pace in ("low_reroll", "mid_reroll"):
-            if feat["pace_bias"] == "reroll":
+            if feat.get("forbids_3star"):
+                delta -= 1.45
+                reasons.append("⚠ 禁止将弈子升至 3 星，与赌狗追三路线完全冲突")
+                short_notes.insert(0, "⚠禁升3星·赌狗勿拿")
+            elif feat.get("has_duplicator"):
+                dup_boost = 0.80 if (feat.get("dup_count", 1) >= 2) else 0.55
+                delta += dup_boost
+                reasons.append("★ 复制器直冲三星核心：当回合即可转化为三星质变战力")
+                short_notes.append("复制器追三质变")
+            elif feat["pace_bias"] == "reroll":
                 delta += 0.55
                 reasons.append("契合赌狗节奏：加速追出三星核心")
                 short_notes.append("契合赌狗追三")
@@ -727,7 +775,11 @@ def score_augment_for_comp(
         elif pace in ("fast8", "fast9"):
             cur_hp_early = scan.get("hp") if isinstance(scan, dict) else None
             low_hp_early = bool(isinstance(cur_hp_early, int) and 1 <= cur_hp_early <= 35 and stage in ("3-2", "4-2"))
-            if (feat["pace_bias"] == "fast_level" or (pure_econ and stage in ("2-1", "3-2", None))) and not (
+            if feat.get("forbids_3star"):
+                delta += 0.85
+                reasons.append("★ 3个大复制器直追二星四/五费核心，高费运营绝配（无需追三无副作用）")
+                short_notes.append("大复制器追二星高费")
+            elif (feat["pace_bias"] == "fast_level" or (pure_econ and stage in ("2-1", "3-2", None))) and not (
                 low_hp_early and pure_econ and not feat.get("is_burst_econ")
             ):
                 if pace == "fast9":
@@ -776,10 +828,21 @@ def score_augment_for_comp(
             else:
                 hit_parts = [pid for pid in feat["granted_parts"] if pid in profile["missing_parts"]]
                 if hit_parts:
-                    delta += 0.25
                     pnm = catalog.name(hit_parts[0])
-                    reasons.append(f"直接补齐核心散件「{pnm}」")
-                    short_notes.append(f"补散件「{pnm}」")
+                    if feat.get("is_random_craft"):
+                        primary_hit = any(pid in (profile.get("primary_missing_parts") or set()) for pid in hit_parts)
+                        if primary_hit:
+                            delta += 0.15
+                            reasons.append(f"随机「{pnm}」系成装，有机会补主C缺件")
+                            short_notes.append(f"随机{pnm}系成装")
+                        else:
+                            delta += 0.05
+                            reasons.append(f"随机「{pnm}」系成装（偏补副C/功能装）")
+                            short_notes.append(f"补副C随机{pnm}装")
+                    else:
+                        delta += 0.25
+                        reasons.append(f"直接补齐核心散件「{pnm}」")
+                        short_notes.append(f"补散件「{pnm}」")
         hit_units = [uid for uid in feat["granted_units"] if uid in profile["unit_ids"]]
         if hit_units and not feat["is_trait_specific"]:
             delta += 0.20
@@ -810,12 +873,24 @@ def score_augment_for_comp(
     # 6. Stage, HP & owned-augment Econ vs Combat balance (applies both locked and unlocked!)
     cur_hp = scan.get("hp") if isinstance(scan, dict) else None
     low_hp_emergency = bool(isinstance(cur_hp, int) and 1 <= cur_hp <= 35 and stage in ("3-2", "4-2"))
-    is_econ_or_xp = bool(pure_econ or feat.get("pace_bias") == "fast_level" or ("econ" in tags and "combat" not in tags))
+    is_immediate_power_econ = bool(feat.get("has_duplicator") or feat.get("is_instant_reroll") or feat.get("forbids_3star"))
+    is_econ_or_xp = bool(
+        (pure_econ or feat.get("pace_bias") == "fast_level" or ("econ" in tags and "combat" not in tags))
+        and not feat.get("is_team_size")
+    )
     if low_hp_emergency:
-        if "combat" in tags or "items" in tags:
+        if feat.get("is_hp_risk"):
+            delta -= 0.85
+            reasons.append(f"⚠️ 血量告急(HP {cur_hp})：高风险双倍扣血/卖血类海克斯极易暴毙，强烈慎拿")
+            short_notes.insert(0, "⚠残血慎拿·易暴毙")
+        elif "combat" in tags or "items" in tags or feat.get("is_team_size"):
             delta += 0.55
-            reasons.append(f"🩸 血量告急(HP {cur_hp})：优先即战力/成装锁血苟分")
+            reasons.append(f"🩸 血量告急(HP {cur_hp})：优先即战力/成装/人口锁血苟分")
             short_notes.insert(0, "残血·优先即战力")
+        elif is_immediate_power_econ:
+            delta += 0.25
+            reasons.append(f"🩸 血量告急(HP {cur_hp})：复制器/立刻免费刷新可当回合 D 出星级锁血")
+            short_notes.insert(0, "残血·当回合追星锁血")
         elif pure_econ and not feat.get("is_burst_econ"):
             delta -= 0.75
             reasons.append(f"⚠️ 血量告急(HP {cur_hp})：慎拿慢热型经济，避免来不及兑现直接出局")
@@ -838,20 +913,37 @@ def score_augment_for_comp(
         for aid in (owned_augments or ()):
             otags = _augment_tags(catalog, aid)
             ofeat = _analyze_augment(catalog, aid)
-            if ("econ" in otags and "combat" not in otags) or ofeat.get("pace_bias") == "fast_level":
+            # Crown / +1 team size augments (e.g. DA_Royalties) grant immediate board power, not pure passive econ!
+            if ofeat.get("is_team_size"):
+                owned_combat += 1
+            elif ("econ" in otags and "combat" not in otags) or ofeat.get("pace_bias") == "fast_level":
                 owned_econ += 1
             elif "combat" in otags:
                 owned_combat += 1
         cur_lv = scan.get("level") if isinstance(scan, dict) else None
         comp_pace = profile.get("pace") if profile else None
         if stage == "4-2":
-            if "combat" in tags:
-                delta += 0.30
-                reasons.append("4-2 决战阶段优先补即战力")
-                if not short_notes:
-                    short_notes.append("4-2 战力补强")
+            if "combat" in tags or feat.get("is_team_size"):
+                if not (low_hp_emergency and feat.get("is_hp_risk")):
+                    delta += 0.30
+                    reasons.append("4-2 决战阶段优先补即战力/人口上限")
+                    if not short_notes:
+                        short_notes.append("4-2 战力补强")
             elif pure_econ and not low_hp_emergency:
-                if owned_econ == 0 and (feat.get("is_burst_econ") or feat.get("pace_bias") == "fast_level") and (
+                if is_immediate_power_econ:
+                    # Duplicators & instant 8+ free rerolls convert immediately into 2★/3★ combat power at 4-2!
+                    if feat.get("has_duplicator") and comp_pace in ("low_reroll", "mid_reroll"):
+                        delta += 0.25
+                        reasons.append("4-2 复制器可当回合直接追出三星锁血，不属于慢热经济")
+                        short_notes.append("4-2 复制器即时质变")
+                    elif feat.get("forbids_3star") and comp_pace in ("fast8", "fast9"):
+                        delta += 0.25
+                        reasons.append("4-2 大复制器立刻捏出二星四/五费，即战力拉满")
+                    elif feat.get("is_instant_reroll"):
+                        delta += 0.15
+                        reasons.append("4-2 立刻大量免费刷新可直接补齐核心二/三星")
+                        short_notes.append("4-2 立刻D牌质变")
+                elif owned_econ == 0 and (feat.get("is_burst_econ") or feat.get("pace_bias") == "fast_level") and (
                     comp_pace in ("fast8", "fast9") or (isinstance(cur_lv, int) and cur_lv <= 7)
                 ):
                     delta += 0.65 if comp_pace == "fast9" else 0.45
@@ -870,11 +962,11 @@ def score_augment_for_comp(
                     reasons.append("4-2 阶段纯经济类收益偏晚")
                     short_notes.append("4-2 纯经济偏晚")
         if owned_econ >= 1:
-            if pure_econ:
+            if pure_econ and not is_immediate_power_econ:
                 delta -= 0.55
                 reasons.append("已拿过经济海克斯，避免连续经济导致中后期战力不足")
                 short_notes.append("已有经济·慎叠")
-            elif "combat" in tags:
+            elif ("combat" in tags or feat.get("is_team_size")) and not (low_hp_emergency and feat.get("is_hp_risk")):
                 delta += 0.30
                 reasons.append("已有经济海克斯，本轮补战力更均衡")
                 if not short_notes:

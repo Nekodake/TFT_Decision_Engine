@@ -1803,6 +1803,60 @@ class MatchAuditRegressionTests(unittest.TestCase):
         pl_c5 = build_overlay_payload(scan_c5, self.catalog, target_comp=draven["id"], source="metatft")
         self.assertIn("成装五选一", pl_c5.get("hud_badge") or "")
 
+    def test_v131_augment_duplicator_forbids3star_hp_risk_random_craft_and_equipped_deduction(self):
+        qiya = next(c for c in self.catalog.pack["comps"] if "奇亚娜" in c.get("name", "") and "非主流" in c.get("name", ""))
+        jinx = next(c for c in self.catalog.pack["comps"] if "金克丝" in c.get("name", "") and "离子火花" in c.get("name", ""))
+
+        # 1) Match 16 4-2: HeroicGrabBag++ (2 duplicators + 14g) decisively beats Staffsmith for Qiyana reroll!
+        scan16 = {
+            "stage": "4-2", "level": 6, "gold": 49, "hp": 62,
+            "traits": [],
+            "equipped_items": [
+                "DA_EdgeOfNight", "DA_Radiant_HandOfJustice", "DA_Deathblade",
+                "DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Evenshroud",
+            ],
+            "inventory_items": [], "inventory_components": {}, "recap_units": [], "shop_units": [],
+        }
+        r1 = compare_augments(
+            self.catalog,
+            ["DA_PlotArmor", "DA_Staffsmith", "DA_HeroicGrabBagPlusPlus"],
+            stage="4-2",
+            target=qiya["id"],
+            scan=scan16,
+            owned_augments=["DA_Renegade19_HighRolling", "DA_RadiantRelic"],
+        )
+        by_id1 = {c["id"]: c for c in r1["choices"]}
+        self.assertEqual(r1["best"]["id"], "DA_HeroicGrabBagPlusPlus")
+        self.assertGreater(by_id1["DA_HeroicGrabBagPlusPlus"]["score"], by_id1["DA_Staffsmith"]["score"] + 0.5)
+        self.assertEqual(by_id1["DA_HeroicGrabBagPlusPlus"].get("fit_tag"), "极配阵容")
+
+        # 2) DA_DuplicatorDeal (forbids 3-star) is heavily penalized for reroll comps and boosted for Fast 9!
+        r_rr = compare_augments(self.catalog, ["DA_DuplicatorDeal", "DA_HeroicGrabBagPlusPlus"], stage="4-2", target=qiya["id"])
+        dd_rr = next(c for c in r_rr["choices"] if c["id"] == "DA_DuplicatorDeal")
+        self.assertEqual(dd_rr.get("fit_tag"), "与阵不搭")
+        self.assertTrue(any("3 星" in msg or "3星" in msg for msg in dd_rr.get("reasons") or ()))
+
+        r_f9 = compare_augments(self.catalog, ["DA_DuplicatorDeal", "DA_HeroicGrabBagPlusPlus"], stage="4-2", target=jinx["id"])
+        dd_f9 = next(c for c in r_f9["choices"] if c["id"] == "DA_DuplicatorDeal")
+        self.assertEqual(dd_f9.get("fit_tag"), "极配阵容")
+        self.assertGreater(dd_f9["score"], dd_rr["score"] + 1.5)
+
+        # 3) Low HP (HP=22): CursedCrown (2x player damage) is warned/penalized, while instant 16-reroll CommerceCore shines!
+        r_low = compare_augments(
+            self.catalog,
+            ["DA_CursedCrown", "DA_CommerceCore", "DA_PlotArmor"],
+            stage="4-2",
+            target=qiya["id"],
+            scan=dict(scan16, hp=22),
+        )
+        by_low = {c["id"]: c for c in r_low["choices"]}
+        self.assertEqual(by_low["DA_CursedCrown"].get("fit_tag"), "与阵不搭")
+        self.assertGreater(by_low["DA_CommerceCore"]["score"], by_low["DA_CursedCrown"]["score"] + 2.0)
+
+        # 4) Untagged duo combat augment backfilled with 'combat', and Crown team-size detected on DA_Royalties
+        self.assertIn("combat", _analyze_augment(self.catalog, "DA_19_HundredPercentChanceOfSlay")["tags"])
+        self.assertTrue(_analyze_augment(self.catalog, "DA_Royalties")["is_team_size"])
+
 
 if __name__ == "__main__":
     unittest.main()
