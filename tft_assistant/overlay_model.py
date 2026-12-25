@@ -3903,6 +3903,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         sig = ("augments", hud_badge, target_line, tuple((it["id"], it["name"], it["tags"], it["fit_summary"], it.get("recommended_comps_line"), it["is_owned"]) for it in items))
         return {
             "mode": "augments",
+            "comp_id": active_target_id,
             "hud_badge": hud_badge,
             "target_line": target_line,
             "items": items,
@@ -3990,6 +3991,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         )
         return {
             "mode": "artifacts",
+            "comp_id": active_target_id,
             "armory_kind": armory_kind,
             "hud_badge": hud_badge,
             "target_line": target_line,

@@ -1,6 +1,6 @@
 """Scheme B Frosted Glass in-game overlay and non-activating hover/pinned detail popup."""
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPixmap
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout,
     QScrollArea, QVBoxLayout, QWidget,
@@ -22,6 +22,8 @@ from .widgets import (
 
 OVERLAY_TEXT_WIDTH = 320
 OVERLAY_RICH_WIDTH = 416
+COMPACT_ADVICE_WIDTH = 296
+COMPACT_ADVICE_SHORT_BODY_HEIGHT = 132
 DETAIL_POPUP_WIDTH = 404
 
 
@@ -62,6 +64,13 @@ def _clear_layout(layout):
 def _screen_rect_for(widget):
     screen = QApplication.screenAt(widget.pos()) or QApplication.primaryScreen()
     return screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
+
+
+def _compact_screen_rect_for(widget, point=None):
+    """Compact in-game panels may cover the taskbar reserve while the game is fullscreen."""
+    pos = widget.frameGeometry().center() if point is None else point
+    screen = QApplication.screenAt(pos) or widget.screen() or QApplication.primaryScreen()
+    return screen.geometry() if screen else QRect(0, 0, 1920, 1080)
 
 
 def _default_overlay_pos(sr: QRect) -> tuple[int, int]:
@@ -906,6 +915,11 @@ class QtAdviceOverlay(QWidget):
         self._active_detail = None
         self._hovered_card = None
         self._drag_offset = None
+        self._compact_comp_id = None
+        self._compact_origin = None
+        self._compact_was_pinned = False
+        self._compact_short = False
+        self._restore_full_pos = None
 
         self.icon_cache = QtIconCache()
 
@@ -977,6 +991,29 @@ class QtAdviceOverlay(QWidget):
         header.addWidget(self.close_btn)
         self.shell_layout.addWidget(self.header_widget)
 
+        self.compact_header = QWidget()
+        compact_header_layout = QHBoxLayout(self.compact_header)
+        compact_header_layout.setContentsMargins(2, 0, 0, 0)
+        compact_header_layout.setSpacing(5)
+        compact_label = QLabel("实时建议")
+        compact_label.setFont(qfont(10, True))
+        compact_label.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        compact_header_layout.addWidget(compact_label)
+        self.compact_stage = QLabel("")
+        self.compact_stage.setFont(qfont(9, True))
+        self.compact_stage.setWordWrap(True)
+        self.compact_stage.setStyleSheet(f"color: {FG_HEX};")
+        compact_header_layout.addWidget(self.compact_stage, 1)
+        self.compact_height_btn = _mini_btn("矮窗", self._toggle_compact_height,
+            tooltip="降低窗口高度，保留全部建议并允许滚动；再次点击恢复高度")
+        compact_header_layout.addWidget(self.compact_height_btn)
+        self.compact_restore_btn = _mini_btn("恢复", self._leave_compact_advice,
+            tooltip="恢复原完整锁阵布局（不会解锁）")
+        compact_header_layout.addWidget(self.compact_restore_btn)
+        compact_header_layout.addWidget(_mini_btn("×", on_close))
+        self.compact_header.hide()
+        self.shell_layout.addWidget(self.compact_header)
+
         self.divider = QFrame()
         self.divider.setFixedHeight(1)
         self.divider.setStyleSheet("background-color: rgba(229, 197, 122, 0.20);")
@@ -988,11 +1025,24 @@ class QtAdviceOverlay(QWidget):
         self.shell_layout.addWidget(self.plain_label)
 
         self.structured_container = QWidget()
+        self.structured_container.setObjectName("tdeAdviceBody")
+        self.structured_container.setStyleSheet("QWidget#tdeAdviceBody { background: transparent; }")
+        self._reset_advice_body_background()
         self.structured_layout = QVBoxLayout(self.structured_container)
         self.structured_layout.setContentsMargins(0, 2, 0, 0)
         self.structured_layout.setSpacing(6)
         self.structured_container.hide()
         self.shell_layout.addWidget(self.structured_container)
+        self.compact_scroll = QScrollArea()
+        self.compact_scroll.setWidgetResizable(True)
+        self.compact_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.compact_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.compact_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.compact_scroll.setObjectName("tdeCompactAdviceScroll")
+        self.compact_scroll.setStyleSheet("QScrollArea#tdeCompactAdviceScroll { background: transparent; border: none; }")
+        self.compact_scroll.viewport().setAutoFillBackground(False)
+        self.compact_scroll.hide()
+        self.shell_layout.addWidget(self.compact_scroll)
 
         self._hover_timer = QTimer(self)
         self._hover_timer.setSingleShot(True)
@@ -1063,13 +1113,16 @@ class QtAdviceOverlay(QWidget):
         self.on_reset_initial()
 
     def _save_prefs(self):
-        self.prefs["x"] = max(0, self.x())
-        self.prefs["y"] = max(0, self.y())
+        pos = self._compact_origin if self._compact_comp_id is not None else self.pos()
+        self.prefs["x"] = max(0, pos.x())
+        self.prefs["y"] = max(0, pos.y())
         self.prefs["opacity"] = self.opacity
         self.prefs["collapsed"] = self.collapsed
         save_overlay_prefs(self.prefs)
 
     def reset_position(self):
+        if self._compact_comp_id is not None:
+            self._leave_compact_advice(restore_pinned=False)
         self.collapsed = False
         self.collapse_btn.setText("—")
         def_x, def_y = _default_overlay_pos(_screen_rect_for(self))
@@ -1086,7 +1139,8 @@ class QtAdviceOverlay(QWidget):
         self._save_prefs()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.header_widget.geometry().contains(event.position().toPoint()):
+        header = self.compact_header if self._compact_comp_id is not None else self.header_widget
+        if event.button() == Qt.MouseButton.LeftButton and header.rect().contains(header.mapFromGlobal(event.globalPosition().toPoint())):
             if not self.detail_pinned:
                 self._hide_popup_now()
             self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
@@ -1097,7 +1151,12 @@ class QtAdviceOverlay(QWidget):
     def mouseMoveEvent(self, event):
         if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
             pos = event.globalPosition().toPoint() - self._drag_offset
-            self.move(max(0, pos.x()), max(0, pos.y()))
+            if self._compact_comp_id is not None:
+                sr = _compact_screen_rect_for(self, event.globalPosition().toPoint())
+                self.move(max(sr.left(), min(pos.x(), sr.right() - self.width() + 1)),
+                          max(sr.top(), min(pos.y(), sr.bottom() - self.height() + 1)))
+            else:
+                self.move(max(0, pos.x()), max(0, pos.y()))
             if self.detail_pinned and self.detail_popup.visible and self._active_detail:
                 self.detail_popup.show_for(None, self, self._active_detail, self._catalog, pinned=True)
             event.accept()
@@ -1113,7 +1172,12 @@ class QtAdviceOverlay(QWidget):
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
-        if self.header_widget.geometry().contains(event.position().toPoint()):
+        if self._compact_comp_id is not None:
+            if self.compact_header.rect().contains(self.compact_header.mapFromGlobal(event.globalPosition().toPoint())):
+                self._leave_compact_advice()
+                event.accept()
+                return
+        elif self.header_widget.geometry().contains(event.position().toPoint()):
             self.toggle_collapsed()
             event.accept()
             return
@@ -1158,6 +1222,9 @@ class QtAdviceOverlay(QWidget):
             self.detail_popup.hide_popup()
 
     def toggle_collapsed(self):
+        if self._compact_comp_id is not None:
+            self._leave_compact_advice()
+            return
         self.collapsed = not self.collapsed
         self.collapse_btn.setText("▾" if self.collapsed else "—")
         self._save_prefs()
@@ -1167,11 +1234,76 @@ class QtAdviceOverlay(QWidget):
         if self.minimumWidth() != width or self.maximumWidth() != width:
             self.setFixedWidth(width)
 
+    def _reset_advice_body_background(self, body=None):
+        # QScrollArea.setWidget() enables autoFillBackground. Keep the body
+        # transparent over the upstream glass shell, including newly built pages.
+        body = self.structured_container if body is None else body
+        body.setObjectName("tdeAdviceBody")
+        body.setStyleSheet("QWidget#tdeAdviceBody { background: transparent; }")
+        body.setAutoFillBackground(False)
+        palette = body.palette()
+        palette.setColor(QPalette.ColorRole.Window, QColor(BG_HEX))
+        body.setPalette(palette)
+
+    def _enter_compact_advice(self):
+        payload = self._last_payload or {}
+        if (self._compact_comp_id is not None or payload.get("mode") not in ("locked", "augments", "artifacts") or
+                not payload.get("comp_id")):
+            return
+        self._compact_origin = QPoint(self.pos())
+        sr = _compact_screen_rect_for(self)
+        self._compact_was_pinned = self.detail_pinned
+        self.detail_pinned = False
+        self._sync_pin_button()
+        self._hide_popup_now()
+        self._pending_hover = None
+        self._compact_comp_id = payload["comp_id"]
+        # update_structured prepares a new page off-tree and swaps it into
+        # the scroll area atomically. Never detach the visible old body here.
+        self.structured_signature = None
+        self.update_structured(payload, self.visible, self._catalog)
+        self._fit_height()
+        self.move(max(sr.left(), sr.right() - self.width() + 1),
+                  max(sr.top(), sr.bottom() - self.height() + 1))
+
+    def _toggle_compact_height(self):
+        if self._compact_comp_id is None:
+            return
+        self._compact_short = not self._compact_short
+        self.compact_height_btn.setText("加高" if self._compact_short else "矮窗")
+        self.compact_height_btn.setProperty("active", "true" if self._compact_short else "false")
+        self.compact_height_btn.style().unpolish(self.compact_height_btn)
+        self.compact_height_btn.style().polish(self.compact_height_btn)
+        self._fit_height()
+
+    def _leave_compact_advice(self, *, redraw=True, restore_pinned=True):
+        if self._compact_comp_id is None:
+            return
+        original_pos = self._compact_origin
+        was_pinned = self._compact_was_pinned
+        self._compact_comp_id = None
+        self._compact_origin = None
+        self._compact_was_pinned = False
+        self.structured_signature = None
+        # The new full page will be installed in the shell by the same atomic
+        # swap. Plain/unlocked transitions consume the restore position too.
+        self._restore_full_pos = original_pos
+        if redraw and self._last_payload:
+            self.update_structured(self._last_payload, self.visible, self._catalog)
+        if redraw and restore_pinned and was_pinned:
+            self.detail_pinned = True
+            self._sync_pin_button()
+            payload = self._last_payload or {}
+            detail = payload.get("detail") or payload.get("default_detail")
+            if detail and self.visible:
+                self._active_detail = detail
+                self.detail_popup.show_for(None, self, detail, self._catalog, pinned=True)
+
     def _fit_height(self, *, allow_shrink: bool = True):
         """Resize the frameless overlay atomically to its exact settled height without upward collapse."""
         try:
             root_lay = self.layout()
-            if self.collapsed:
+            if self.collapsed and self._compact_comp_id is None:
                 self.shell_layout.invalidate()
                 self.shell_layout.activate()
                 if root_lay is not None:
@@ -1188,6 +1320,41 @@ class QtAdviceOverlay(QWidget):
                     self.resize(target_w, hint_h)
                 return
 
+            compact = self._compact_comp_id is not None
+            if compact:
+                # A scrollable body keeps the restore control visible even with long hints.
+                sr = _compact_screen_rect_for(self)
+                body_w = COMPACT_ADVICE_WIDTH - 20
+                self.structured_container.setMinimumWidth(0)
+                self.structured_container.setMaximumWidth(body_w)
+                self.structured_layout.invalidate()
+                _show_layout_widgets(self.structured_layout)
+                self.structured_layout.activate()
+                hfw = self.structured_layout.totalHeightForWidth(body_w) if self.structured_layout.hasHeightForWidth() else -1
+                height = max(hfw, self.structured_layout.sizeHint().height())
+                max_body = max(60, sr.height() - self.compact_header.sizeHint().height() - 70)
+                if self._compact_short:
+                    max_body = min(max_body, COMPACT_ADVICE_SHORT_BODY_HEIGHT)
+                if height > max_body:
+                    body_w -= self.compact_scroll.verticalScrollBar().sizeHint().width()
+                    hfw = self.structured_layout.totalHeightForWidth(body_w) if self.structured_layout.hasHeightForWidth() else -1
+                    height = max(hfw, self.structured_layout.sizeHint().height())
+                scroll_h = max(40, min(height + 4, max_body))
+                if not allow_shrink:
+                    scroll_h = max(self.compact_scroll.height(), scroll_h)
+                self.compact_scroll.setFixedHeight(scroll_h)
+                self.shell_layout.invalidate()
+                self.shell_layout.activate()
+                if root_lay is not None:
+                    root_lay.invalidate()
+                    root_lay.activate()
+                bottom = self.y() + self.height()
+                self.setMinimumHeight(0)
+                self.setMaximumHeight(16777215)
+                self.resize(COMPACT_ADVICE_WIDTH, root_lay.sizeHint().height())
+                self.move(max(sr.left(), min(self.x(), sr.right() - self.width() + 1)),
+                          max(sr.top(), min(bottom - self.height(), sr.bottom() - self.height() + 1)))
+                return
             target_w = OVERLAY_RICH_WIDTH if self.structured_mode else OVERLAY_TEXT_WIDTH
             body_w = max(200, target_w - 20)
             if self.structured_mode:
@@ -1229,6 +1396,21 @@ class QtAdviceOverlay(QWidget):
             pass
 
     def _apply_collapse_layout(self):
+        if self._compact_comp_id is not None:
+            self.header_widget.hide()
+            self.compact_header.show()
+            self.compact_stage.setText((self._last_payload or {}).get("hud_badge", ""))
+            self.divider.show()
+            self.plain_label.hide()
+            self.structured_container.show()
+            self.compact_scroll.show()
+            self._ensure_fixed_width(COMPACT_ADVICE_WIDTH)
+            self._fit_height(allow_shrink=True)
+            QTimer.singleShot(0, lambda: self._fit_height(allow_shrink=False))
+            return
+        self.compact_header.hide()
+        self.compact_scroll.hide()
+        self.header_widget.show()
         if self.collapsed:
             self.divider.hide()
             self.plain_label.hide()
@@ -1262,8 +1444,13 @@ class QtAdviceOverlay(QWidget):
             self._fit_height(allow_shrink=True)
             # Only grow (never shrink upward) if async font metrics add a few pixels on next tick.
             QTimer.singleShot(0, lambda: self._fit_height(allow_shrink=False))
+        if self._restore_full_pos is not None:
+            self.move(self._restore_full_pos)
+            self._restore_full_pos = None
 
     def _card_hover(self, card, detail, entered):
+        if self._compact_comp_id is not None:
+            return
         if entered:
             self._hide_timer.stop()
             self._hovered_card = card
@@ -1274,7 +1461,7 @@ class QtAdviceOverlay(QWidget):
             self._schedule_hide_popup()
 
     def _fire_hover_popup(self):
-        if not self._pending_hover or not self.visible:
+        if self._compact_comp_id is not None or not self._pending_hover or not self.visible:
             return
         card, detail = self._pending_hover
         if not self.detail_pinned and self._hovered_card is not card:
@@ -1330,6 +1517,7 @@ class QtAdviceOverlay(QWidget):
             debug.record("overlay.shown" if show else "overlay.hidden")
 
     def update(self, text, show):
+        self._leave_compact_advice(redraw=False, restore_pinned=False)
         self._last_payload = None
         self._default_detail = None
         self._active_detail = None
@@ -1452,59 +1640,61 @@ class QtAdviceOverlay(QWidget):
         cl.setContentsMargins(10, 8, 10, 9)
         cl.setSpacing(6)
 
-        top = QHBoxLayout()
-        top.setSpacing(5)
-        nm = QLabel("★ " + payload["name"])
-        nm.setFont(qfont(10, True))
-        nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
-        top.addWidget(nm, 1)
-        if payload.get("pace_badge"):
-            top.addWidget(pill_badge(payload["pace_badge"]))
-        if self.on_toggle_list:
-            top.addWidget(_mini_btn("看推荐", lambda: self.on_toggle_list(True)))
-        if self.on_lock_comp:
-            top.addWidget(_mini_btn("解锁", lambda: self._handle_lock_comp(None)))
-        cl.addLayout(top)
+        compact = self._compact_comp_id is not None
+        if not compact:
+            top = QHBoxLayout()
+            top.setSpacing(5)
+            nm = QLabel("★ " + payload["name"])
+            nm.setFont(qfont(10, True))
+            nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+            top.addWidget(nm, 1)
+            if payload.get("pace_badge"):
+                top.addWidget(pill_badge(payload["pace_badge"]))
+            if self.on_toggle_list:
+                top.addWidget(_mini_btn("看推荐", lambda: self.on_toggle_list(True)))
+            if self.on_lock_comp:
+                top.addWidget(_mini_btn("解锁", lambda: self._handle_lock_comp(None)))
+            cl.addLayout(top)
 
-        roster = payload.get("roster") or []
-        has_board = bool(payload.get("has_board_evidence"))
-        in_combat = bool(payload.get("in_combat"))
-        if roster:
-            grid = QGridLayout()
-            grid.setHorizontalSpacing(5)
-            grid.setVerticalSpacing(5)
-            for idx, unit in enumerate(roster[:10]):
-                r, c = divmod(idx, 5)
-                in_shop = bool(unit.get("in_shop"))
-                owned = bool(unit.get("owned"))
-                # Only dim unowned roster portraits during preparation phase, never during combat.
-                dim = has_board and (not in_combat) and not owned and not in_shop
-                uid_cur = unit.get("id")
-                is_three = bool(unit.get("is_three_star"))
-                click_cb = (
-                    (lambda u=uid_cur, t=is_three: self.on_toggle_unit_star(u, t))
-                    if (self.on_toggle_unit_star and uid_cur) else None
-                )
-                grid.addWidget(
-                    ChampionPortrait(
-                        unit, self.icon_cache, size=40,
-                        is_star=is_three,
-                        stars=int(unit.get("stars") or 0),
-                        owned=owned, in_shop=in_shop, dim=dim, show_name=True,
-                        on_click=click_cb,
-                    ),
-                    r, c, Qt.AlignmentFlag.AlignCenter,
-                )
-            cl.addLayout(grid)
+            roster = payload.get("roster") or []
+            has_board = bool(payload.get("has_board_evidence"))
+            in_combat = bool(payload.get("in_combat"))
+            if roster:
+                grid = QGridLayout()
+                grid.setHorizontalSpacing(5)
+                grid.setVerticalSpacing(5)
+                for idx, unit in enumerate(roster[:10]):
+                    r, c = divmod(idx, 5)
+                    in_shop = bool(unit.get("in_shop"))
+                    owned = bool(unit.get("owned"))
+                    # Only dim unowned roster portraits during preparation phase, never during combat.
+                    dim = has_board and (not in_combat) and not owned and not in_shop
+                    uid_cur = unit.get("id")
+                    is_three = bool(unit.get("is_three_star"))
+                    click_cb = (
+                        (lambda u=uid_cur, t=is_three: self.on_toggle_unit_star(u, t))
+                        if (self.on_toggle_unit_star and uid_cur) else None
+                    )
+                    grid.addWidget(
+                        ChampionPortrait(
+                            unit, self.icon_cache, size=40,
+                            is_star=is_three,
+                            stars=int(unit.get("stars") or 0),
+                            owned=owned, in_shop=in_shop, dim=dim, show_name=True,
+                            on_click=click_cb,
+                        ),
+                        r, c, Qt.AlignmentFlag.AlignCenter,
+                    )
+                cl.addLayout(grid)
 
-        if payload.get("roster_progress_line"):
-            pr = QLabel(payload["roster_progress_line"])
-            pr.setWordWrap(True)
-            pr.setStyleSheet(
-                f"color: {FG_SOFT_HEX}; background: rgba(255, 255, 255, 0.04); "
-                "border-radius: 6px; padding: 3px 7px; font-size: 10.5px; font-weight: 600;"
-            )
-            cl.addWidget(pr)
+            if payload.get("roster_progress_line"):
+                pr = QLabel(payload["roster_progress_line"])
+                pr.setWordWrap(True)
+                pr.setStyleSheet(
+                    f"color: {FG_SOFT_HEX}; background: rgba(255, 255, 255, 0.04); "
+                    "border-radius: 6px; padding: 3px 7px; font-size: 10.5px; font-weight: 600;"
+                )
+                cl.addWidget(pr)
         if payload.get("unlock_line"):
             ul = QLabel("🔒 " + payload["unlock_line"])
             ul.setWordWrap(True)
@@ -1535,6 +1725,7 @@ class QtAdviceOverlay(QWidget):
 
         if payload.get("shop_line"):
             lbl = QLabel("● " + payload["shop_line"])
+            lbl.setWordWrap(True)
             lbl.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 7px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
             cl.addWidget(lbl)
         if payload.get("idle_item_line"):
@@ -1567,6 +1758,7 @@ class QtAdviceOverlay(QWidget):
             cl.addWidget(cc)
         if payload.get("carousel_line"):
             lbl = QLabel(payload["carousel_line"])
+            lbl.setWordWrap(True)
             lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
             cl.addWidget(lbl)
         if payload.get("reforge_line"):
@@ -1612,7 +1804,14 @@ class QtAdviceOverlay(QWidget):
             cl.addWidget(lbl)
 
         detail = payload.get("detail")
-        if detail:
+        if compact and cl.count() == 0:
+            waiting = QLabel("暂无即时建议")
+            waiting.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+            cl.addWidget(waiting)
+        if not compact and payload.get("comp_id"):
+            cl.addWidget(_mini_btn("精简建议", self._enter_compact_advice,
+                tooltip="只看当前已有装备、选秀、运营、节奏等建议，隐藏阵容名称和棋子列表"))
+        if detail and not compact:
             card.hovered.connect(lambda entered, c=card, d=detail: self._card_hover(c, d, entered))
             card.clicked.connect(lambda c=card, d=detail: self._card_hover(c, d, True))
         self.structured_layout.addWidget(card)
@@ -1633,16 +1832,26 @@ class QtAdviceOverlay(QWidget):
         nm = QLabel(item["name"])
         nm.setFont(qfont(10, True))
         nm.setStyleSheet(f"color: {FG_HEX};")
+        if self._compact_comp_id is not None:
+            nm.setWordWrap(True)
         top.addWidget(nm, 1)
-        if fit_tone == "good":
-            top.addWidget(pill_badge(item["tags"], color=SUCCESS_HEX, bg="rgba(72,199,142,0.16)", border="rgba(72,199,142,0.42)"))
-        elif fit_tone == "warn":
-            top.addWidget(pill_badge(item["tags"], color="#FF9B8A", bg="rgba(255,107,107,0.16)", border="rgba(255,107,107,0.42)"))
-        elif fit_tone == "gold":
-            top.addWidget(pill_badge(item["tags"], color=GOLD_BRIGHT_HEX, bg="rgba(229,197,122,0.22)", border="rgba(229,197,122,0.55)"))
+        if self._compact_comp_id is not None:
+            cl.addLayout(top)
+            badge_text = QLabel(item["tags"])
+            badge_text.setWordWrap(True)
+            color = SUCCESS_HEX if fit_tone == "good" else ("#FF9B8A" if fit_tone == "warn" else GOLD_BRIGHT_HEX)
+            badge_text.setStyleSheet(f"color: {color}; font-size: 10px; font-weight: 600;")
+            cl.addWidget(badge_text)
         else:
-            top.addWidget(pill_badge(item["tags"]))
-        cl.addLayout(top)
+            if fit_tone == "good":
+                top.addWidget(pill_badge(item["tags"], color=SUCCESS_HEX, bg="rgba(72,199,142,0.16)", border="rgba(72,199,142,0.42)"))
+            elif fit_tone == "warn":
+                top.addWidget(pill_badge(item["tags"], color="#FF9B8A", bg="rgba(255,107,107,0.16)", border="rgba(255,107,107,0.42)"))
+            elif fit_tone == "gold":
+                top.addWidget(pill_badge(item["tags"], color=GOLD_BRIGHT_HEX, bg="rgba(229,197,122,0.22)", border="rgba(229,197,122,0.55)"))
+            else:
+                top.addWidget(pill_badge(item["tags"]))
+            cl.addLayout(top)
         if item.get("fit_summary"):
             fs = QLabel(item["fit_summary"])
             fs.setWordWrap(True)
@@ -1660,6 +1869,7 @@ class QtAdviceOverlay(QWidget):
             cl.addWidget(rc)
         if item.get("unlocks") and not item.get("recommended_comps_line"):
             ul = QLabel(item["unlocks"])
+            ul.setWordWrap(True)
             ul.setStyleSheet(f"color: {WARN_HEX}; font-size: 10px; font-weight: 700;")
             cl.addWidget(ul)
         detail = item.get("detail")
@@ -1694,16 +1904,26 @@ class QtAdviceOverlay(QWidget):
         nm = QLabel(item["name"])
         nm.setFont(qfont(10, True))
         nm.setStyleSheet(f"color: {FG_HEX};")
+        if self._compact_comp_id is not None:
+            nm.setWordWrap(True)
         top.addWidget(nm, 1)
-        if fit_tone == "gold":
-            top.addWidget(pill_badge(item["tags"], color=GOLD_BRIGHT_HEX, bg="rgba(229,197,122,0.22)", border="rgba(229,197,122,0.55)"))
-        elif fit_tone == "good":
-            top.addWidget(pill_badge(item["tags"], color=SUCCESS_HEX, bg="rgba(72,199,142,0.16)", border="rgba(72,199,142,0.42)"))
-        elif fit_tone == "warn":
-            top.addWidget(pill_badge(item["tags"], color="#FF9B8A", bg="rgba(255,107,107,0.16)", border="rgba(255,107,107,0.42)"))
+        if self._compact_comp_id is not None:
+            col.addLayout(top)
+            badge_text = QLabel(item["tags"])
+            badge_text.setWordWrap(True)
+            color = SUCCESS_HEX if fit_tone == "good" else ("#FF9B8A" if fit_tone == "warn" else GOLD_BRIGHT_HEX)
+            badge_text.setStyleSheet(f"color: {color}; font-size: 10px; font-weight: 600;")
+            col.addWidget(badge_text)
         else:
-            top.addWidget(pill_badge(item["tags"]))
-        col.addLayout(top)
+            if fit_tone == "gold":
+                top.addWidget(pill_badge(item["tags"], color=GOLD_BRIGHT_HEX, bg="rgba(229,197,122,0.22)", border="rgba(229,197,122,0.55)"))
+            elif fit_tone == "good":
+                top.addWidget(pill_badge(item["tags"], color=SUCCESS_HEX, bg="rgba(72,199,142,0.16)", border="rgba(72,199,142,0.42)"))
+            elif fit_tone == "warn":
+                top.addWidget(pill_badge(item["tags"], color="#FF9B8A", bg="rgba(255,107,107,0.16)", border="rgba(255,107,107,0.42)"))
+            else:
+                top.addWidget(pill_badge(item["tags"]))
+            col.addLayout(top)
         if item.get("summary"):
             sm = QLabel(item["summary"])
             sm.setWordWrap(True)
@@ -1723,10 +1943,10 @@ class QtAdviceOverlay(QWidget):
             card.hovered.connect(lambda entered, c=card, d=detail: self._card_hover(c, d, entered))
         self.structured_layout.addWidget(card)
 
-    def _add_owned_augments_row(self, payload):
+    def _add_pending_augment_choices(self, payload, *, compact=False):
         pending = payload.get("pending_aug_pick") or []
         if pending and self.on_pick_augment:
-            prow = QHBoxLayout()
+            prow = QVBoxLayout() if compact else QHBoxLayout()
             prow.setSpacing(4)
             pl = QLabel("刚选了？")
             pl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 10px; font-weight: 700;")
@@ -1739,9 +1959,13 @@ class QtAdviceOverlay(QWidget):
                     tooltip="轻点补记本轮所选海克斯",
                 ))
             if self.on_dismiss_pending_aug:
-                prow.addWidget(_mini_btn("×", self.on_dismiss_pending_aug, tooltip="忽略"))
-            prow.addStretch(1)
+                prow.addWidget(_mini_btn("忽略" if compact else "×", self.on_dismiss_pending_aug, tooltip="忽略"))
+            if not compact:
+                prow.addStretch(1)
             self.structured_layout.addLayout(prow)
+
+    def _add_owned_augments_row(self, payload):
+        self._add_pending_augment_choices(payload)
         chips = payload.get("owned_augment_chips") or []
         if not chips:
             if payload.get("owned_aug_line"):
@@ -1859,7 +2083,14 @@ class QtAdviceOverlay(QWidget):
 
     def update_structured(self, payload, show, catalog=None):
         self._catalog = catalog
+        previous_payload = self._last_payload or {}
         self._last_payload = payload
+        # Preserve the user's display choice across existing selection/confirmation
+        # screens belonging to the same lock. Unlock/change target still clears it.
+        if self._compact_comp_id is not None and (
+                payload.get("mode") not in ("locked", "augments", "artifacts") or
+                payload.get("comp_id") != self._compact_comp_id):
+            self._leave_compact_advice(redraw=False, restore_pinned=False)
         self._default_detail = payload.get("default_detail")
         self.icon_cache.sync(catalog)
         self.structured_mode = True
@@ -1880,7 +2111,12 @@ class QtAdviceOverlay(QWidget):
             # NEVER has an empty 0-height intermediate state that collapses upward on Windows DWM!
             old_container = self.structured_container
             new_container = QWidget()
-            new_container.setFixedWidth(max(200, OVERLAY_RICH_WIDTH - 20))
+            self._reset_advice_body_background(new_container)
+            compact = self._compact_comp_id is not None
+            if compact:
+                new_container.setMaximumWidth(COMPACT_ADVICE_WIDTH - 20)
+            else:
+                new_container.setFixedWidth(max(200, OVERLAY_RICH_WIDTH - 20))
             new_layout = QVBoxLayout(new_container)
             new_layout.setContentsMargins(0, 2, 0, 0)
             new_layout.setSpacing(6)
@@ -1888,30 +2124,51 @@ class QtAdviceOverlay(QWidget):
 
             mode = payload.get("mode", "comps")
             if mode == "augments":
-                aug_bar = QHBoxLayout()
+                aug_bar = QVBoxLayout() if compact else QHBoxLayout()
                 aug_bar.setSpacing(6)
                 tl = QLabel(payload.get("target_line") or "海克斯三选一推荐")
+                if compact:
+                    tl.setWordWrap(True)
                 tl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
-                aug_bar.addWidget(tl, 1)
+                aug_bar.addWidget(tl, 0 if compact else 1)
+                if payload.get("comp_id") and not compact:
+                    aug_bar.addWidget(_mini_btn("精简建议", self._enter_compact_advice))
                 if self.on_exit_augment:
                     aug_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出海克斯界面，回到当前盘面阵容推荐"))
                 self.structured_layout.addLayout(aug_bar)
                 for idx, item in enumerate(payload.get("items", [])[:3], 1):
                     self._add_augment_card(item, idx)
             elif mode == "artifacts":
-                art_bar = QHBoxLayout()
+                art_bar = QVBoxLayout() if compact else QHBoxLayout()
                 art_bar.setSpacing(6)
                 tl = QLabel(payload.get("target_line") or "装备锻造器推荐")
+                if compact:
+                    tl.setWordWrap(True)
                 tl.setStyleSheet("color: #FFD18A; font-size: 11px; font-weight: 700;")
-                art_bar.addWidget(tl, 1)
+                art_bar.addWidget(tl, 0 if compact else 1)
+                if payload.get("comp_id") and not compact:
+                    art_bar.addWidget(_mini_btn("精简建议", self._enter_compact_advice))
                 if self.on_exit_augment:
                     art_bar.addWidget(_mini_btn("← 返回阵容", self.on_exit_augment, active=True, tooltip="退出装备选择界面，回到当前盘面阵容推荐"))
                 self.structured_layout.addLayout(art_bar)
                 for idx, item in enumerate(payload.get("items", [])[:5], 1):
                     self._add_artifact_card(item, idx)
             elif mode == "locked":
+                if compact:
+                    self._add_pending_augment_choices(payload, compact=True)
                 self._add_locked_card(payload)
-                self._add_owned_augments_row(payload)
+                if compact:
+                    line = payload.get("owned_aug_line")
+                    if not line:
+                        chips = payload.get("owned_augment_chips") or []
+                        line = "已选：" + " · ".join(c["name"] for c in chips) if chips else ""
+                    if line:
+                        summary = QLabel(line)
+                        summary.setWordWrap(True)
+                        summary.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                        self.structured_layout.addWidget(summary)
+                else:
+                    self._add_owned_augments_row(payload)
             else:
                 if payload.get("has_target") and self.on_toggle_list:
                     bar = QHBoxLayout()
@@ -2028,7 +2285,7 @@ class QtAdviceOverlay(QWidget):
                     sh.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
                     self.structured_layout.addWidget(sh)
                 self._add_owned_augments_row(payload)
-            if payload.get("footer"):
+            if payload.get("footer") and not compact:
                 ft = QLabel(payload["footer"])
                 ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
                 self.structured_layout.addWidget(ft)
@@ -2040,11 +2297,23 @@ class QtAdviceOverlay(QWidget):
 
             self.setUpdatesEnabled(False)
             try:
+                # A scroll area owns its widget and would delete it on setWidget.
+                # Detach the old body explicitly and swap only while updates
+                # are disabled, preserving upstream's off-tree build semantics.
+                scroll_value = self.compact_scroll.verticalScrollBar().value()
                 old_idx = self.shell_layout.indexOf(old_container)
-                if old_idx >= 0:
-                    self.shell_layout.insertWidget(old_idx, new_container)
+                if self.compact_scroll.widget() is old_container:
+                    self.compact_scroll.takeWidget()
+                if compact:
+                    if old_idx >= 0:
+                        self.shell_layout.removeWidget(old_container)
+                    self.compact_scroll.setWidget(new_container)
                 else:
-                    self.shell_layout.addWidget(new_container)
+                    insert_idx = old_idx if old_idx >= 0 else self.shell_layout.indexOf(self.compact_scroll)
+                    self.shell_layout.insertWidget(insert_idx, new_container)
+                # Reparenting can change the inherited palette in either mode.
+                new_container.ensurePolished()
+                self._reset_advice_body_background(new_container)
                 self.structured_container = new_container
                 if old_container is not None:
                     old_container.hide()
@@ -2059,6 +2328,12 @@ class QtAdviceOverlay(QWidget):
                     elif not self.detail_pinned:
                         self._hide_popup_now()
                 self._apply_collapse_layout()
+                if compact:
+                    reset_scroll = (
+                        mode != previous_payload.get("mode") or
+                        bool(payload.get("pending_aug_pick")) != bool(previous_payload.get("pending_aug_pick"))
+                    )
+                    self.compact_scroll.verticalScrollBar().setValue(0 if reset_scroll else scroll_value)
             finally:
                 self.setUpdatesEnabled(True)
         self._set_visible(show)
