@@ -14,8 +14,8 @@
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "f6e472ed31d59067",
-    "size": 9021681,
-    "sha256": "60b464b68242ccec03dda4deaca07a58bd97f339f6ac2f974b82a88ec2f90987",
+    "size": 9023831,
+    "sha256": "fd07e2768ec524d125eb02a78f05ed7a5cd1bdafd7f12b5f45e8439d339dde40",
     "download_urls": [
       "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.5/TDE_Patch.zip"
     ]
