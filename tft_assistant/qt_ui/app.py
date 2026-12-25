@@ -202,6 +202,8 @@ class QtApp(QMainWindow):
         self.shop_scan_results = queue.Queue()
         self.aug_reroll_busy = False
         self.aug_reroll_results = queue.Queue()
+        self.armory_scan_busy = False
+        self.armory_scan_results = queue.Queue()
         self._last_shop_fingerprint = None
         self._last_shop_activity_ts = 0.0
         self._last_armory_trigger_ts = 0.0
@@ -1457,11 +1459,75 @@ class QtApp(QMainWindow):
                         self.last_board_scan["augment_readings"] = list(res.get("augment_readings") or [])
                         self.last_board_scan["aug_raw"] = dict(res.get("aug_raw") or {})
                     self.last_board_scan_time = time.monotonic()
+                    self.last_direction_sig = None
                     cat = self.ranking_catalog or self.catalog
                     debug.record(
                         "augment.reroll_fast_scan",
                         elapsed_ms=res.get("elapsed_ms", 0.0),
                         choices=[cat.name(c) if (c and cat) else None for c in new_choices],
+                    )
+                    self.update_overlay()
+        except queue.Empty:
+            pass
+
+    def _trigger_armory_fast_scan(self):
+        """Ultra-fast (<20ms) anvil/armory-only detector when shop disappears into a 3-5 choice armory."""
+        if self.closed or self.armory_scan_busy or not self.auto_board_scan:
+            return
+        scanner = self.board_scanner
+        if scanner is None or not hasattr(scanner, "scan_armory_only"):
+            self._trigger_armory_scan()
+            return
+        idx = self.window_picker.currentIndex()
+        win_obj = self.windows[idx] if 0 <= idx < len(self.windows) else None
+        if not win_obj or not capture.is_foreground(win_obj):
+            return
+        self.armory_scan_busy = True
+        generation = self.capture_generation
+        context = contextvars.copy_context()
+
+        def run():
+            try:
+                img, _ = capture.capture_window(win_obj)
+                if img is None:
+                    self.armory_scan_results.put((None, generation, "no_frame"))
+                    return
+                res = scanner.scan_armory_only(img)
+                self.armory_scan_results.put((res, generation, None))
+            except Exception as err:
+                self.armory_scan_results.put((None, generation, str(err)))
+
+        threading.Thread(target=lambda: context.run(run), name="armory.fast_scan", daemon=True).start()
+
+    def drain_armory_scan(self):
+        try:
+            while True:
+                res, generation, error = self.armory_scan_results.get_nowait()
+                self.armory_scan_busy = False
+                if generation != self.capture_generation or self.closed or error or not isinstance(res, dict):
+                    continue
+                ac = list(res.get("armory_choices") or [])
+                if len(ac) < 2:
+                    continue
+                if self.last_board_scan is None:
+                    continue
+                if self.last_board_scan.get("augment_choices"):
+                    continue
+                # Guard against race where normal 5-card shop already returned before the fast scan finished.
+                if sum(1 for u in (self.last_board_scan.get("shop_units") or ()) if u) >= 3:
+                    continue
+                prev_ac = list(self.last_board_scan.get("armory_choices") or [])
+                if ac != prev_ac or res.get("armory_kind") != self.last_board_scan.get("armory_kind"):
+                    self.last_board_scan["armory_choices"] = ac
+                    self.last_board_scan["armory_kind"] = res.get("armory_kind")
+                    self.last_board_scan["artifact_choices"] = list(res.get("artifact_choices") or [])
+                    self.last_board_scan_time = time.monotonic()
+                    self.last_direction_sig = None
+                    debug.record(
+                        "armory.fast_detected",
+                        kind=res.get("armory_kind"),
+                        choices=ac,
+                        elapsed_ms=res.get("elapsed_ms", 0.0),
                     )
                     self.update_overlay()
         except queue.Empty:
@@ -1491,9 +1557,10 @@ class QtApp(QMainWindow):
             if not user.GetCursorPos(ctypes.byref(pt)):
                 return
             async_state = int(user.GetAsyncKeyState(0x01))
-            # Check ONLY bit 0x8000 (currently pressed down right now); never use bit 0x0001 which latches
-            # earlier clicks (e.g. reroll button clicks) and falsely locks onto a hovered card!
+            # Check ONLY bit 0x8000 (currently pressed down right now) for card picks so earlier clicks
+            # never falsely lock onto a hovered card; bit 0x0001 is safe to use ONLY on the reroll button row.
             lbtn_pressed = bool(async_state & 0x8000)
+            lbtn_edge = bool(async_state & 0x0001)
             if self._cursor_inside_own_overlay(pt.x, pt.y):
                 return
             rect = wintypes.RECT()
@@ -1518,10 +1585,11 @@ class QtApp(QMainWindow):
         now = time.monotonic()
         # Reroll button row below the 3 cards (ry ~ 0.70..0.87): clicking here triggers instant augment-only fast re-scan, never a pick.
         if 0.70 < ry <= 0.87 and 0.13 <= rx <= 0.87:
-            if lbtn_pressed and (now - float(session.get("last_reroll_click_ts") or 0.0)) > 0.55:
+            if (lbtn_pressed or lbtn_edge) and (now - float(session.get("last_reroll_click_ts") or 0.0)) > 0.45:
                 session["last_reroll_click_ts"] = now
-                QTimer.singleShot(360, lambda ts=now: self._trigger_augment_reroll_fast_scan(ts))
-                QTimer.singleShot(780, lambda ts=now: self._trigger_augment_reroll_fast_scan(ts))
+                QTimer.singleShot(320, lambda ts=now: self._trigger_augment_reroll_fast_scan(ts))
+                QTimer.singleShot(750, lambda ts=now: self._trigger_augment_reroll_fast_scan(ts))
+                QTimer.singleShot(1250, lambda ts=now: self._trigger_augment_reroll_fast_scan(ts))
             return
         # Exclude top/bottom HUD chrome outside the 3 augment card bodies.
         if not (0.18 <= ry <= 0.72):
@@ -2090,7 +2158,7 @@ class QtApp(QMainWindow):
             if not is_new_sess:
                 prev_choices = list(self._active_aug_session.get("choices") or [])
                 last_rr = float(self._active_aug_session.get("last_reroll_click_ts") or 0.0)
-                if len(prev_choices) == len(choices) and (time.monotonic() - last_rr) > 3.0:
+                if len(prev_choices) == len(choices) and (time.monotonic() - last_rr) > 4.0:
                     merged_choices = []
                     for prev_c, cur_c in zip(prev_choices, choices):
                         merged_choices.append(cur_c or prev_c)
@@ -2693,6 +2761,7 @@ class QtApp(QMainWindow):
 
         self.drain_shop_scan()
         self.drain_aug_reroll_scan()
+        self.drain_armory_scan()
         self.drain_comp_updates()
         self.drain_asset_sync()
         self.drain_release_check()
@@ -2740,6 +2809,10 @@ class QtApp(QMainWindow):
             )
             if existing_fam_idx is not None:
                 old_id = self.owned_augments[existing_fam_idx]
+                # Never let same-icon pillar matching (e.g. Pandora's Items I/II/III share identical icon!)
+                # overwrite a tier already confirmed via live modal OCR unless the new tier was also in the modal.
+                if old_id in self._recent_modal_choices and not in_recent_modal:
+                    continue
                 self.owned_augments[existing_fam_idx] = aid
                 debug.record("augment.pillar_tier_corrected", old=old_id, new=aid)
                 changed = True
@@ -2912,13 +2985,13 @@ class QtApp(QMainWindow):
                     )
                     raw_sig = tuple(str(t or "").strip() for t in (shop_raw or ()))
                     prev_raw_sig = getattr(self, "_last_armory_raw_sig", None)
-                    from_shop = prev_real_count >= 2 and (cjk_labels >= 2 or non_empty_raw >= 2)
+                    from_shop = prev_real_count >= 2
                     from_augment_modal = prev_real_count == 0 and cjk_labels >= 2 and raw_sig != prev_raw_sig
                     now_ts = time.monotonic()
-                    if (from_shop or from_augment_modal) and (now_ts - self._last_armory_trigger_ts) >= 1.8:
+                    if (from_shop or from_augment_modal) and (now_ts - self._last_armory_trigger_ts) >= 1.2:
                         self._last_armory_trigger_ts = now_ts
                         self._last_armory_raw_sig = raw_sig
-                        QTimer.singleShot(150, self._trigger_armory_scan)
+                        QTimer.singleShot(120, self._trigger_armory_fast_scan)
                 self._track_stage1_shop_purchases(self.last_board_scan.get("stage"), shop_units)
                 prev_bought = dict(getattr(self, "match_bought_counts", None) or {})
                 stars_changed = self._track_match_shop_purchases(shop_units, shop_upgrade_ready)

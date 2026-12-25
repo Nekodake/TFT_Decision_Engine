@@ -1004,7 +1004,7 @@ class QtAdviceOverlay(QWidget):
         compact_header_layout.addWidget(compact_label)
         self.compact_stage = QLabel("")
         self.compact_stage.setFont(qfont(9, True))
-        self.compact_stage.setWordWrap(True)
+        self.compact_stage.setWordWrap(False)
         self.compact_stage.setStyleSheet(f"color: {FG_HEX};")
         compact_header_layout.addWidget(self.compact_stage, 1)
         self.compact_height_btn = _mini_btn("矮窗", self._toggle_compact_height,
@@ -1403,11 +1403,33 @@ class QtAdviceOverlay(QWidget):
         except RuntimeError:
             pass
 
+    @staticmethod
+    def _compact_stage_label(badge: str) -> str:
+        s = str(badge or "").strip()
+        for long_prefix, short_prefix in (
+            ("神器三选一 · ", "神器 "),
+            ("神器四选一 · ", "神器 "),
+            ("神器五选一 · ", "神器 "),
+            ("光明五选一 · ", "光明 "),
+            ("光明四选一 · ", "光明 "),
+            ("光明三选一 · ", "光明 "),
+            ("成装四选一 · ", "成装 "),
+            ("成装五选一 · ", "成装 "),
+            ("成装三选一 · ", "成装 "),
+            ("散件四选一 · ", "散件 "),
+            ("散件三选一 · ", "散件 "),
+            ("纹章四选一 · ", "纹章 "),
+            ("纹章三选一 · ", "纹章 "),
+        ):
+            if s.startswith(long_prefix):
+                return short_prefix + s[len(long_prefix):]
+        return s.replace(" · ", " ")
+
     def _apply_collapse_layout(self):
         if self._compact_comp_id is not None:
             self.header_widget.hide()
             self.compact_header.show()
-            self.compact_stage.setText((self._last_payload or {}).get("hud_badge", ""))
+            self.compact_stage.setText(self._compact_stage_label((self._last_payload or {}).get("hud_badge", "")))
             self.divider.show()
             self.plain_label.hide()
             self.structured_container.show()

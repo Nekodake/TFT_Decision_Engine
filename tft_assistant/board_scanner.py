@@ -287,10 +287,21 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
 
     match_quality: 3 = exact punctuation/tier match, 2 = normalized catalog.resolve, 1 = fuzzy match.
     """
-    if not text or (score or 0) < 0.65:
-        return None, 0
-    raw = str(text).strip().translate(_AUG_ROMAN_MAP)
+    raw = str(text or "").strip().translate(_AUG_ROMAN_MAP)
     if not raw:
+        return None, 0
+    aug_entities = catalog.entities.get("augments") or {}
+    # RapidOCR frequently confuses horizontal-stroke Chinese numerals in "一二二三" (e.g. "二一一三" at ~0.58 conf).
+    compact_raw = re.sub(r"\s+", "", raw)
+    if (
+        len(compact_raw) == 4
+        and all(ch in "一二三" for ch in compact_raw)
+        and compact_raw.endswith("三")
+        and (score or 0) >= 0.45
+        and "DA_OneTwosThree" in aug_entities
+    ):
+        return "DA_OneTwosThree", 2
+    if (score or 0) < 0.65:
         return None, 0
 
     # Build candidate variants preserving tier suffixes (II/III/+/！) before stripping punctuation.
@@ -302,8 +313,6 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
             exact_candidates.append(s)
     if not exact_candidates:
         return None, 0
-
-    aug_entities = catalog.entities.get("augments") or {}
     # 0a. Dynamic pure-gold cashout augment cards (e.g. "获得21金币", "获得28金币")
     for cand_txt in exact_candidates:
         m_gold = re.fullmatch(r"(?:立刻|立即)?获得\s*(\d{1,3})\s*金币", cand_txt)
@@ -924,6 +933,21 @@ class FastBoardScanner:
             "augment_choices": augment_choices,
             "augment_readings": augment_readings,
             "aug_raw": aug_raw,
+            "elapsed_ms": round((perf_counter() - started) * 1000, 1),
+        }
+
+    def scan_armory_only(self, image):
+        """Ultra-fast (<20ms) bottom-bar Armory/Anvil detector (Component / Completed / Artifact / Radiant / Emblem)."""
+        started = perf_counter()
+        if self.anvil is None or image is None:
+            return {"armory_kind": None, "armory_choices": [], "artifact_choices": [], "elapsed_ms": 0.0}
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        anvil_res = self.anvil.read(image)
+        return {
+            "armory_kind": anvil_res.get("armory_kind"),
+            "armory_choices": list(anvil_res.get("armory_choices") or []),
+            "artifact_choices": list(anvil_res.get("artifact_choices") or []),
             "elapsed_ms": round((perf_counter() - started) * 1000, 1),
         }
 

@@ -1051,9 +1051,15 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
         # Gwen Scissors / Salvage Bin OR early/mid anti-hoarding tempo slams:
         # - With Gwen's Scissor Salvager or Salvage Bin, slamming completed items has ZERO sunk cost
         #   because they can be cleanly disassembled back into components -> encourage slamming at >=2 components!
+        # - With Pandora's Items (I/II/III), bench components intentionally wait to roll into BiS ->
+        #   suppress anti-hoarding slam nagging while healthy (low-HP survival above still overrides).
         # - Otherwise, trigger anti-hoarding tempo slams when holding >=4 raw components with no BiS craftable.
+        has_pandoras_items = any(
+            str(a or "").startswith("DA_PandorasItems")
+            for a in (list(owned_augments or ()) + list((scan or {}).get("pillar_augments") or ()))
+        )
         slam_threshold = 2 if salvage_mode else 4
-        if not craftable_now and all_parts.total() >= slam_threshold and parts.total() >= 1:
+        if not craftable_now and all_parts.total() >= slam_threshold and parts.total() >= 1 and (salvage_mode or not has_pandoras_items):
             comp_alt_ids = set().union(*role_alt_pool.values()) if role_alt_pool else set()
             alt_hits: list[str] = []
             for fid in _TEMPO_FLEX_ORDER:

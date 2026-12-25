@@ -2333,6 +2333,73 @@ class MatchAuditRegressionTests(unittest.TestCase):
         finally:
             set_language(orig_lang, persist=False)
 
+    def test_v143_match_audit_six_fixes(self):
+        from tft_assistant.board_directions import BoardScanStabilizer
+        from tft_assistant.board_scanner import _resolve_augment_ocr_detailed
+        from tft_assistant.qt_ui.overlay import QtAdviceOverlay
+
+        # 1) RapidOCR Chinese numeral confusion '二一一三' (~0.58 conf) resolves to 一二二三
+        aid, q = _resolve_augment_ocr_detailed("二一一三", 0.58, self.catalog)
+        self.assertEqual(aid, "DA_OneTwosThree")
+        self.assertGreaterEqual(q, 2)
+
+        # 2) Pillar icon matching must NOT overwrite modal-confirmed silver Pandora's Items I with prismatic III
+        dummy = QtApp.__new__(QtApp)
+        dummy.owned_augments = ["DA_PandorasItemsI"]
+        dummy._recent_modal_choices = {"DA_CaretakersAlly", "DA_PandorasItemsI", "DA_OneTwosThree"}
+        dummy._user_removed_augments = set()
+        dummy._pillar_confirm_votes = {}
+        dummy._last_auto_aug_round = None
+        dummy._pending_aug_pick = None
+        dummy.state = type("S", (), {"augments": ["DA_PandorasItemsI"]})()
+        dummy._save_active_match_state = lambda: None
+        dummy.last_direction_sig = ("sig",)
+        dummy._sync_pillar_augments(["DA_PandorasItemsIII"], self.catalog, in_combat=False)
+        dummy._sync_pillar_augments(["DA_PandorasItemsIII"], self.catalog, in_combat=False)
+        self.assertEqual(dummy.owned_augments, ["DA_PandorasItemsI"])
+
+        # 3) Pandora's Items suppresses healthy anti-hoarding '合过渡保血' nagging, while low HP still warns
+        scan_hoard = {
+            "stage": "4-6", "level": 8, "gold": 20, "hp": 72,
+            "traits": [{"id": "DA_Pentakill19", "name": "五杀乐队", "count": 5, "active": True}],
+            "equipped_items": ["DA_EdgeOfNight", "DA_GargoyleStoneplate", "DA_Bloodthirster"],
+            "inventory_items": ["DA_Component_BFSword", "DA_Component_GiantsBelt", "DA_Component_NeedlesslyLargeRod", "DA_Component_RecurveBow"],
+            "inventory_components": {
+                "DA_Component_BFSword": 1, "DA_Component_GiantsBelt": 1,
+                "DA_Component_NeedlesslyLargeRod": 1, "DA_Component_RecurveBow": 1,
+            },
+            "shop_units": [None] * 5, "recap_units": [],
+        }
+        p_pandora = build_overlay_payload(
+            scan_hoard, self.catalog, target_comp="431001", owned_augments=["DA_PandorasItemsI"],
+        )
+        self.assertNotIn("合过渡保血", str(p_pandora.get("slam_line") or ""))
+        p_low_hp = build_overlay_payload(
+            {**scan_hoard, "hp": 22}, self.catalog, target_comp="431001", owned_augments=["DA_PandorasItemsI"],
+        )
+        self.assertIn("残血锁血", str(p_low_hp.get("craft_caution_line") or "") + str(p_low_hp.get("pacing_hint") or ""))
+
+        # 4) BoardScanStabilizer immediately drops vanished worn Component_* on clean prep after crafting
+        stab = BoardScanStabilizer()
+        s1 = stab.stabilize({
+            "stage": "5-1", "level": 8, "gold": 51, "in_combat": False, "prep_confirmed": True,
+            "equipped_items": ["DA_EdgeOfNight", "DA_GargoyleStoneplate", "DA_Component_BFSword", "DA_Component_GiantsBelt"],
+            "inventory_items": [], "inventory_components": {}, "traits": [], "recap_units": [],
+        })
+        self.assertIn("DA_Component_BFSword", s1["equipped_items"])
+        s2 = stab.stabilize({
+            "stage": "5-1", "level": 8, "gold": 54, "in_combat": False, "prep_confirmed": True,
+            "equipped_items": ["DA_EdgeOfNight", "DA_GargoyleStoneplate", "DA_SteraksGage"],
+            "inventory_items": [], "inventory_components": {}, "traits": [], "recap_units": [],
+        })
+        self.assertNotIn("DA_Component_BFSword", s2["equipped_items"])
+        self.assertNotIn("DA_Component_GiantsBelt", s2["equipped_items"])
+
+        # 5) Compact header stage label stays single-line for armory modals
+        self.assertEqual(QtAdviceOverlay._compact_stage_label("神器三选一 · 3-2"), "神器 3-2")
+        self.assertEqual(QtAdviceOverlay._compact_stage_label("散件四选一 · 5-1"), "散件 5-1")
+        self.assertEqual(QtAdviceOverlay._compact_stage_label("海克斯 4-2"), "海克斯 4-2")
+
 
 if __name__ == "__main__":
     unittest.main()

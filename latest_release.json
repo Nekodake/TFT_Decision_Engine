@@ -1,15 +1,15 @@
 {
-  "version": "1.4.2",
-  "tag": "v1.4.2",
-  "name": "云顶决策助手 TDE v1.4.2",
+  "version": "1.4.3",
+  "tag": "v1.4.3",
+  "name": "云顶决策助手 TDE v1.4.3",
   "published_at": "2026-12-25",
   "size": 152291929,
   "sha256": "46d09000aadec523e718e327ab0e4cd3dd50fa606f0ebfd147a6743ace9ddfc8",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.2",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.3",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.2/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.3/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
@@ -17,8 +17,8 @@
     "size": 9101932,
     "sha256": "90b76dbfbb5bebcd4738fecfc552a4322a751eeaa814a8da4423b6c199f0c99d",
     "download_urls": [
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.2/TDE_Patch.zip"
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.3/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 「自定义推荐池」弹窗新增多维排序栏：支持吃鸡优先 / 前四优先 / 均名优先 / 按节奏分组（5/6/7级赌狗、速8、速9） / 已选置顶一键秒切，挑池更快更顺手。"
+  "notes": "1. 锻造器（散件/成装/神器/光明/纹章）全新 <90ms 极速快扫秒弹，彻底解决 5-1 散件四选一等锻造器响应慢的问题。\n2. 修复海克斯「一二二三」OCR 误识，并防止海克斯柱子把银色「潘朵拉的装备」误覆写为彩色 III。\n3. 强化海克斯重随点击捕捉与快扫响应；持有潘朵拉时健康血量不再催促合过渡装。\n4. 修复合出成装后穿戴散件残留提示，并优化精简模式锻造器标题单行排版。"
 }

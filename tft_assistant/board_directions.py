@@ -339,18 +339,27 @@ class BoardScanStabilizer:
             if saved_cnt > already:
                 merged_eq[item_id] += (saved_cnt - already)
         # Also carry forward any short-window equipped components (never re-add completed items now on the item bench,
-        # and never resurrect a consumed loose component right after a new completed item was crafted onto a unit!)
+        # and never resurrect vanished loose components once a new completed item was crafted or on a clean prep frame
+        # where board items are clearly visible and the worn component is no longer there!)
         if recent:
             for prev in recent[-2:]:
                 prev_eq = Counter(prev.get("equipped_items") or [])
                 prev_fin_total = sum(c for k, c in prev_eq.items() if k and "Component_" not in k)
                 cur_fin_total = sum(c for k, c in cur_eq.items() if k and "Component_" not in k)
-                crafted_new_finished = cur_fin_total > prev_fin_total
+                crafted_new_finished = (
+                    cur_fin_total > prev_fin_total
+                    or sum(len(s) for s in self._match_equipped.values()) > prev_fin_total
+                )
+                prev_comp_total = sum(c for k, c in prev_eq.items() if k and "Component_" in str(k))
+                cur_comp_total = sum(c for k, c in cur_eq.items() if k and "Component_" in str(k))
+                clean_prep_comp_cleared = bool(
+                    is_clean_prep and cur_finished_eq.total() >= 1 and cur_comp_total < prev_comp_total
+                )
                 if prev_eq.total() > cur_eq.total():
                     for item, cnt in prev_eq.items():
                         if cur_inv_finished.get(item, 0) > 0:
                             continue
-                        if crafted_new_finished and "Component_" in str(item):
+                        if (crafted_new_finished or clean_prep_comp_cleared) and "Component_" in str(item):
                             continue
                         if cnt > merged_eq[item]:
                             merged_eq[item] = cnt
