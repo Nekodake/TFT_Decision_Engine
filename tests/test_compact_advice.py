@@ -180,9 +180,10 @@ class CompactAdviceTests(unittest.TestCase):
         work_area = QRect(screen.x(), screen.y(), screen.width(), screen.height() - 40)
         with patch.object(ui, "_screen_rect_for", return_value=work_area):
             self.update(p)
+            full_pos = QPoint(o.pos())
             self.click("精简建议")
-            self.assertEqual(o.geometry().bottom(), screen.bottom())
-            self.assertGreater(o.geometry().bottom(), work_area.bottom())
+            # Compact advice stays in place at the overlay's current top-left position instead of snapping to bottom-right.
+            self.assertEqual(o.pos(), full_pos)
             o.move(screen.left(), screen.top() + 20)
             start = o.compact_header.mapToGlobal(QPoint(5, 5))
             local = o.mapFromGlobal(start)
@@ -312,6 +313,147 @@ class CompactAdviceTests(unittest.TestCase):
         self.assertIsNone(unlocked["comp_id"])
         self.assertEqual(len(locked["items"]), 2)
         self.assertEqual(len(unlocked["items"]), 2)
+
+    def test_hover_and_right_click_persistent_detail_popup(self):
+        o = self.overlay
+        d1 = {"kind": "comp", "name": "Comp One", "comp_id": "1", "key": ("comp", "1")}
+        d2 = {"kind": "comp", "name": "Comp Two", "comp_id": "2", "key": ("comp", "2")}
+        comps_payload = {
+            "mode": "comps",
+            "signature": ("comps", 1),
+            "default_detail": d1,
+            "items": [
+                {"id": "1", "name": "Comp One", "fit_pct": 85, "detail": d1},
+                {"id": "2", "name": "Comp Two", "fit_pct": 72, "detail": d2},
+            ],
+        }
+        self.update(comps_payload)
+        cards = [w for w in o.findChildren(GlassCard) if w.isVisible()]
+        self.assertEqual(len(cards), 2)
+
+        # 1) Hover still opens non-pinned detail popup
+        o._card_hover(cards[0], d1, True)
+        o._fire_hover_popup()
+        self.assertTrue(o.detail_popup.visible)
+        self.assertFalse(o.detail_pinned)
+        self.assertEqual(o._active_detail["key"], ("comp", "1"))
+
+        # 2) Right-click on card 1 pins detail for persistent display
+        QTest.mouseClick(cards[0], Qt.MouseButton.RightButton)
+        self.tick()
+        self.assertTrue(o.detail_pinned)
+        self.assertTrue(o.detail_popup.pinned)
+        self.assertTrue(o.detail_popup.visible)
+        self.assertEqual(o._active_detail["key"], ("comp", "1"))
+
+        # 3) Sweeping hover across card 2 while pinned must NOT steal pinned detail, and leave does not hide it
+        o._card_hover(cards[1], d2, True)
+        o._card_hover(cards[1], d2, False)
+        o._check_hide_popup()
+        self.assertTrue(o.detail_pinned)
+        self.assertTrue(o.detail_popup.visible)
+        self.assertEqual(o._active_detail["key"], ("comp", "1"))
+
+        # 4) Right-click on card 2 switches pinned detail to card 2
+        QTest.mouseClick(cards[1], Qt.MouseButton.RightButton)
+        self.tick()
+        self.assertTrue(o.detail_pinned)
+        self.assertTrue(o.detail_popup.visible)
+        self.assertEqual(o._active_detail["key"], ("comp", "2"))
+
+        # 5) Right-click on the same pinned card 2 toggles persistent display OFF
+        QTest.mouseClick(cards[1], Qt.MouseButton.RightButton)
+        self.tick()
+        self.assertFalse(o.detail_pinned)
+        self.assertFalse(o.detail_popup.visible)
+
+        # 6) Right-click on augment card pins detail WITHOUT selecting the augment
+        aug_detail = {"kind": "augment", "name": "Aug A", "augment_id": "augA", "key": ("aug", "augA")}
+        aug_payload = {
+            "mode": "augments",
+            "signature": ("aug", 1),
+            "items": [{"id": "augA", "name": "Aug A", "tags": "A", "detail": aug_detail}],
+            "default_detail": aug_detail,
+        }
+        self.update(aug_payload)
+        aug_cards = [w for w in o.findChildren(GlassCard) if w.isVisible()]
+        self.assertEqual(len(aug_cards), 1)
+        QTest.mouseClick(aug_cards[0], Qt.MouseButton.RightButton)
+        self.tick()
+        self.assertTrue(o.detail_pinned)
+        self.assertTrue(o.detail_popup.visible)
+        self.assertEqual(self.picks, [])
+
+        # 7) Right-click also works in compact locked mode and stays pinned on restore
+        self.update(locked_payload())
+        self.click("精简建议")
+        self.assertFalse(o.detail_pinned)
+        compact_cards = [w for w in o.findChildren(GlassCard) if w.isVisible()]
+        self.assertEqual(len(compact_cards), 1)
+        QTest.mouseClick(compact_cards[0], Qt.MouseButton.RightButton)
+        self.tick()
+        self.assertTrue(o.detail_pinned)
+        self.assertTrue(o.detail_popup.visible)
+        self.click("恢复")
+        self.assertTrue(o.detail_pinned)
+        self.assertTrue(o.detail_popup.visible)
+
+    def test_item_recipe_tooltip_hover_and_right_click_persistent_popup(self):
+        from tft_assistant.qt_ui.widgets import PinnedRecipeTooltip, bind_item_recipe_tooltip, format_item_recipe_tooltip
+        from PySide6.QtGui import QPixmap
+
+        toggled = []
+        pix = QPixmap(24, 24)
+        ic1 = ui._ToggleableItemIcon(pix, "IE", owned=False, on_toggle=lambda iid: toggled.append(iid))
+        ic2 = ui._ToggleableItemIcon(pix, "LW", owned=False, on_toggle=lambda iid: toggled.append(iid))
+        tip1 = format_item_recipe_tooltip(None, "无尽之刃", recipe="暴风大剑 + 拳套")
+        tip2 = format_item_recipe_tooltip(None, "最后的轻语", recipe="反曲之弓 + 拳套")
+        bind_item_recipe_tooltip(ic1, tip1)
+        bind_item_recipe_tooltip(ic2, tip2)
+        ic1.show()
+        ic2.show()
+        self.addCleanup(ic1.close)
+        self.addCleanup(ic2.close)
+        self.addCleanup(PinnedRecipeTooltip.hide_if_open)
+        self.tick()
+
+        # Hover tooltip is preserved with recipe text + right-click hint
+        self.assertIn("暴风大剑 + 拳套", ic1.toolTip())
+        self.assertIn("右键", ic1.toolTip())
+
+        # Left-click still triggers manual owned toggle without opening pinned recipe popup
+        QTest.mouseClick(ic1, Qt.MouseButton.LeftButton)
+        self.tick()
+        self.assertEqual(toggled, ["IE"])
+        self.assertFalse(PinnedRecipeTooltip.instance().isVisible())
+
+        # Right-click pins recipe popup persistently
+        QTest.mouseClick(ic1, Qt.MouseButton.RightButton)
+        self.tick()
+        popup = PinnedRecipeTooltip.instance()
+        self.assertTrue(popup.isVisible())
+        self.assertIn("无尽之刃", popup.body_label.text())
+        self.assertIn("暴风大剑 + 拳套", popup.body_label.text())
+        self.assertEqual(toggled, ["IE"])
+
+        # Right-click another item icon switches the pinned recipe cleanly
+        QTest.mouseClick(ic2, Qt.MouseButton.RightButton)
+        self.tick()
+        self.assertTrue(popup.isVisible())
+        self.assertIn("最后的轻语", popup.body_label.text())
+
+        # Right-click same icon toggles it OFF
+        QTest.mouseClick(ic2, Qt.MouseButton.RightButton)
+        self.tick()
+        self.assertFalse(popup.isVisible())
+
+        # Right-click popup itself also closes it
+        QTest.mouseClick(ic1, Qt.MouseButton.RightButton)
+        self.tick()
+        self.assertTrue(popup.isVisible())
+        QTest.mouseClick(popup, Qt.MouseButton.RightButton)
+        self.tick()
+        self.assertFalse(popup.isVisible())
 
 
 if __name__ == "__main__":

@@ -25,7 +25,8 @@ from .theme import (
 )
 from .widgets import (
     ChampionPortrait, ComponentTile, GlassCard, HexBoardWidget,
-    PillToggle, QtIconCache, SegmentedSwitch, format_item_recipe_tooltip, pill_badge,
+    PillToggle, QtIconCache, SegmentedSwitch, bind_item_recipe_tooltip,
+    format_item_recipe_tooltip, pill_badge,
 )
 
 
@@ -1182,7 +1183,7 @@ class QtQuickLookupPanel(QWidget):
                                 recipe=recipe,
                                 extra_lines=extras,
                             )
-                            ic.setToolTip(tip)
+                            bind_item_recipe_tooltip(ic, tip)
                             craft_hit = bool(match and item["name"] in match["craftable_names"])
                             if craft_hit:
                                 ic.setStyleSheet(f"border: 1.5px solid {SUCCESS_HEX}; border-radius: 6px;")
@@ -1238,12 +1239,13 @@ class QtQuickLookupPanel(QWidget):
                                 ai.setFixedSize(20, 20)
                                 ai.setStyleSheet("border: none; background: transparent;")
                                 pl.addWidget(ai)
+                                bind_item_recipe_tooltip(pair, tip)
                                 ar.addWidget(pair)
                             else:
                                 ic = QLabel()
                                 ic.setPixmap(pix)
                                 ic.setFixedSize(21, 21)
-                                ic.setToolTip(tip)
+                                bind_item_recipe_tooltip(ic, tip)
                                 ar.addWidget(ic)
                         uv.addLayout(ar)
                     ggrid.addWidget(ucard, idx // 2, idx % 2)

@@ -16,7 +16,8 @@ from .theme import (
 )
 from .widgets import (
     ChampionPortrait, GlassCard, GlassSurface, HexBoardWidget,
-    QtIconCache, SegmentedSwitch, format_item_recipe_tooltip, pill_badge,
+    PinnedRecipeTooltip, QtIconCache, SegmentedSwitch,
+    bind_item_recipe_tooltip, format_item_recipe_tooltip, pill_badge,
 )
 
 
@@ -523,6 +524,7 @@ class QtDetailPopup(QWidget):
                             pix, item.get("id"), owned=is_owned_it,
                             on_toggle=self.on_toggle_owned_item, tooltip=tip,
                         )
+                        bind_item_recipe_tooltip(ic, tip)
                         cl.addWidget(ic)
                 cv.addLayout(cl)
                 if alts:
@@ -575,12 +577,13 @@ class QtDetailPopup(QWidget):
                             ai.setFixedSize(16, 16)
                             ai.setStyleSheet("border: none; background: transparent;")
                             pl.addWidget(ai)
+                            bind_item_recipe_tooltip(pair, tip)
                             ar.addWidget(pair)
                         else:
                             ic = QLabel()
                             ic.setPixmap(pix)
                             ic.setFixedSize(18, 18)
-                            ic.setToolTip(tip)
+                            bind_item_recipe_tooltip(ic, tip)
                             ar.addWidget(ic)
                     cv.addLayout(ar)
                 gear_row.addWidget(card, 1)
@@ -615,7 +618,7 @@ class QtDetailPopup(QWidget):
                             component_ids=item.get("component_ids"),
                             recipe=recipe or "",
                         )
-                        ic.setToolTip(tip)
+                        bind_item_recipe_tooltip(ic, tip)
                         cl.addWidget(ic)
                 orow.addWidget(card, 1)
             self.body_layout.addLayout(orow)
@@ -1250,7 +1253,8 @@ class QtAdviceOverlay(QWidget):
         if (self._compact_comp_id is not None or payload.get("mode") not in ("locked", "augments", "artifacts") or
                 not payload.get("comp_id")):
             return
-        self._compact_origin = QPoint(self.pos())
+        origin = QPoint(self.pos())
+        self._compact_origin = origin
         sr = _compact_screen_rect_for(self)
         self._compact_was_pinned = self.detail_pinned
         self.detail_pinned = False
@@ -1263,8 +1267,11 @@ class QtAdviceOverlay(QWidget):
         self.structured_signature = None
         self.update_structured(payload, self.visible, self._catalog)
         self._fit_height()
-        self.move(max(sr.left(), sr.right() - self.width() + 1),
-                  max(sr.top(), sr.bottom() - self.height() + 1))
+        # Stay in place at the current overlay top-left position (only clamp inside screen).
+        self.move(
+            max(sr.left(), min(origin.x(), sr.right() - self.width() + 1)),
+            max(sr.top(), min(origin.y(), sr.bottom() - self.height() + 1)),
+        )
 
     def _toggle_compact_height(self):
         if self._compact_comp_id is None:
@@ -1288,13 +1295,14 @@ class QtAdviceOverlay(QWidget):
         # The new full page will be installed in the shell by the same atomic
         # swap. Plain/unlocked transitions consume the restore position too.
         self._restore_full_pos = original_pos
+        keep_pinned = bool(restore_pinned and (was_pinned or self.detail_pinned))
         if redraw and self._last_payload:
             self.update_structured(self._last_payload, self.visible, self._catalog)
-        if redraw and restore_pinned and was_pinned:
+        if redraw and keep_pinned:
             self.detail_pinned = True
             self._sync_pin_button()
             payload = self._last_payload or {}
-            detail = payload.get("detail") or payload.get("default_detail")
+            detail = self._active_detail or payload.get("detail") or payload.get("default_detail")
             if detail and self.visible:
                 self._active_detail = detail
                 self.detail_popup.show_for(None, self, detail, self._catalog, pinned=True)
@@ -1348,12 +1356,12 @@ class QtAdviceOverlay(QWidget):
                 if root_lay is not None:
                     root_lay.invalidate()
                     root_lay.activate()
-                bottom = self.y() + self.height()
+                cur_x, cur_y = self.x(), self.y()
                 self.setMinimumHeight(0)
                 self.setMaximumHeight(16777215)
                 self.resize(COMPACT_ADVICE_WIDTH, root_lay.sizeHint().height())
-                self.move(max(sr.left(), min(self.x(), sr.right() - self.width() + 1)),
-                          max(sr.top(), min(bottom - self.height(), sr.bottom() - self.height() + 1)))
+                self.move(max(sr.left(), min(cur_x, sr.right() - self.width() + 1)),
+                          max(sr.top(), min(cur_y, sr.bottom() - self.height() + 1)))
                 return
             target_w = OVERLAY_RICH_WIDTH if self.structured_mode else OVERLAY_TEXT_WIDTH
             body_w = max(200, target_w - 20)
@@ -1449,22 +1457,55 @@ class QtAdviceOverlay(QWidget):
             self._restore_full_pos = None
 
     def _card_hover(self, card, detail, entered):
-        if self._compact_comp_id is not None:
-            return
         if entered:
+            if self.detail_pinned:
+                return
             self._hide_timer.stop()
             self._hovered_card = card
             self._active_detail = detail
             self._pending_hover = (card, detail)
-            self._hover_timer.start(0 if (self.detail_popup.visible or self.detail_pinned) else 110)
+            self._hover_timer.start(0 if self.detail_popup.visible else 110)
         else:
             self._schedule_hide_popup()
 
+    def _card_left_click(self, card, detail):
+        if not detail or not self.visible:
+            return
+        if self.detail_pinned:
+            self._hover_timer.stop()
+            self._hide_timer.stop()
+            self._active_detail = detail
+            self.detail_popup.show_for(None, self, detail, self._catalog, pinned=True)
+            return
+        self._card_hover(card, detail, True)
+
+    def _card_right_click(self, card, detail):
+        if not detail or not self.visible:
+            return
+        self._hover_timer.stop()
+        self._hide_timer.stop()
+        same_pinned = (
+            self.detail_pinned
+            and self.detail_popup.visible
+            and self._active_detail is not None
+            and self._active_detail.get("key") == detail.get("key")
+        )
+        if same_pinned:
+            self.detail_pinned = False
+            self._sync_pin_button()
+            self.detail_popup.pinned = False
+            self._hide_popup_now()
+            return
+        self.detail_pinned = True
+        self._sync_pin_button()
+        self._active_detail = detail
+        self.detail_popup.show_for(None, self, detail, self._catalog, pinned=True)
+
     def _fire_hover_popup(self):
-        if self._compact_comp_id is not None or not self._pending_hover or not self.visible:
+        if self.detail_pinned or not self._pending_hover or not self.visible:
             return
         card, detail = self._pending_hover
-        if not self.detail_pinned and self._hovered_card is not card:
+        if self._hovered_card is not card:
             return
         try:
             # Verify the anchor card's underlying C++ QWidget is still alive after layout rebuilds.
@@ -1475,7 +1516,7 @@ class QtAdviceOverlay(QWidget):
             self._hovered_card = None
             return
         self._active_detail = detail
-        self.detail_popup.show_for(card, self, detail, self._catalog, pinned=self.detail_pinned)
+        self.detail_popup.show_for(card, self, detail, self._catalog, pinned=False)
 
     def _schedule_hide_popup(self):
         if not self.detail_pinned:
@@ -1629,7 +1670,8 @@ class QtAdviceOverlay(QWidget):
         detail = item.get("detail")
         if detail:
             card.hovered.connect(lambda entered, c=card, d=detail: self._card_hover(c, d, entered))
-            card.clicked.connect(lambda c=card, d=detail: self._card_hover(c, d, True))
+            card.clicked.connect(lambda c=card, d=detail: self._card_left_click(c, d))
+            card.right_clicked.connect(lambda c=card, d=detail: self._card_right_click(c, d))
         self.structured_layout.addWidget(card)
 
     def _add_locked_card(self, payload):
@@ -1811,9 +1853,10 @@ class QtAdviceOverlay(QWidget):
         if not compact and payload.get("comp_id"):
             cl.addWidget(_mini_btn("精简建议", self._enter_compact_advice,
                 tooltip="只看当前已有装备、选秀、运营、节奏等建议，隐藏阵容名称和棋子列表"))
-        if detail and not compact:
+        if detail:
             card.hovered.connect(lambda entered, c=card, d=detail: self._card_hover(c, d, entered))
-            card.clicked.connect(lambda c=card, d=detail: self._card_hover(c, d, True))
+            card.clicked.connect(lambda c=card, d=detail: self._card_left_click(c, d))
+            card.right_clicked.connect(lambda c=card, d=detail: self._card_right_click(c, d))
         self.structured_layout.addWidget(card)
 
     def _add_augment_card(self, item, rank):
@@ -1875,6 +1918,7 @@ class QtAdviceOverlay(QWidget):
         detail = item.get("detail")
         if detail:
             card.hovered.connect(lambda entered, c=card, d=detail: self._card_hover(c, d, entered))
+            card.right_clicked.connect(lambda c=card, d=detail: self._card_right_click(c, d))
         if item.get("id") and self.on_pick_augment:
             card.clicked.connect(lambda aid=item["id"], ucid=item.get("unlocks_comp_id"): self._handle_pick_augment(aid, ucid))
         self.structured_layout.addWidget(card)
@@ -1941,6 +1985,7 @@ class QtAdviceOverlay(QWidget):
         detail = item.get("detail")
         if detail:
             card.hovered.connect(lambda entered, c=card, d=detail: self._card_hover(c, d, entered))
+            card.right_clicked.connect(lambda c=card, d=detail: self._card_right_click(c, d))
         self.structured_layout.addWidget(card)
 
     def _add_pending_augment_choices(self, payload, *, compact=False):
@@ -2344,5 +2389,6 @@ class QtAdviceOverlay(QWidget):
     def close_overlay(self):
         self.detail_pinned = False
         self._hide_popup_now()
+        PinnedRecipeTooltip.hide_if_open()
         self.detail_popup.close()
         self.close()

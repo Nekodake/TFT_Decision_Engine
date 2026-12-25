@@ -3,19 +3,19 @@ import hashlib
 import math
 
 from PIL import Image, ImageEnhance, ImageOps
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath,
     QPen, QPixmap, QPolygonF,
 )
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QToolTip, QVBoxLayout, QWidget
 from .localized import QCheckBox, QLabel, QPushButton
 
 from ..unit_identity import reference_directory
 from ..visual_attributes import item_directory
 from .theme import (
     COST_COLORS, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX,
-    MUTED_HEX, SUCCESS_HEX, qfont,
+    MUTED_HEX, SUCCESS_HEX, configure_overlay_win32, qfont, show_overlay_noactivate,
 )
 
 
@@ -122,6 +122,192 @@ def format_item_recipe_tooltip(icon_cache, title: str, *, component_ids=None, re
     return "<div style='line-height:1.45;'>" + "<br>".join(lines) + "</div>"
 
 
+class PinnedRecipeTooltip(QWidget):
+    """Non-activating frosted-glass popup for right-click persistent item recipe display."""
+
+    _singleton = None
+
+    @classmethod
+    def instance(cls):
+        inst = cls._singleton
+        if inst is not None:
+            try:
+                _ = inst.isVisible()
+                return inst
+            except RuntimeError:
+                cls._singleton = None
+        inst = cls()
+        cls._singleton = inst
+        return inst
+
+    @classmethod
+    def hide_if_open(cls):
+        inst = cls._singleton
+        if inst is not None:
+            try:
+                inst.hide_pinned()
+            except RuntimeError:
+                cls._singleton = None
+
+    def __init__(self):
+        super().__init__(
+            None,
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._anchor_widget = None
+        self._anchor_html = None
+        self._drag_offset = None
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.shell = GlassSurface(self, radius=10, alpha=248, border_alpha=185)
+        outer.addWidget(self.shell)
+
+        lay = QVBoxLayout(self.shell)
+        lay.setContentsMargins(10, 8, 8, 7)
+        lay.setSpacing(5)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(8)
+        self.body_label = QLabel("")
+        self.body_label.setTextFormat(Qt.TextFormat.RichText)
+        self.body_label.setWordWrap(True)
+        self.body_label.setMaximumWidth(280)
+        self.body_label.setStyleSheet(f"color: {FG_HEX}; font-size: 11.5px; background: transparent; border: none;")
+        top.addWidget(self.body_label, 1)
+
+        self.close_btn = QPushButton("×")
+        self.close_btn.setProperty("variant", "mini")
+        self.close_btn.setFixedSize(20, 20)
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.close_btn.clicked.connect(self.hide_pinned)
+        top.addWidget(self.close_btn, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(top)
+
+        self.hint_label = QLabel("右键图标或此处收起 · 可拖动")
+        self.hint_label.setStyleSheet(f"color: {MUTED_HEX}; font-size: 9.5px; background: transparent; border: none;")
+        lay.addWidget(self.hint_label)
+
+        self._handle, self.excluded_from_capture = configure_overlay_win32(self)
+
+    def toggle_for(self, anchor_widget, tooltip_html: str):
+        if not tooltip_html:
+            return
+        if self.isVisible() and self._anchor_html == tooltip_html and self._anchor_widget is anchor_widget:
+            self.hide_pinned()
+            return
+        QToolTip.hideText()
+        self._anchor_widget = anchor_widget
+        self._anchor_html = tooltip_html
+        self.body_label.setText(tooltip_html)
+        self.adjustSize()
+        self.resize(self.sizeHint())
+
+        anchor_pos = None
+        anchor_h = 24
+        if anchor_widget is not None:
+            try:
+                anchor_pos = anchor_widget.mapToGlobal(QPoint(0, 0))
+                anchor_h = anchor_widget.height()
+            except RuntimeError:
+                anchor_pos = None
+        if anchor_pos is None:
+            from PySide6.QtGui import QCursor
+            anchor_pos = QCursor.pos()
+            anchor_h = 12
+
+        screen = QApplication.screenAt(anchor_pos) or QApplication.primaryScreen()
+        sr = screen.availableGeometry() if screen else QRectF(0, 0, 1920, 1080).toRect()
+        pw, ph = self.width(), self.height()
+        x = max(sr.left() + 8, min(anchor_pos.x(), sr.right() - pw - 8))
+        y = anchor_pos.y() + anchor_h + 6
+        if y + ph > sr.bottom() - 8:
+            y = max(sr.top() + 8, anchor_pos.y() - ph - 6)
+        self.move(x, y)
+        show_overlay_noactivate(self)
+
+    def hide_pinned(self):
+        self._anchor_widget = None
+        self._anchor_html = None
+        if self.isVisible():
+            self.hide()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.RightButton:
+            self.hide_pinned()
+            event.accept()
+            return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            pos = event.globalPosition().toPoint() - self._drag_offset
+            self.move(max(0, pos.x()), max(0, pos.y()))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._drag_offset is not None:
+            self._drag_offset = None
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
+class _RecipePinEventFilter(QObject):
+    """Intercepts right-click on an item icon (or replacement pair) to toggle PinnedRecipeTooltip."""
+
+    def __init__(self, anchor_widget, tooltip_html: str):
+        super().__init__(anchor_widget)
+        self._anchor_widget = anchor_widget
+        self._tooltip_html = tooltip_html
+
+    def eventFilter(self, obj, event):
+        etype = event.type()
+        if etype == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.RightButton:
+            event.accept()
+            return True
+        if etype == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.RightButton:
+            PinnedRecipeTooltip.instance().toggle_for(self._anchor_widget, self._tooltip_html)
+            event.accept()
+            return True
+        return False
+
+
+def bind_item_recipe_tooltip(widget, tooltip_html: str) -> None:
+    """Attach hover tooltip + right-click persistent recipe popup to any item icon widget."""
+    import html as _html
+    from ..i18n import ui_text
+
+    if not widget or not tooltip_html:
+        return
+    hover_html = (
+        tooltip_html.removesuffix("</div>")
+        + f"<br><span style='color:#93A0B4;font-size:10px;'>{_html.escape(ui_text('右键点击固定长显'))}</span></div>"
+        if tooltip_html.endswith("</div>")
+        else tooltip_html
+    )
+    widget.setToolTip(hover_html)
+    filt = _RecipePinEventFilter(widget, tooltip_html)
+    widget._recipe_pin_filter = filt
+    widget.installEventFilter(filt)
+    for child in widget.findChildren(QWidget):
+        child.installEventFilter(filt)
+
+
 class GlassSurface(QFrame):
     """Scheme B frosted obsidian glass container with 14px corners and liquid-gold border."""
 
@@ -163,6 +349,7 @@ class GlassCard(QFrame):
     """Interactive frosted glass card with hover & selected gold glow."""
 
     clicked = Signal()
+    right_clicked = Signal()
     hovered = Signal(bool)
 
     def __init__(self, parent=None, radius=11, active=False, highlight=False, clickable=True, tone=None):
@@ -170,6 +357,7 @@ class GlassCard(QFrame):
         self._radius = radius
         self._active = active
         self._highlight = highlight
+        self._clickable = clickable
         self._tone = tone  # None | "gold" | "red"
         self._hover = False
         if clickable:
@@ -192,7 +380,18 @@ class GlassCard(QFrame):
         self.update()
         super().leaveEvent(event)
 
+    def mousePressEvent(self, event):
+        if self._clickable and event.button() == Qt.MouseButton.RightButton:
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
     def mouseReleaseEvent(self, event):
+        if self._clickable and event.button() == Qt.MouseButton.RightButton:
+            if self.rect().contains(event.position().toPoint()):
+                self.right_clicked.emit()
+            event.accept()
+            return
         super().mouseReleaseEvent(event)
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()

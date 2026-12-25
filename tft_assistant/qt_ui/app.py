@@ -722,8 +722,11 @@ class QtApp(QMainWindow):
         """Persist active-match owned augments, unlocked champions & encounter so mid-match restarts keep context."""
         try:
             p = self._active_match_state_path()
-            # Never let headless offscreen unit tests overwrite the user's real active_match_state.json
-            if os.environ.get("QT_QPA_PLATFORM") == "offscreen" and p.resolve() == (DATA / "active_match_state.json").resolve():
+            # Never let unit tests overwrite the user's real active_match_state.json
+            if (
+                (os.environ.get("QT_QPA_PLATFORM") == "offscreen" or "unittest" in sys.modules)
+                and p.resolve() == (DATA / "active_match_state.json").resolve()
+            ):
                 return
             if not self.owned_augments and not self.unlocked_champions and not self.gwen_salvage_encounter:
                 if p.exists():
@@ -742,10 +745,15 @@ class QtApp(QMainWindow):
 
     def _restore_active_match_state(self):
         """Restore owned augments & unlocked champions if TDE was restarted within 45 minutes during the same match."""
-        if not self.catalog or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        if not self.catalog:
             return
         try:
             p = self._active_match_state_path()
+            if (
+                (os.environ.get("QT_QPA_PLATFORM") == "offscreen" or "unittest" in sys.modules)
+                and p.resolve() == (DATA / "active_match_state.json").resolve()
+            ):
+                return
             if not p.is_file():
                 return
             payload = json.loads(p.read_text(encoding="utf-8"))

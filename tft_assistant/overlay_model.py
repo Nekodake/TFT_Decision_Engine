@@ -3911,7 +3911,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             "shop_highlight_slots": [],
             "excluded_count": len(excluded),
             "collapsed_text": f"◆ 海克斯 · {stage_lbl}  |  ★ {top_name}",
-            "footer": f"点击记录已选海克斯 · 悬停看理由 · {CAPTURE_HOTKEY} 刷新",
+            "footer": f"左键记录已选 · 悬停/右键长看理由 · {CAPTURE_HOTKEY} 刷新",
             "signature": sig,
         }
 
@@ -4000,7 +4000,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             "shop_highlight_slots": [],
             "excluded_count": len(excluded),
             "collapsed_text": f"◆ {badge_title} · ★ {top_art}",
-            "footer": f"悬停看{kind_lbl}详情 · 选完自动返回盘面 · {CAPTURE_HOTKEY} 刷新",
+            "footer": f"悬停/右键长看{kind_lbl}详情 · 选完自动返回盘面 · {CAPTURE_HOTKEY} 刷新",
             "signature": sig,
         }
 
@@ -4262,7 +4262,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 "detail": detail,
                 "default_detail": detail,
                 "collapsed_text": collapsed_text,
-                "footer": f"点顶部「固定详情」常驻站位/过渡 · {CAPTURE_HOTKEY} 刷新 · {QUICK_LOOKUP_HOTKEY} 快查",
+                "footer": f"悬停看详情 · 右键卡片长显站位/过渡 · {CAPTURE_HOTKEY} 刷新 · {QUICK_LOOKUP_HOTKEY} 快查",
                 "signature": sig,
             }
 
@@ -4483,6 +4483,6 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         "pool_count": len(allowed),
         "default_detail": items[0]["detail"] if items else None,
         "collapsed_text": collapsed_text,
-        "footer": f"{pool_prefix}悬停看详情 · 点顶部「固定详情」看站位 · {CAPTURE_HOTKEY} 刷新",
+        "footer": f"{pool_prefix}悬停看详情 · 右键长显站位 · {CAPTURE_HOTKEY} 刷新",
         "signature": sig,
     }
