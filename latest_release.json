@@ -1,15 +1,15 @@
 {
-  "version": "1.4.1",
-  "tag": "v1.4.1",
-  "name": "云顶决策助手 TDE v1.4.1",
+  "version": "1.4.2",
+  "tag": "v1.4.2",
+  "name": "云顶决策助手 TDE v1.4.2",
   "published_at": "2026-12-25",
   "size": 152291929,
   "sha256": "46d09000aadec523e718e327ab0e4cd3dd50fa606f0ebfd147a6743ace9ddfc8",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.1",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.2",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.1/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.2/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
@@ -17,8 +17,8 @@
     "size": 9089031,
     "sha256": "5b4ee6be8dc36834f92fa0d287630c3bfb5712f3950c9474eba222a64b5d218f",
     "download_urls": [
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.1/TDE_Patch.zip"
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.2/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 合入并精修社区 PR #5（感谢 @Passtar44）：锁阵后支持原地「精简建议」模式与「矮窗 / 加高」滚动视图，只保留核心装备、解锁、选秀与运营提示。\n2. 悬浮窗详情全面升级「悬停预览 + 右键点击长显」：推荐阵/锁阵/海克斯/神器卡片及精简模式均支持右键常驻展开、切换与收起。\n3. 装备散件合成路径同步支持「悬停显示 + 右键点击长显」可拖动毛玻璃小便签，左键标记已有装备互不干扰。"
+  "notes": "1. 「自定义推荐池」弹窗新增多维排序栏：支持吃鸡优先 / 前四优先 / 均名优先 / 按节奏分组（5/6/7级赌狗、速8、速9） / 已选置顶一键秒切，挑池更快更顺手。"
 }

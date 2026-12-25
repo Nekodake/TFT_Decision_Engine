@@ -1352,7 +1352,7 @@ class QtTimelineDialog(QDialog):
 class QtCompPoolDialog(QDialog):
     """Curate the user's personal recommendation pool (MetaTFT & TFT Academy) with one-click presets."""
 
-    def __init__(self, catalog, pool_state, *, initial_source="metatft", on_save=None, parent=None):
+    def __init__(self, catalog, pool_state, *, initial_source="metatft", initial_goal="win", on_save=None, parent=None):
         super().__init__(parent)
         self.catalog = catalog
         self.on_save = on_save
@@ -1374,6 +1374,8 @@ class QtCompPoolDialog(QDialog):
             except Exception:
                 pass
         self.current_source = initial_source if initial_source in self.libraries else next(iter(self.libraries), "metatft")
+        self._last_metric_goal = initial_goal if initial_goal in ("win", "top4", "placement") else "win"
+        self.sort_mode = self._last_metric_goal if self.current_source == "metatft" else "win"
         self.only_selected = False
         self._row_widgets = {}
 
@@ -1432,6 +1434,12 @@ class QtCompPoolDialog(QDialog):
         self.preset_row.setSpacing(6)
         lay.addLayout(self.preset_row)
 
+        # Sort bar row
+        self.sort_row = QHBoxLayout()
+        self.sort_row.setSpacing(6)
+        self.sort_switch = None
+        lay.addLayout(self.sort_row)
+
         # Scrollable comp checklist
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -1464,6 +1472,7 @@ class QtCompPoolDialog(QDialog):
         lay.addLayout(foot)
 
         self._rebuild_presets()
+        self._rebuild_sort_bar()
         self._render_rows()
         self._refresh_summary()
 
@@ -1475,12 +1484,89 @@ class QtCompPoolDialog(QDialog):
         if src in self.libraries:
             self.current_source = src
             self._rebuild_presets()
+            self._rebuild_sort_bar()
             self._render_rows()
             self._refresh_summary()
 
     def _on_only_selected(self, checked):
         self.only_selected = bool(checked)
         self._render_rows()
+
+    def _on_sort_changed(self, mode):
+        self.sort_mode = mode
+        if mode in ("win", "top4", "placement"):
+            self._last_metric_goal = mode
+        self._render_rows()
+
+    def _rebuild_sort_bar(self):
+        _clear_layout(self.sort_row)
+        lbl = QLabel("排序方式：")
+        lbl.setStyleSheet(f"color: {GOLD_HEX}; font-size: 11px; font-weight: 700;")
+        self.sort_row.addWidget(lbl)
+        if self.current_source == "metatft":
+            choices = {
+                "win": "吃鸡优先",
+                "top4": "前四优先",
+                "placement": "均名优先",
+                "pace": "按节奏（赌狗/速8/速9）",
+                "selected": "已选置顶",
+            }
+            if self.sort_mode not in choices:
+                self.sort_mode = self._last_metric_goal
+        elif self.current_source == "academy":
+            choices = {
+                "win": "专家评级",
+                "pace": "按节奏（赌狗/速8/速9）",
+                "selected": "已选置顶",
+            }
+            if self.sort_mode not in choices:
+                self.sort_mode = "win"
+        else:
+            choices = {
+                "win": "默认顺序",
+                "pace": "按节奏",
+                "selected": "已选置顶",
+            }
+            if self.sort_mode not in choices:
+                self.sort_mode = "win"
+        self.sort_switch = SegmentedSwitch(choices, self.sort_mode)
+        self.sort_switch.changed.connect(self._on_sort_changed)
+        self.sort_row.addWidget(self.sort_switch)
+        self.sort_row.addStretch(1)
+
+    @staticmethod
+    def _pace_sort_rank(pace_badge: str) -> int:
+        p = str(pace_badge or "")
+        if "5级赌" in p:
+            return 0
+        if "6级赌" in p:
+            return 1
+        if "7级赌" in p:
+            return 2
+        if "赌" in p:
+            return 3
+        if "速8" in p:
+            return 4
+        if "速9" in p:
+            return 5
+        if "常规" in p or "灵活" in p:
+            return 6
+        return 7
+
+    def _sorted_entries(self, lib, query: str, bucket: set[str]):
+        if self.current_source == "metatft" and self.sort_mode in ("win", "top4", "placement"):
+            return lib.entries(self.sort_mode, query, True, limit=None)
+        if self.sort_mode == "pace":
+            base_goal = "placement" if self.current_source == "metatft" else "win"
+            rows = list(lib.entries(base_goal, query, True, limit=None))
+            rows.sort(key=lambda e: self._pace_sort_rank(e.get("pace_badge") or ""))
+            return rows
+        if self.sort_mode == "selected":
+            base_goal = self._last_metric_goal if self.current_source == "metatft" else "win"
+            rows = list(lib.entries(base_goal, query, True, limit=None))
+            rows.sort(key=lambda e: 0 if str(e["id"]) in bucket else 1)
+            return rows
+        return lib.entries("win", query, True, limit=None)
 
     def _rebuild_presets(self):
         _clear_layout(self.preset_row)
@@ -1601,8 +1687,8 @@ class QtCompPoolDialog(QDialog):
             return
 
         query = self.search_input.text().strip()
-        rows = lib.entries("win", query, True, limit=None)
         bucket = self.selected[self.current_source]
+        rows = self._sorted_entries(lib, query, bucket)
         if self.only_selected:
             rows = [e for e in rows if str(e["id"]) in bucket]
 

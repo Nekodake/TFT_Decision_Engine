@@ -990,6 +990,7 @@ class QtApp(QMainWindow):
         QtCompPoolDialog(
             catalog, self.comp_pool,
             initial_source=self.quick_lookup.source(),
+            initial_goal=self.quick_lookup.goal(),
             on_save=self.apply_comp_pool,
             parent=self,
         ).exec()
@@ -1929,15 +1930,13 @@ class QtApp(QMainWindow):
         refresh_all_qt_i18n()
         # Force live re-render of overlay, detail popup, shop highlights, and quick lookup list
         if self.overlay is not None:
-            self.overlay._last_sig = None
+            self.overlay.structured_signature = None
             if getattr(self.overlay, "detail_popup", None) is not None:
                 self.overlay.detail_popup.current_key = None
         if self.quick_lookup is not None:
-            self.quick_lookup.render_list()
-            self.quick_lookup.render_detail()
+            self.quick_lookup.render_list(keep_selection=True)
         if getattr(self, "quick_lookup_overlay", None) is not None and self.quick_lookup_overlay.isVisible():
-            self.quick_lookup_overlay.panel.render_list()
-            self.quick_lookup_overlay.panel.render_detail()
+            self.quick_lookup_overlay.panel.render_list(keep_selection=True)
         self.update_overlay()
         self.set_status("已切換為繁體中文（台服官方譯名）" if nxt == "zh_TW" else "已切换为简体中文")
 

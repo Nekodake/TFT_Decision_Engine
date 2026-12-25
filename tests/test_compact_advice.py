@@ -455,6 +455,67 @@ class CompactAdviceTests(unittest.TestCase):
         self.tick()
         self.assertFalse(popup.isVisible())
 
+    def test_comp_pool_dialog_sorting_modes(self):
+        from tft_assistant.data import DataStore
+        from tft_assistant.qt_ui.dialogs import QtCompPoolDialog
+
+        cat = DataStore().load()
+        dlg = QtCompPoolDialog(cat, {"enabled": True, "metatft": [], "academy": [], "custom": []}, initial_source="metatft")
+        self.addCleanup(dlg.close)
+        lib = dlg.libraries["metatft"]
+
+        # 1) Default win sort matches lib.entries("win")
+        win_ids = [str(e["id"]) for e in dlg._sorted_entries(lib, "", set())]
+        self.assertEqual(win_ids, [str(e["id"]) for e in lib.entries("win", "", True, limit=None)])
+
+        # 2) Top4 & placement sorts switch ordering cleanly
+        dlg.sort_switch.set_value("top4", emit=True)
+        top4_ids = [str(e["id"]) for e in dlg._sorted_entries(lib, "", set())]
+        self.assertEqual(top4_ids, [str(e["id"]) for e in lib.entries("top4", "", True, limit=None)])
+
+        dlg.sort_switch.set_value("placement", emit=True)
+        avg_ids = [str(e["id"]) for e in dlg._sorted_entries(lib, "", set())]
+        self.assertEqual(avg_ids, [str(e["id"]) for e in lib.entries("placement", "", True, limit=None)])
+
+        # 3) Pace sort groups reroll comps before Fast 8 / Fast 9
+        dlg.sort_switch.set_value("pace", emit=True)
+        pace_rows = dlg._sorted_entries(lib, "", set())
+        ranks = [dlg._pace_sort_rank(e.get("pace_badge") or "") for e in pace_rows]
+        self.assertEqual(ranks, sorted(ranks))
+
+        # 4) Selected-first sort floats checked comps to the very top
+        picked = {win_ids[-1], win_ids[-2]}
+        dlg.selected["metatft"] = set(picked)
+        dlg.sort_switch.set_value("selected", emit=True)
+        sel_rows = dlg._sorted_entries(lib, "", picked)
+        self.assertEqual({str(sel_rows[0]["id"]), str(sel_rows[1]["id"])}, picked)
+
+        # 5) Switching to academy preserves shared modes ('selected') and falls back on MetaTFT-only modes ('top4')
+        if "academy" in dlg.libraries:
+            dlg.source_switch.set_value("academy", emit=True)
+            self.assertEqual(dlg.sort_mode, "selected")
+            dlg.source_switch.set_value("metatft", emit=True)
+            dlg.sort_switch.set_value("top4", emit=True)
+            dlg.source_switch.set_value("academy", emit=True)
+            self.assertEqual(dlg.sort_mode, "win")
+            dlg.sort_switch.set_value("pace", emit=True)
+            ac_rows = dlg._sorted_entries(dlg.libraries["academy"], "", set())
+            ac_ranks = [dlg._pace_sort_rank(e.get("pace_badge") or "") for e in ac_rows]
+            self.assertEqual(ac_ranks, sorted(ac_ranks))
+
+        # 6) QtApp.show_comp_pool and toggle_language must execute without AttributeError
+        from tft_assistant.qt_ui.app import QtApp
+        win = QtApp(start_hotkeys=False)
+        self.addCleanup(win.close)
+        win.catalog = cat
+        win.ranking_catalog = cat
+        opened = []
+        with patch.object(QtCompPoolDialog, "exec", lambda d: opened.append((d.current_source, d.sort_mode)) or 0):
+            win.show_comp_pool()
+        self.assertEqual(len(opened), 1)
+        win.toggle_language()
+        win.toggle_language()
+
 
 if __name__ == "__main__":
     unittest.main()
