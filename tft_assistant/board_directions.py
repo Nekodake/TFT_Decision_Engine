@@ -184,8 +184,11 @@ class BoardScanStabilizer:
         self.max_age_seconds = float(max_age_seconds)
         self.equipped_ttl = float(equipped_ttl)
         self._frames: deque[tuple[float, dict]] = deque(maxlen=self.window_frames)
-        # Match-level persistence for completed equipped items (item_id -> [count, last_seen_ts])
-        self._match_equipped: dict[str, tuple[int, float]] = {}
+        # Match-level persistence for completed equipped items (item_id -> list of per-copy last_seen_ts)
+        self._match_equipped: dict[str, list[float]] = {}
+        # Track distinct clean prep stages where an item has fewer live copies than persisted
+        # so Reforged / Salvaged / phantom duplicate items decay cleanly after 2 prep rounds.
+        self._match_equipped_unseen_prep: dict[str, set[str]] = {}
         # Match-level persistence for confirmed board unit star levels (uid -> highest confirmed stars >= 2)
         self._match_unit_stars: dict[str, int] = {}
         # Match-level persistence for last confirmed recap units (preserved across rounds when player
@@ -203,6 +206,7 @@ class BoardScanStabilizer:
     def reset(self):
         self._frames.clear()
         self._match_equipped.clear()
+        self._match_equipped_unseen_prep.clear()
         self._match_unit_stars.clear()
         self._match_recap_units.clear()
         self._match_hp = None
@@ -218,9 +222,15 @@ class BoardScanStabilizer:
         # Drop stale frames beyond the short anti-occlusion window
         while self._frames and (ts - self._frames[0][0]) > self.max_age_seconds:
             self._frames.popleft()
-        # Expire equipped items unseen for longer than equipped_ttl (e.g. Reforger / Pandora's)
-        for item_id in [k for k, (_, seen_ts) in self._match_equipped.items() if (ts - seen_ts) > self.equipped_ttl]:
-            del self._match_equipped[item_id]
+        # Expire individual equipped item instances unseen for longer than equipped_ttl
+        # (prevents a single phantom duplicate from staying refreshed forever when 1 real copy remains).
+        for item_id in list(self._match_equipped.keys()):
+            fresh = [seen_ts for seen_ts in self._match_equipped[item_id] if (ts - seen_ts) <= self.equipped_ttl]
+            if fresh:
+                self._match_equipped[item_id] = fresh
+            else:
+                del self._match_equipped[item_id]
+                self._match_equipped_unseen_prep.pop(item_id, None)
 
         out = dict(scan)
         recent = [frame for _, frame in self._frames]
@@ -267,9 +277,11 @@ class BoardScanStabilizer:
                 out["has_salvager"] = True
 
         # 2. Match-persistent equipped completed items: combat/carousel/VFX hide icons often,
-        #    while crafted completed items almost never disappear until a new match starts.
-        #    However, if a player uses a Magnetic Remover / sells a unit and the completed item
-        #    reappears on the item bench (inventory_items), deduct it so it is never double-counted!
+        #    while crafted completed items almost never disappear until reforged/salvaged or a new match starts.
+        #    - Each copy carries its own last_seen_ts so a phantom duplicate expires independently.
+        #    - If a completed item reappears on the item bench (Remover / unit sold), deduct it immediately.
+        #    - On clean prep frames (outside combat with visible board items), copies unseen across 2+
+        #      distinct prep stages are evicted (handles Reforger / Salvage Bin cleanly without combat flicker).
         cur_eq = Counter(out.get("equipped_items") or [])
         cur_bench_eq = Counter(out.get("bench_equipped_items") or [])
         cur_inv_finished = Counter(
@@ -278,19 +290,51 @@ class BoardScanStabilizer:
         cur_finished_eq = Counter({k: v for k, v in (cur_eq + cur_bench_eq).items() if "Component_" not in k})
         for item_id, inv_cnt in cur_inv_finished.items():
             if inv_cnt > 0 and item_id in self._match_equipped:
-                saved_cnt, seen_ts = self._match_equipped[item_id]
+                slots = self._match_equipped[item_id]
                 live_cnt = cur_finished_eq.get(item_id, 0)
-                if live_cnt < saved_cnt:
-                    adj = max(live_cnt, saved_cnt - inv_cnt)
-                    if adj <= 0:
+                if live_cnt < len(slots):
+                    keep = max(live_cnt, len(slots) - inv_cnt)
+                    if keep <= 0:
+                        del self._match_equipped[item_id]
+                        self._match_equipped_unseen_prep.pop(item_id, None)
+                    else:
+                        slots.sort(reverse=True)
+                        self._match_equipped[item_id] = slots[:keep]
+        for item_id, cnt in cur_finished_eq.items():
+            slots = sorted(self._match_equipped.get(item_id) or [], reverse=True)
+            if cnt >= len(slots):
+                self._match_equipped[item_id] = [ts] * cnt
+                self._match_equipped_unseen_prep.pop(item_id, None)
+            else:
+                # Refresh ONLY the live observed copies; leave excess unseen copies aging out.
+                self._match_equipped[item_id] = [ts] * cnt + slots[cnt:]
+
+        # Clean prep-round eviction for Reforger / Salvage Bin / phantom extra copies
+        cur_stage_prep = str(out.get("stage") or "")
+        is_clean_prep = bool(
+            cur_stage_prep
+            and not out.get("in_combat")
+            and (out.get("prep_confirmed") or cur_finished_eq.total() >= 1)
+        )
+        if is_clean_prep:
+            for item_id in list(self._match_equipped.keys()):
+                slots = self._match_equipped[item_id]
+                live_cnt = cur_finished_eq.get(item_id, 0)
+                if live_cnt >= len(slots):
+                    self._match_equipped_unseen_prep.pop(item_id, None)
+                    continue
+                unseen = self._match_equipped_unseen_prep.setdefault(item_id, set())
+                unseen.add(cur_stage_prep)
+                if len(unseen) >= 2:
+                    if live_cnt <= 0:
                         del self._match_equipped[item_id]
                     else:
-                        self._match_equipped[item_id] = (adj, seen_ts)
-        for item_id, cnt in cur_finished_eq.items():
-            prev_cnt, _ = self._match_equipped.get(item_id, (0, 0.0))
-            self._match_equipped[item_id] = (max(prev_cnt, cnt), ts)
+                        self._match_equipped[item_id] = sorted(slots, reverse=True)[:live_cnt]
+                    self._match_equipped_unseen_prep.pop(item_id, None)
+
         merged_eq = Counter(cur_eq)
-        for item_id, (saved_cnt, _) in self._match_equipped.items():
+        for item_id, slots in self._match_equipped.items():
+            saved_cnt = len(slots)
             already = merged_eq[item_id] + cur_bench_eq[item_id] + cur_inv_finished[item_id]
             if saved_cnt > already:
                 merged_eq[item_id] += (saved_cnt - already)

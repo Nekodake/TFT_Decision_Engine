@@ -1,15 +1,15 @@
 {
-  "version": "1.3.4",
-  "tag": "v1.3.4",
-  "name": "云顶决策助手 TDE v1.3.4",
+  "version": "1.3.5",
+  "tag": "v1.3.5",
+  "name": "云顶决策助手 TDE v1.3.5",
   "published_at": "2026-12-24",
   "size": 152218092,
   "sha256": "4f4442f82ba9c7f5a68a530c070d215dc253a56059f1cdbdee2d28bfc022dffe",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.4",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.5",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.4/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.5/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
@@ -17,8 +17,8 @@
     "size": 9021681,
     "sha256": "60b464b68242ccec03dda4deaca07a58bd97f339f6ac2f974b82a88ec2f90987",
     "download_urls": [
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.4/TDE_Patch.zip"
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.5/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 彻底修复开着 B 站/GitHub 等标题带「云顶之弈 / TFT」的浏览器页面时，TDE 误锁浏览器导致进入游戏后悬浮窗停在「待刷新」不扫描的问题。\n2. 新增 Win32 窗口类名严格校验，屏蔽 Chrome/Edge/Firefox/IDE/聊天软件等非游戏窗口，精准锁定真游戏客户端。\n3. 升级自动重连：只要真《云顶之弈》游戏窗口切至前台，3 秒内自动无感重连并恢复扫描与悬浮窗。"
+  "notes": "1. 根治窃贼手套每回合临时随机装与重铸旧装备永久累积导致后期误报「核心装备已齐」的问题。\n2. 锁定主卡新增「🔒 需解锁」实时提醒条（解锁后自动消失），不用打开详情窗也能一眼看到解锁条件。\n3. 锁定主卡新增「⚡ 备战闲置成装」穿戴建议，防止窃贼手套或选秀成装在备战席闲置。\n4. 「可立刻合」扩展支持副 C / 副坦毕业装，明确标注归属弈子且不抢主 C 紧缺散件。"
 }

@@ -2054,6 +2054,100 @@ class MatchAuditRegressionTests(unittest.TestCase):
         ordered = sorted([browser_bili, ide_win, real_tft], key=game_window_priority)
         self.assertEqual(ordered[0].handle, 103)
 
+    def test_match4_thiefs_gloves_decay_unlock_idle_and_secondary_craft(self):
+        from tft_assistant.board_directions import BoardScanStabilizer
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.overlay_model import build_overlay_payload, craftable_and_carousel
+
+        # 1) BoardScanStabilizer: Reforged item & phantom 2nd duplicate decay cleanly after 2 clean prep stages,
+        #    while combat VFX never evicts real equipped items!
+        stab = BoardScanStabilizer(equipped_ttl=180.0)
+        # Stage 4-1: Kraken's Fury + 2x Hand of Justice observed (one HOJ is a phantom duplicate)
+        s1 = stab.stabilize({
+            "stage": "4-1", "in_combat": False, "prep_confirmed": True,
+            "equipped_items": ["DA_KrakensFury", "DA_HandOfJustice", "DA_HandOfJustice"],
+            "inventory_items": [],
+        }, now_ts=10.0)
+        self.assertEqual(s1["equipped_items"].count("DA_KrakensFury"), 1)
+        self.assertEqual(s1["equipped_items"].count("DA_HandOfJustice"), 2)
+
+        # Stage 4-1 combat: VFX hides items -> stabilizer MUST preserve all items during combat!
+        s_combat = stab.stabilize({
+            "stage": "4-1", "in_combat": True,
+            "equipped_items": [], "inventory_items": [],
+        }, now_ts=20.0)
+        self.assertIn("DA_KrakensFury", s_combat["equipped_items"])
+        self.assertEqual(s_combat["equipped_items"].count("DA_HandOfJustice"), 2)
+
+        # Stage 4-2 clean prep (Kraken's was reforged into Protector's Vow; only 1 real HOJ exists):
+        # 1st unseen prep stage -> still tolerates 1-round occlusion
+        s2 = stab.stabilize({
+            "stage": "4-2", "in_combat": False, "prep_confirmed": True,
+            "equipped_items": ["DA_ProtectorsVow", "DA_HandOfJustice"],
+            "inventory_items": [],
+        }, now_ts=50.0)
+        self.assertIn("DA_ProtectorsVow", s2["equipped_items"])
+        self.assertIn("DA_KrakensFury", s2["equipped_items"])
+
+        # Stage 4-3 clean prep (2nd distinct prep stage without Kraken's or 2nd HOJ) -> evicted cleanly!
+        s3 = stab.stabilize({
+            "stage": "4-3", "in_combat": False, "prep_confirmed": True,
+            "equipped_items": ["DA_ProtectorsVow", "DA_HandOfJustice"],
+            "inventory_items": [],
+        }, now_ts=90.0)
+        self.assertIn("DA_ProtectorsVow", s3["equipped_items"])
+        self.assertNotIn("DA_KrakensFury", s3["equipped_items"])
+        self.assertEqual(s3["equipped_items"].count("DA_HandOfJustice"), 1)
+
+        # 2) Locked card surfaces actionable unlock_line for Evelynn (and auto-clears once unlocked),
+        #    idle_item_line for bench Thief's Gloves / Nashor's Tooth (ignoring Tactician's Crown & components),
+        #    and secondary carry (副C 伊芙琳) craftable BiS!
+        mt = CompLibrary(self.catalog, "metatft")
+        qiyana_comp = next((c for c in mt.entries() if "奇亚娜" in c.get("name", "") and "非主流" in c.get("name", "")), None)
+        self.assertIsNotNone(qiyana_comp)
+        cid = str(qiyana_comp["id"])
+        det = mt.details(cid)
+
+        scan_locked = {
+            "stage": "4-5", "level": 6, "gold": 50, "hp": 100,
+            "traits": [],
+            "equipped_items": ["DA_Deathblade", "DA_EdgeOfNight", "DA_HandOfJustice", "DA_GargoyleStoneplate", "DA_SpiritVisage", "DA_Evenshroud"],
+            "inventory_items": [
+                "DA_ThiefsGloves",
+                "DA_NashorsTooth",
+                "DA_TacticiansCrown",
+                "DA_Component_NeedlesslyLargeRod",
+                "DA_Component_SparringGloves",
+            ],
+            "inventory_components": {
+                "DA_Component_NeedlesslyLargeRod": 1,
+                "DA_Component_SparringGloves": 1,
+            },
+            "shop_units": [None] * 5,
+            "recap_units": [],
+            "unlocked_units": [],
+        }
+        payload = build_overlay_payload(scan_locked, self.catalog, target_comp=cid, library=mt)
+        self.assertEqual(payload["mode"], "locked")
+        # Unlock alert directly visible on main locked card before Evelynn is unlocked
+        self.assertIn("伊芙琳", payload.get("unlock_line") or "")
+        # Idle completed bench items surfaced (TG + Nashor's), while Tactician's Crown is excluded
+        idle_line = payload.get("idle_item_line") or ""
+        self.assertIn("窃贼手套", idle_line)
+        self.assertIn("0装", idle_line)
+        self.assertIn("纳什之牙", idle_line)
+        self.assertNotIn("冠冕", idle_line)
+        # Secondary carry Evelynn's Infinity Edge (Sword + Gloves) surfaced in craft_line
+        gh = craftable_and_carousel(scan_locked, det, self.catalog)
+        sec_crafts = [c for c in gh["craftable_now"] if c.get("role") == "副C"]
+        self.assertTrue(sec_crafts, f"Expected 副C craftable item, got {gh['craftable_now']}")
+        self.assertIn("给伊芙琳", payload.get("craft_line") or "")
+
+        # Once Evelynn is unlocked, unlock_line automatically disappears!
+        scan_unlocked = dict(scan_locked, unlocked_units=["DA_Evelynn19"])
+        payload_u = build_overlay_payload(scan_unlocked, self.catalog, target_comp=cid, library=mt)
+        self.assertNotIn("伊芙琳", payload_u.get("unlock_line") or "")
+
 
 if __name__ == "__main__":
     unittest.main()

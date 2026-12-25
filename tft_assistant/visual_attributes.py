@@ -322,6 +322,12 @@ def scan_unit_slots(image, icons):
             if not any(abs(match["bbox"][0]-old["bbox"][0])*width/1000 < size*.5 for old in equipment):
                 equipment.append(match)
         equipment.sort(key=lambda item: item["bbox"][0])
+        # A champion wearing Thief's Gloves cannot hold any other permanent items;
+        # its remaining 2 slots are temporary 1-round random rolls and must not pollute
+        # match-level equipped tracking or craft/carousel calculations.
+        tg_entries = [item for item in equipment if str(item.get("id") or "").endswith("ThiefsGloves")]
+        if tg_entries:
+            equipment = tg_entries[:1]
         body = (max(0, x-round(height*.035)), max(0, y-round(height*.035)),
                 min(width, x+max(w, round(height*.064))+round(height*.035)), min(round(height*.82), y+round(height*.13)))
         output.append({"slot": len(output), "location": "bench" if y > height*.66 else "board", "bbox": normalized_box(body, image),

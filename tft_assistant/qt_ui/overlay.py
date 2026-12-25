@@ -1483,6 +1483,15 @@ class QtAdviceOverlay(QWidget):
                 "border-radius: 6px; padding: 3px 7px; font-size: 10.5px; font-weight: 600;"
             )
             cl.addWidget(pr)
+        if payload.get("unlock_line"):
+            ul = QLabel("🔒 " + payload["unlock_line"])
+            ul.setWordWrap(True)
+            ul.setStyleSheet(
+                "background: rgba(255, 166, 77, 0.18); color: #FFD29D; "
+                "border: 1px solid rgba(255, 166, 77, 0.55); border-radius: 7px; "
+                "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+            )
+            cl.addWidget(ul)
         if payload.get("emblem_line"):
             em = QLabel("✦ " + payload["emblem_line"])
             em.setWordWrap(True)
@@ -1506,6 +1515,15 @@ class QtAdviceOverlay(QWidget):
             lbl = QLabel("● " + payload["shop_line"])
             lbl.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 7px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
             cl.addWidget(lbl)
+        if payload.get("idle_item_line"):
+            idl = QLabel("⚡ " + payload["idle_item_line"])
+            idl.setWordWrap(True)
+            idl.setStyleSheet(
+                "background: rgba(92, 200, 255, 0.16); color: #AEE6FF; "
+                "border: 1px solid rgba(92, 200, 255, 0.50); border-radius: 7px; "
+                "padding: 3px 8px; font-size: 10.5px; font-weight: 700;"
+            )
+            cl.addWidget(idl)
         if payload.get("craft_line"):
             lbl = QLabel("◆ " + payload["craft_line"])
             lbl.setWordWrap(True)
