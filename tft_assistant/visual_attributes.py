@@ -328,6 +328,11 @@ def scan_unit_slots(image, icons):
         tg_entries = [item for item in equipment if str(item.get("id") or "").endswith("ThiefsGloves")]
         if tg_entries:
             equipment = tg_entries[:1]
+        # In TFT, a real champion can never wear >= 2 uncombined loose components simultaneously
+        # (any 2 loose components on a champion immediately merge into a completed item).
+        # Multiple loose components on one bar belong to non-craftable dummies (e.g. Pinata's 3 Belts).
+        if sum(1 for item in equipment if "Component_" in str(item.get("id") or "")) >= 2:
+            equipment = [item for item in equipment if "Component_" not in str(item.get("id") or "")]
         body = (max(0, x-round(height*.035)), max(0, y-round(height*.035)),
                 min(width, x+max(w, round(height*.064))+round(height*.035)), min(round(height*.82), y+round(height*.13)))
         output.append({"slot": len(output), "location": "bench" if y > height*.66 else "board", "bbox": normalized_box(body, image),

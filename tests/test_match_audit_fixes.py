@@ -2148,6 +2148,45 @@ class MatchAuditRegressionTests(unittest.TestCase):
         payload_u = build_overlay_payload(scan_unlocked, self.catalog, target_comp=cid, library=mt)
         self.assertNotIn("伊芙琳", payload_u.get("unlock_line") or "")
 
+    def test_match5_pinata_dummy_belts_unlock_priority_and_lv10_pacing(self):
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.overlay_model import build_overlay_payload, craftable_and_carousel, pacing_advice
+
+        mt = CompLibrary(self.catalog, "metatft")
+        thresh_comp = next((c for c in mt.entries() if "锤石" in c.get("name", "") and "古典乐" in c.get("name", "")), None)
+        self.assertIsNotNone(thresh_comp)
+        cid = str(thresh_comp["id"])
+        det = mt.details(cid)
+
+        # 1) Pinata's 3 non-craftable Giant's Belts on the training dummy must NEVER trigger craftable_now!
+        scan_pinata = {
+            "stage": "4-1", "level": 8, "gold": 37, "hp": 77,
+            "traits": [],
+            "equipped_items": ["DA_Component_GiantsBelt", "DA_Component_GiantsBelt", "DA_Component_GiantsBelt"],
+            "inventory_items": ["DA_Component_TearOfTheGoddess"],
+            "inventory_components": {"DA_Component_TearOfTheGoddess": 1},
+            "shop_units": [None] * 5, "recap_units": [], "unlocked_units": [],
+            "owned_augments": ["DA_Pinata"],
+        }
+        gh = craftable_and_carousel(scan_pinata, det, self.catalog, owned_augments=["DA_Pinata"])
+        self.assertEqual(gh["craftable_now"], [])
+
+        # 2) At Stage 4-1 Lv8 on Classical Thresh, unlock_line MUST prioritize Thresh (main tank, anytime)
+        #    and Vladimir (Lv8) rather than letting Lv9 Smeech crowd out Thresh!
+        payload = build_overlay_payload(
+            scan_pinata, self.catalog, target_comp=cid, library=mt, owned_augments=["DA_Pinata"],
+        )
+        ulk = payload.get("unlock_line") or ""
+        self.assertIn("锤石", ulk)
+        self.assertIn("弗拉基米尔", ulk)
+        self.assertNotIn("史密奇", ulk)
+
+        # 3) Level 10 pacing_advice must NEVER tell a Lv10 player to push to Level 10!
+        p10 = pacing_advice("5-7", 10, 73, "速8", "古典乐·锤石", hp=51)
+        self.assertIn("10级", p10)
+        self.assertIn("D 干", p10)
+        self.assertNotIn("冲 10", p10)
+
 
 if __name__ == "__main__":
     unittest.main()

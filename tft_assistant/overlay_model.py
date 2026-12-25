@@ -285,6 +285,9 @@ def pacing_advice(stage, level, gold, pace_badge="", guide_title="", *, units=No
             return f"🩸 残血锁血(HP {hp}) · 放弃存息/强冲 9，当前人口梭哈 D 干保二星 + 散件应合尽合先苟分"
         return f"🩸 血量偏低(HP {hp}) · 减少贪经济，优先补核心二星与合即战力成装稳血"
 
+    if isinstance(level, int) and level >= 10:
+        return "10级满人口决战 · 别再存钱升级！把钱 D 干追全员二星四/五费并换下低费打工卡"
+
     if stage_num is not None and stage_num <= 2:
         if gold is not None and gold >= 30:
             return "前期节奏 · 经济良好，继续吃利息并留体系卡与散件"
@@ -330,7 +333,7 @@ def pacing_advice(stage, level, gold, pace_badge="", guide_title="", *, units=No
         if stage_num is not None and stage_num >= 4:
             if level is not None and level >= 9:
                 if gold is not None and gold >= 40:
-                    return "9级大成期 · 经济充足，稳搜二星五费或视血量冲 10 级上限"
+                    return "9级大成期 · 先把核心四/五费搜到二星再考虑冲 10，切勿全员一星硬拉 10 级"
                 return "9级大成期 · 聚焦追二星五费、补全神装与针对决赛圈对位"
             if stage_num >= 6:
                 return "决赛大成期 · 留钱追关键二星高费与调整站位对位"
@@ -342,7 +345,7 @@ def pacing_advice(stage, level, gold, pace_badge="", guide_title="", *, units=No
                 return "5阶段决战 · 优先D齐核心二星稳血，视血量再考虑上 9"
             if gold is not None and gold < 20:
                 return "启动期 · 优先把核心主C与前排搜到二星锁血，再考虑上 9"
-            return "8级成型期 · 搜齐核心二星后可存钱上 9 补五费上限"
+            return "8级成型期 · 务必先搜齐主C与主坦二星锁血，再存钱上 9 补五费上限"
 
     return "保持经济健康，优先合成核心主C/主坦关键装备"
 
@@ -670,14 +673,24 @@ def _can_craft_recipe(recipe, bench_parts: Counter, worn_parts: Counter | None =
     return False, False
 
 
-def _worn_components_from_scan(scan) -> Counter:
-    return Counter(
+def _worn_components_from_scan(scan, owned_augments=None) -> Counter:
+    worn = Counter(
         item for item in (
             list((scan or {}).get("equipped_items") or ())
             + list((scan or {}).get("bench_equipped_items") or ())
         )
         if item and "Component_" in str(item)
     )
+    # Pinata (DA_Pinata) spawns a non-craftable training dummy holding 3 Giant's Belts;
+    # deduct those dummy belts even if combat occlusion only leaves 1-3 visible on a frame.
+    augs = set(owned_augments or ()) | set((scan or {}).get("owned_augments") or ())
+    if "DA_Pinata" in augs and worn.get("DA_Component_GiantsBelt", 0) > 0:
+        rem = worn["DA_Component_GiantsBelt"] - 3
+        if rem > 0:
+            worn["DA_Component_GiantsBelt"] = rem
+        else:
+            del worn["DA_Component_GiantsBelt"]
+    return worn
 
 
 def _fmt_craft_entry(item: dict) -> str:
@@ -699,7 +712,7 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
     recipes = (catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes", {})
     lotus_active = has_jeweled_lotus(owned_augments, scan)
     parts = Counter((scan or {}).get("inventory_components") or {})
-    worn_parts = _worn_components_from_scan(scan)
+    worn_parts = _worn_components_from_scan(scan, owned_augments=owned_augments)
     all_parts = parts + worn_parts
     held_finished = Counter(
         base_item_id(item) for item in (
@@ -2376,7 +2389,7 @@ def _unlocked_unit_ids_from_scan(scan) -> set[str]:
     return out
 
 
-def build_comp_unlock_hints(units, catalog, *, early_board=None, stage=None, carry_id=None, unlocked_ids=None) -> list[dict]:
+def build_comp_unlock_hints(units, catalog, *, early_board=None, stage=None, carry_id=None, tank_id=None, unlocked_ids=None) -> list[dict]:
     """Return concise S19 unlock condition & retention reminders for STILL-LOCKED unlockable champions in a comp."""
     if not catalog:
         return []
@@ -2412,8 +2425,9 @@ def build_comp_unlock_hints(units, catalog, *, early_board=None, stage=None, car
         cond = str(ulk.get("condition") or "").strip().rstrip("。.")
         is_sera = (uid == SERAPHINE_ID)
         is_carry = bool(carry_id and uid == carry_id)
+        is_core = bool(is_carry or (tank_id and uid == tank_id))
         caution = _S19_UNLOCK_CAUTIONS.get(uid, "")
-        is_key = bool(is_carry or cost >= 4 or uid in _S19_KEY_RETENTION_UNLOCKS)
+        is_key = bool(is_core or cost >= 4 or uid in _S19_KEY_RETENTION_UNLOCKS)
         if is_sera:
             badge = "2-3前解锁"
         elif lv_req:
@@ -2422,9 +2436,9 @@ def build_comp_unlock_hints(units, catalog, *, early_board=None, stage=None, car
             badge = "随时可解"
         urgent = bool(
             (is_sera and stage_num == 2 and (round_num or 1) <= 3)
-            or (not lv_req and stage_num in (1, 2) and cost <= 3)
-            or (lv_req and stage_num == 4 and cost >= 4)
-            or (is_carry and uid in _S19_KEY_RETENTION_UNLOCKS)
+            or (not lv_req and (is_core or (stage_num in (1, 2) and cost <= 3) or (stage_num in (2, 3, 4) and cost >= 4)))
+            or (lv_req and stage_num == 4 and cost >= 4 and int(lv_req) <= 8)
+            or (is_core and uid in _S19_KEY_RETENTION_UNLOCKS)
         )
         hints.append({
             "id": uid,
@@ -2437,11 +2451,13 @@ def build_comp_unlock_hints(units, catalog, *, early_board=None, stage=None, car
             "urgent": urgent,
             "is_key": is_key,
             "is_carry": is_carry,
+            "is_core": is_core,
             "summary": f"{name}（{badge}）：{cond}",
         })
 
     hints.sort(key=lambda h: (
         not h["urgent"],
+        not h["is_core"],
         not h["is_carry"],
         not h["is_key"],
         0 if h["id"] == SERAPHINE_ID else 1,
@@ -3623,9 +3639,10 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
     )
     default_board_tab = recommended_board_tab(scan, default_early, early_board)
     unlocked_now = _unlocked_unit_ids_from_scan(scan)
+    eff_tank_id = next((g["unit"]["id"] for r, g in role_gear if r == "主坦" and g.get("unit")), None)
     unlock_hints = build_comp_unlock_hints(
         units, catalog, early_board=early_board, stage=(scan or {}).get("stage"),
-        carry_id=eff_carry_id, unlocked_ids=unlocked_now,
+        carry_id=eff_carry_id, tank_id=eff_tank_id, unlocked_ids=unlocked_now,
     )
     team_code = encode_team_code(units, catalog.season, catalog=catalog) if units else None
 
@@ -4160,7 +4177,12 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 if sera_hl and uh.get("id") == SERAPHINE_ID:
                     continue
                 lv_req = uh.get("level_required")
-                if not lv_req or (isinstance(cur_lv_lk, int) and cur_lv_lk >= int(lv_req) - 1) or (stage_num_lk is not None and stage_num_lk >= 4):
+                if not lv_req:
+                    actionable_unlocks.append(uh)
+                elif isinstance(cur_lv_lk, int):
+                    if cur_lv_lk >= int(lv_req):
+                        actionable_unlocks.append(uh)
+                elif stage_num_lk is not None and stage_num_lk >= 4 and int(lv_req) <= 8:
                     actionable_unlocks.append(uh)
             unlock_line = (
                 "需解锁：" + " · ".join(h["summary"] for h in actionable_unlocks[:2])

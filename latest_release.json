@@ -1,15 +1,15 @@
 {
-  "version": "1.3.5",
-  "tag": "v1.3.5",
-  "name": "云顶决策助手 TDE v1.3.5",
+  "version": "1.3.6",
+  "tag": "v1.3.6",
+  "name": "云顶决策助手 TDE v1.3.6",
   "published_at": "2026-12-24",
   "size": 152218092,
   "sha256": "4f4442f82ba9c7f5a68a530c070d215dc253a56059f1cdbdee2d28bfc022dffe",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.5",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.3.6",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.5/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.6/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
@@ -17,8 +17,8 @@
     "size": 9023831,
     "sha256": "fd07e2768ec524d125eb02a78f05ed7a5cd1bdafd7f12b5f45e8439d339dde40",
     "download_urls": [
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.5/TDE_Patch.zip"
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.3.6/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 根治窃贼手套每回合临时随机装与重铸旧装备永久累积导致后期误报「核心装备已齐」的问题。\n2. 锁定主卡新增「🔒 需解锁」实时提醒条（解锁后自动消失），不用打开详情窗也能一眼看到解锁条件。\n3. 锁定主卡新增「⚡ 备战闲置成装」穿戴建议，防止窃贼手套或选秀成装在备战席闲置。\n4. 「可立刻合」扩展支持副 C / 副坦毕业装，明确标注归属弈子且不抢主 C 紧缺散件。"
+  "notes": "1. 彻底过滤海克斯「皮纳塔」假人 3 条不可合成腰带，不再误报振奋/狂徒/薄暮可立刻合。\n2. 优化锁定主卡「🔒 需解锁」排序与等级门控：8 级优先显示锤石/弗拉基米尔等当回合可解核心，不被 9 级史密奇插队。\n3. 新增 10 级满人口决战专属节奏提示，并强化 8/9 级先搜二星再拉人口提醒。"
 }
