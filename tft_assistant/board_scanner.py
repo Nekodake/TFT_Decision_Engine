@@ -789,7 +789,7 @@ class FastBoardScanner:
             elif field == "stage_s1" and text and score >= 0.78:
                 stage_s1_val = _parse_hud_number(text, "stage")
             elif field == "level_alt" and text:
-                has_lv_ctx = any(k in text.lower() for k in ("级", "/", "lv"))
+                has_lv_ctx = any(k in text.lower() for k in ("级", "級", "/", "lv"))
                 if (has_lv_ctx and score >= 0.75) or (not has_lv_ctx and score >= 0.90):
                     level_alt_val = _parse_hud_number(text, "level")
             elif field in ("level", "gold") and text and score >= .78:

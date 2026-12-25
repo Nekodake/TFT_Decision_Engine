@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QSplitter, QStackedWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout,
+    QScrollArea, QSplitter, QStackedWidget,
     QVBoxLayout, QWidget,
 )
+from .localized import QComboBox, QDialog, QLabel, QLineEdit, QPushButton
 
 from ..s19_mechanics import (
     SMEECH_ID,
@@ -322,6 +323,7 @@ class QtS19ToolsDialog(QDialog):
         bar.addWidget(lvl_lbl)
 
         self.level_combo = QComboBox()
+        self._style_combo_popup(self.level_combo)
         self.level_combo.setFixedWidth(74)
         for lv in (7, 8, 9, 10):
             self.level_combo.addItem(f"{lv} 级", lv)
@@ -360,6 +362,7 @@ class QtS19ToolsDialog(QDialog):
         emb_row.addWidget(emb_lbl)
 
         self.emblem_combo = QComboBox()
+        self._style_combo_popup(self.emblem_combo)
         self.emblem_combo.setMinimumWidth(140)
         nu_traits = [
             t for t in (self.mechanics.get("traits") or {}).values()
@@ -2177,6 +2180,7 @@ class QtS19ToolsDialog(QDialog):
         sl.addWidget(sh)
 
         combo = QComboBox()
+        self._style_combo_popup(combo)
         lib = CompLibrary(self.catalog, "metatft")
         all_entries = lib.entries("placement", limit=None)
         locked_id = self.get_target_comp() if self.get_target_comp else None
@@ -2234,3 +2238,23 @@ class QtS19ToolsDialog(QDialog):
             self.emb_detail_layout.addWidget(pcard)
 
         self.emb_detail_layout.addStretch(1)
+
+    def _style_combo_popup(self, combo: QComboBox) -> None:
+        """Ensure QComboBox dropdown lists paint a solid dark surface on Windows (no transparent ghosting)."""
+        view = combo.view()
+        if view is None:
+            return
+        view.setAutoFillBackground(True)
+        view.setStyleSheet(
+            f"QListView, QAbstractItemView {{ background-color: {SURFACE_HEX}; color: {FG_HEX}; "
+            f"border: 1px solid {GOLD_HEX}; border-radius: 6px; padding: 4px; outline: 0px; }}"
+            f"QListView::item, QAbstractItemView::item {{ background-color: {SURFACE_HEX}; color: {FG_HEX}; "
+            f"min-height: 24px; padding: 4px 8px; }}"
+            f"QListView::item:hover, QListView::item:selected, "
+            f"QAbstractItemView::item:hover, QAbstractItemView::item:selected "
+            f"{{ background-color: #2E2A1E; color: {GOLD_BRIGHT_HEX}; }}"
+        )
+        popup = view.window()
+        if popup is not None and popup is not self:
+            popup.setAutoFillBackground(True)
+            popup.setStyleSheet(f"background-color: {SURFACE_HEX}; border: 1px solid {GOLD_HEX};")

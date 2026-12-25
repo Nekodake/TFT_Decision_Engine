@@ -2,9 +2,10 @@
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout,
+    QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
+from .localized import QLabel, QLineEdit, QPushButton
 
 from ..board_directions import recommend_directions
 from ..comp_library import CompLibrary, core_gear, secondary_gear
@@ -24,7 +25,7 @@ from .theme import (
 )
 from .widgets import (
     ChampionPortrait, ComponentTile, GlassCard, HexBoardWidget,
-    PillToggle, QtIconCache, SegmentedSwitch, pill_badge,
+    PillToggle, QtIconCache, SegmentedSwitch, format_item_recipe_tooltip, pill_badge,
 )
 
 
@@ -1161,19 +1162,26 @@ class QtQuickLookupPanel(QWidget):
                             ic = QLabel()
                             ic.setPixmap(pix)
                             ic.setFixedSize(28, 28)
-                            recipe = " + ".join(part["name"] for part in item["components"])
-                            tip = item["name"] + (f"\n合成：{recipe}" if recipe else "")
+                            comp_parts = [p for p in (item.get("components") or []) if p.get("id")]
+                            recipe = " + ".join(part["name"] for part in comp_parts)
+                            extras = []
                             if item["condition"]:
-                                tip += f"\n条件：{item['condition']}"
+                                extras.append(f"条件：{item['condition']}")
                             core_note = item_irreplaceable_note(item["id"])
                             if core_note:
-                                tip += f"\n{core_note}"
+                                extras.append(core_note)
                             slot_alts = [
                                 (a["name"] + "(次选)" if a.get("degraded") else a["name"])
                                 for a in alts if a.get("replaces_id") == item["id"]
                             ]
                             if slot_alts:
-                                tip += "\n可平替：" + " / ".join(slot_alts)
+                                extras.append("可平替：" + " / ".join(slot_alts))
+                            tip = format_item_recipe_tooltip(
+                                self.icon_cache, item["name"],
+                                component_ids=[p["id"] for p in comp_parts[:2]],
+                                recipe=recipe,
+                                extra_lines=extras,
+                            )
                             ic.setToolTip(tip)
                             craft_hit = bool(match and item["name"] in match["craftable_names"])
                             if craft_hit:
@@ -1196,11 +1204,16 @@ class QtQuickLookupPanel(QWidget):
                             role_hint = alt.get("role_hint") or ""
                             recipe = alt.get("recipe") or ""
                             prefix_lbl = "降级次选" if alt.get("degraded") else "平替"
-                            tip = (
+                            title_alt = (
                                 f"{prefix_lbl} · 缺「{rep_name}」→ 换「{alt['name']}」"
                                 + (f"（{role_hint}）" if role_hint else "")
                                 if rep_name else f"平替 · {alt['name']}"
-                            ) + (f"\n合成：{recipe}" if recipe else "")
+                            )
+                            tip = format_item_recipe_tooltip(
+                                self.icon_cache, title_alt,
+                                component_ids=alt.get("component_ids"),
+                                recipe=recipe,
+                            )
                             rep_pix = self.icon_cache.get(rep_id, 17, item=True, radius=4) if rep_id else None
                             if rep_pix:
                                 pair = QFrame()

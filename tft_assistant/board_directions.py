@@ -655,6 +655,36 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
     for uid, st in unit_stars.items():
         if st >= 2:
             board.add(uid)
+    # Detect "Worth the Wait" / "Worth the Wait II" (free 1-cost / 2-cost champion every round):
+    # honor explicit user selection first, otherwise auto-detect highest-star matching-cost unit on board.
+    worth_wait_cost = 2 if "DA_WorththeWaitII" in augments else (1 if "DA_WorththeWait" in augments else 0)
+    worth_wait_uid = None
+    if worth_wait_cost:
+        explicit_ww = scan.get("worth_wait_unit")
+        if explicit_ww:
+            worth_wait_uid = catalog.resolve(str(explicit_ww), "champions") or str(explicit_ww)
+            board.add(worth_wait_uid)
+            unit_stars[worth_wait_uid] = max(unit_stars.get(worth_wait_uid, 0), 2)
+        else:
+            champs_meta = catalog.entities.get("champions") or {}
+            ww_cands = []
+            for uid in set(board) | set(unit_stars) | set(early_bought_counts):
+                c_cost = int((champs_meta.get(uid) or {}).get("cost") or 0)
+                if c_cost != worth_wait_cost:
+                    continue
+                st_v = unit_stars.get(uid, 0)
+                cnt_v = early_bought_counts.get(uid, 0)
+                in_bd = 1 if uid in board else 0
+                if st_v >= 2 or cnt_v >= 2 or in_bd:
+                    ww_cands.append((st_v, cnt_v, in_bd, uid))
+            if ww_cands:
+                ww_cands.sort(reverse=True)
+                worth_wait_uid = ww_cands[0][3]
+                board.add(worth_wait_uid)
+    worth_wait_traits = set()
+    if worth_wait_uid:
+        ww_info = (catalog.entities.get("champions") or {}).get(worth_wait_uid) or {}
+        worth_wait_traits = {catalog.name(t) or t for t in (ww_info.get("traits") or ()) if t}
     for uid, cnt in early_bought_counts.items():
         if cnt >= 2:
             board.add(uid)
@@ -857,14 +887,37 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             elif is_low_reroll and stage1_owned.get(carry, 0) >= 2:
                 reroll_star_bonus = 0.06
                 reroll_star_reason = f"开局已有 {catalog.name(carry)} 对子"
+        # Worth the Wait (值得等待 / 值得等待 II) unit-anchored comp boost:
+        # strongly prioritize comps built around the free 1-cost / 2-cost champion granted every round.
+        worth_wait_bonus = 0.0
+        worth_wait_reason = None
+        if worth_wait_uid:
+            ww_name = catalog.name(worth_wait_uid) or worth_wait_uid
+            three_star_ids = {
+                (u["id"] if isinstance(u, dict) else u)
+                for u in (comp.get("three_star_targets") or ())
+                if (u["id"] if isinstance(u, dict) else u)
+            }
+            if worth_wait_uid == carry or worth_wait_uid in three_star_ids:
+                worth_wait_bonus = 0.28
+                worth_wait_reason = f"★ 值得等待送「{ww_name}」· 白嫖追三/四星核心直通"
+            elif worth_wait_uid == tank:
+                worth_wait_bonus = 0.20
+                worth_wait_reason = f"★ 值得等待送「{ww_name}」· 白嫖高星主坦契合体系"
+            elif worth_wait_uid in roster:
+                worth_wait_bonus = 0.15
+                worth_wait_reason = f"★ 值得等待送「{ww_name}」· 契合阵容白嫖高星"
+            elif worth_wait_traits and (worth_wait_traits & entry_trait_set):
+                worth_wait_bonus = 0.06
+                worth_wait_reason = f"值得等待「{ww_name}」可搭阵容羁绊"
         effective_fit = min(
             1.0,
-            fit + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus + art_bonus + reroll_star_bonus,
+            fit + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus + art_bonus + reroll_star_bonus + worth_wait_bonus,
         )
         # Never let a 0-card reroll comp float into Top 3 without seeing its core carry.
-        if is_low_reroll and not carry_seen and matched_total == 0:
+        if is_low_reroll and not carry_seen and matched_total == 0 and worth_wait_bonus <= 0:
             effective_fit = round(effective_fit * .80, 6)
-        elif is_mid_reroll and not carry_seen and matched_total == 0 and not tank_seen:
+        elif is_mid_reroll and not carry_seen and matched_total == 0 and not tank_seen and worth_wait_bonus <= 0:
             effective_fit = round(effective_fit * .88, 6)
         avg_val = entry["stats"].get("avg") if isinstance(entry.get("stats"), dict) else None
         win_val = entry["stats"].get("win") if isinstance(entry.get("stats"), dict) else None
@@ -880,6 +933,8 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             goal_tie = max(0.0, min(1.0, (8.0 - avg_placement) / 5.0)) if avg_placement < 9.0 else float(strength)
         score = round(100.0 * effective_fit + 0.40 * goal_tie + 0.05 * float(strength), 4)
         reasons = []
+        if worth_wait_reason:
+            reasons.append(worth_wait_reason)
         if reroll_star_reason:
             reasons.append(reroll_star_reason)
         if art_reasons:

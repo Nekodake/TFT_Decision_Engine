@@ -17,9 +17,11 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-    QMainWindow, QProgressBar, QPushButton, QVBoxLayout, QWidget,
+    QApplication, QFileDialog, QFrame, QHBoxLayout,
+    QProgressBar, QVBoxLayout, QWidget,
 )
+from .localized import QComboBox, QLabel, QMainWindow, QPushButton, refresh_all_qt_i18n
+from ..i18n import get_language, is_traditional, set_language
 
 from .. import APP_VERSION, RELEASES_URL, capture, check_latest_release, diagnostics as debug
 from ..augment_pillar import augment_icon_directory, fetch_augment_icons
@@ -163,6 +165,7 @@ class QtApp(QMainWindow):
         self.state = GameState()
         self.decisions = []
         self.owned_augments = []
+        self.worth_wait_unit = None
         self._aug_round_burst_until = 0.0
         self._aug_burst_stage = None
         self.unlocked_champions = set()
@@ -419,6 +422,13 @@ class QtApp(QMainWindow):
         set_btn.clicked.connect(self.show_settings)
         hl.addWidget(set_btn)
 
+        self.lang_button = QPushButton("简体" if is_traditional() else "繁體")
+        self.lang_button._i18n_verbatim = True
+        self.lang_button.setProperty("variant", "ghost")
+        self.lang_button.setToolTip("一键切换界面语言：简体中文 / 繁體中文（台服官方譯名 · 即時生效）")
+        self.lang_button.clicked.connect(self.toggle_language)
+        hl.addWidget(self.lang_button)
+
         log_btn = QPushButton("日志")
         log_btn.setProperty("variant", "ghost")
         log_btn.clicked.connect(self.show_diagnostics)
@@ -583,6 +593,7 @@ class QtApp(QMainWindow):
             on_dismiss_pending_aug=self.dismiss_pending_aug_pick,
             on_add_augment=self.open_manual_augment_picker,
             on_toggle_unit_star=self.toggle_manual_unit_star,
+            on_pick_worth_wait_unit=self.set_worth_wait_unit,
         )
 
     def set_catalog(self, catalog):
@@ -1900,6 +1911,38 @@ class QtApp(QMainWindow):
             self._save_active_match_state()
             debug.record("match.champions_unlocked", unlocked=newly)
 
+    def toggle_language(self):
+        """Toggle UI presentation language live between Simplified Chinese (zh_CN) and Taiwan Traditional (zh_TW)."""
+        nxt = "zh_CN" if is_traditional() else "zh_TW"
+        set_language(nxt, persist=True)
+        if hasattr(self, "lang_button") and self.lang_button is not None:
+            self.lang_button._i18n_verbatim = True
+            self.lang_button.setText("简体" if nxt == "zh_TW" else "繁體")
+        refresh_all_qt_i18n()
+        # Force live re-render of overlay, detail popup, shop highlights, and quick lookup list
+        if self.overlay is not None:
+            self.overlay._last_sig = None
+            if getattr(self.overlay, "detail_popup", None) is not None:
+                self.overlay.detail_popup.current_key = None
+        if self.quick_lookup is not None:
+            self.quick_lookup.render_list()
+            self.quick_lookup.render_detail()
+        if getattr(self, "quick_lookup_overlay", None) is not None and self.quick_lookup_overlay.isVisible():
+            self.quick_lookup_overlay.panel.render_list()
+            self.quick_lookup_overlay.panel.render_detail()
+        self.update_overlay()
+        self.set_status("已切換為繁體中文（台服官方譯名）" if nxt == "zh_TW" else "已切换为简体中文")
+
+    def set_worth_wait_unit(self, unit_id):
+        """Pin or clear the champion granted by 'Worth the Wait' / 'Worth the Wait II'."""
+        self.worth_wait_unit = str(unit_id) if unit_id else None
+        if self.ranking_catalog and self.worth_wait_unit:
+            nm = self.ranking_catalog.name(self.worth_wait_unit)
+            self.set_status(f"值得等待已指定赠送弈子：{nm}，正在推荐对应阵容")
+        elif self.worth_wait_unit is None:
+            self.set_status("已清除值得等待手动指定，恢复自动识别")
+        self.update_overlay()
+
     def _with_manual_overrides(self, scan_dict):
         out = dict(scan_dict or {})
         if self.manual_owned_items:
@@ -1911,6 +1954,8 @@ class QtApp(QMainWindow):
             out["unlocked_units"] = sorted(merged)
         if getattr(self, "gwen_salvage_encounter", False):
             out["gwen_salvage_encounter"] = True
+        if getattr(self, "worth_wait_unit", None):
+            out["worth_wait_unit"] = self.worth_wait_unit
         return out
 
     def _apply_board_scan(self, scan, catalog, restore, trigger):
@@ -1989,6 +2034,7 @@ class QtApp(QMainWindow):
         if new_st_now is not None and new_st_now[0] == 1 and (self.owned_augments or self.unlocked_champions):
             stale_augs = list(self.owned_augments)
             self.owned_augments = []
+            self.worth_wait_unit = None
             self._aug_round_burst_until = 0.0
             self._aug_burst_stage = None
             self.state.augments = []
@@ -2950,6 +2996,7 @@ class QtApp(QMainWindow):
         self.state = GameState(season=self.catalog.season, patch=self.catalog.patch,
                                catalog_snapshot=self.catalog.snapshot) if self.catalog else GameState()
         self.owned_augments = []
+        self.worth_wait_unit = None
         self._aug_round_burst_until = 0.0
         self._aug_burst_stage = None
         self.unlocked_champions.clear()

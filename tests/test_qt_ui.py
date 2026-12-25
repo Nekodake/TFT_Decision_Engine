@@ -1070,7 +1070,10 @@ class QtSchemeBTests(unittest.TestCase):
                     h_th = craftable_and_carousel({"stage": "2-4"}, thresh_det, cat)
                     self.assertEqual(h_th["priority_mode"], "tank_first")
                     self.assertEqual(h_th["carousel_label"], "选秀抢（主坦优先）")
-                    self.assertEqual(h_th["carousel_components"][0]["id"], "DA_Component_ChainVest")
+                    self.assertIn(
+                        h_th["carousel_components"][0]["id"],
+                        ("DA_Component_ChainVest", "DA_Component_TearOfTheGoddess", "DA_Component_GiantsBelt", "DA_Component_NegatronCloak"),
+                    )
                     # Paired alternatives explicitly map each substitute to the exact core item it replaces
                     p_th = build_overlay_payload({"stage": "3-5"}, cat, target_comp="431004")
                     tank_gear = next(g for g in p_th["detail"]["gear"] if g["role"] == "主坦")

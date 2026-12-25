@@ -2187,6 +2187,152 @@ class MatchAuditRegressionTests(unittest.TestCase):
         self.assertIn("D 干", p10)
         self.assertNotIn("冲 10", p10)
 
+    def test_v137_worth_wait_radiant_empty_guard_recipe_mini_icons_and_combo_popup(self):
+        import os
+        from PIL import Image, ImageDraw
+        from tft_assistant.board_directions import recommend_directions
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.overlay_model import build_overlay_payload
+        from tft_assistant.visual_attributes import ItemIcons, scan_inventory
+
+        # 1) Worth the Wait / Worth the Wait II strongly recommends matching comps (both explicit & auto-board)
+        scan_ww = {
+            "stage": "2-2", "level": 4, "gold": 10, "hp": 100,
+            "traits": [], "equipped_items": [], "inventory_items": [], "inventory_components": {},
+            "shop_units": [None] * 5, "recap_units": [],
+            "worth_wait_unit": "DA_Kennen19",
+        }
+        rec_ww = recommend_directions(
+            scan_ww, self.catalog, source="metatft", goal="win", limit=3,
+            owned_augments=["DA_WorththeWait"],
+        )
+        self.assertTrue(rec_ww["candidates"])
+        top_c = rec_ww["candidates"][0]
+        self.assertTrue(
+            any("值得等待" in r and "凯南" in r for r in (top_c.get("reasons") or [])),
+            f"Expected Worth the Wait Kennen boost in top candidate, got {top_c}",
+        )
+        # Worth the Wait II (2-cost, e.g. 2★ Jax auto-detected on board without explicit picker!)
+        scan_ww2 = {
+            "stage": "2-5", "level": 5, "gold": 20, "hp": 100,
+            "traits": [], "equipped_items": [], "inventory_items": [], "inventory_components": {},
+            "shop_units": [None] * 5,
+            "recap_units": [{"id": "DA_Jax19", "name": "贾克斯", "stars": 2, "stars_known": True}],
+        }
+        rec_ww2 = recommend_directions(
+            scan_ww2, self.catalog, source="metatft", goal="win", limit=3,
+            owned_augments=["DA_WorththeWaitII"],
+        )
+        self.assertTrue(
+            any("贾克斯" in c["name"] and any("值得等待" in r for r in c["reasons"]) for c in rec_ww2["candidates"][:2]),
+            f"Expected Jax comp boosted for Worth the Wait II, got {rec_ww2['candidates'][:2]}",
+        )
+
+        # 2) Bright pink/gold empty bench slots MUST NOT false-match Radiant Hand of Justice!
+        img = Image.new("RGB", (1920, 1080), (210, 130, 145))
+        draw = ImageDraw.Draw(img)
+        # Draw 6 bright empty golden-pink bench slots on the left rail
+        for idx in range(6):
+            y0 = 260 + idx * 52
+            draw.rectangle((14, y0, 52, y0 + 38), fill=(195, 160, 120), outline=(120, 95, 70), width=2)
+        icons = ItemIcons(self.catalog)
+        inv_res = scan_inventory(img, icons)
+        self.assertEqual(inv_res["items"], [], f"Empty bright bench false-matched: {inv_res['items']}")
+
+        # 3) Detail payload gear & overflow_gear include 2 component_ids + recipe for craftable items,
+        #    and offscreen DetailPopup + S19ToolsDialog (with opaque QComboBox popup) render cleanly!
+        mt = CompLibrary(self.catalog, "metatft")
+        cid = next(str(c["id"]) for c in mt.entries() if "奇亚娜" in c.get("name", "") and "非主流" in c.get("name", ""))
+        payload = build_overlay_payload(
+            {**scan_ww, "stage": "2-2"}, self.catalog, target_comp=cid, library=mt,
+            owned_augments=["DA_WorththeWait"],
+        )
+        self.assertEqual((payload.get("worth_wait_state") or {}).get("unit_id"), "DA_Kennen19")
+        core_items = [it for g in (payload["detail"].get("gear") or []) for it in g.get("items", [])]
+        self.assertTrue(any(len(it.get("component_ids") or []) == 2 and it.get("recipe") for it in core_items))
+        ov_items = [it for g in (payload["detail"].get("overflow_gear") or []) for it in g.get("items", [])]
+        self.assertTrue(any(len(it.get("component_ids") or []) == 2 and it.get("recipe") for it in ov_items))
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.qt_ui.overlay import QtAdviceOverlay
+        from tft_assistant.qt_ui.s19_tools import QtS19ToolsDialog
+
+        app = QApplication.instance() or QApplication([])
+        ov = QtAdviceOverlay(on_close=lambda: None, on_pick_worth_wait_unit=lambda u: None)
+        try:
+            ov.update_structured(payload, show=True, catalog=self.catalog)
+            ov.pin_btn.click()
+            app.processEvents()
+            self.assertGreater(ov.detail_popup.height(), 200)
+        finally:
+            ov.close_overlay()
+
+        dlg = QtS19ToolsDialog(self.catalog, initial_tab="emblem")
+        try:
+            app.processEvents()
+            self.assertTrue(dlg.level_combo.view().autoFillBackground())
+            self.assertTrue(dlg.emblem_combo.view().autoFillBackground())
+        finally:
+            dlg.close()
+
+    def test_traditional_chinese_ocr_search_and_live_ui_switch(self):
+        import os
+        from tft_assistant.board_scanner import _parse_trait, _resolve_shop_champion
+        from tft_assistant.capture import Window, is_likely_game_window
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.i18n import get_language, set_language, to_simplified, to_traditional, ui_text
+
+        # 1) Official zh_TW dictionary + zero-dependency LCMapStringW conversion
+        orig_lang = get_language()
+        try:
+            set_language("zh_TW", persist=False)
+            self.assertEqual(ui_text("云顶决策助手"), "聯盟戰棋決策助手")
+            self.assertIn("增幅裝置", ui_text("海克斯推荐"))
+            self.assertIn("姬亞娜", ui_text("非主流 · 奇亚娜"))
+            self.assertIn("精進之矛", ui_text("可立刻合：朔极之矛"))
+            self.assertIn("後排", ui_text("后排主C站在最后"))
+
+            # 2) Catalog + OCR + CompLibrary search understand Taiwan official names!
+            self.assertEqual(self.catalog.resolve("姬亞娜", "champions"), "DA_Qiyana19")
+            self.assertEqual(self.catalog.resolve("瑟菈紛", "champions"), "DA_Seraphine19_Indie")
+            self.assertEqual(self.catalog.resolve("精進之矛", "items"), "DA_SpearOfShojin")
+            self.assertEqual(self.catalog.resolve("殺五社", "traits"), "DA_Pentakill19")
+            self.assertEqual(_resolve_shop_champion("姬亞娜", self.catalog), "DA_Qiyana19")
+            tw_trait = _parse_trait("殺五社 3/5", 0.95, self.catalog)
+            self.assertIsNotNone(tw_trait)
+            self.assertEqual(tw_trait["id"], "DA_Pentakill19")
+            self.assertTrue(is_likely_game_window(Window(201, "聯盟戰棋", 1920, 1080, "RiotWindowClass")))
+            self.assertFalse(is_likely_game_window(Window(202, "聯盟戰棋決策助手", 1280, 800, "Qt683QWindowIcon")))
+
+            # Search with Taiwan champion / item names returns exact matching comps
+            mt = CompLibrary(self.catalog, "metatft")
+            hits_q = mt.entries("win", query="姬亞娜", all_comps=True, limit=5)
+            self.assertTrue(any("奇亚娜" in h["name"] for h in hits_q))
+            hits_shojin = mt.entries("win", query="精進之矛", all_comps=True, limit=5)
+            self.assertTrue(len(hits_shojin) > 0)
+
+            # 3) Live Qt widget translation & switch back to zh_CN
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+            from PySide6.QtWidgets import QApplication
+            from tft_assistant.qt_ui.localized import QLabel, QPushButton, refresh_all_qt_i18n
+
+            app = QApplication.instance() or QApplication([])
+            lbl = QLabel("云顶决策助手 · 海克斯推荐")
+            btn = QPushButton("推荐池")
+            self.assertIn("聯盟戰棋決策助手", lbl.text())
+            self.assertIn("增幅裝置", lbl.text())
+            self.assertEqual(btn.text(), "推薦池")
+
+            set_language("zh_CN", persist=False)
+            refresh_all_qt_i18n()
+            self.assertEqual(lbl.text(), "云顶决策助手 · 海克斯推荐")
+            self.assertEqual(btn.text(), "推荐池")
+            self.assertEqual(to_simplified("聯盟戰棋"), "联盟战棋")
+            self.assertEqual(to_traditional("激活羁绊"), "激活特性")
+        finally:
+            set_language(orig_lang, persist=False)
+
 
 if __name__ == "__main__":
     unittest.main()

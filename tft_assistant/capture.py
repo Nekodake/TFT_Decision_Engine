@@ -42,6 +42,7 @@ _NON_GAME_TITLE_MARKERS = (
     " - firefox",
     "tft_decision_engine",
     "云顶决策助手",
+    "聯盟戰棋決策助手",
 )
 
 
@@ -64,6 +65,7 @@ def is_likely_game_window(window: Window) -> bool:
         or title_low == "league of legends (tm) client"
         or "teamfight tactics" in title_low
         or "云顶之弈" in title_low
+        or "聯盟戰棋" in title_low
     )
 
 
@@ -80,7 +82,7 @@ def game_window_priority(window: Window) -> tuple[int, int, str]:
         rank = 2
     else:
         rank = 3
-    return (rank, 0 if any(w in title_low for w in ("league", "云顶", "teamfight", "tft")) else 1, window.title)
+    return (rank, 0 if any(w in title_low for w in ("league", "云顶", "聯盟戰棋", "teamfight", "tft")) else 1, window.title)
 
 
 def windows() -> list[Window]:

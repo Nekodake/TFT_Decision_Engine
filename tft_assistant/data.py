@@ -114,10 +114,14 @@ class Catalog:
                 if eid not in items_map:
                     items_map[eid] = dict(einfo)
         self._aliases = {}
+        from .i18n import to_simplified, tw_entity_aliases
         for kind, entries in self.entities.items():
             index = {}
+            tw_map = tw_entity_aliases(kind)
             for identifier, entry in entries.items():
-                for text in [identifier, api_alias(identifier, self.season), entry["name"]]:
+                variants = [identifier, api_alias(identifier, self.season), entry["name"]]
+                variants.extend(tw_map.get(identifier) or ())
+                for text in variants:
                     index.setdefault(normalized(text), set()).add(identifier)
                 if kind == "champions" and entry["name"] == "卡蜜尔":
                     index.setdefault(normalized("卡密尔"), set()).add(identifier)
@@ -129,7 +133,7 @@ class Catalog:
             m_sid = re.fullmatch(r"SYNTH_GOLD_(\d{1,3})", raw_t)
             if m_sid:
                 return f"SYNTH_GOLD_{int(m_sid.group(1))}"
-            m_cn = re.fullmatch(r"(?:立刻|立即)?获得\s*(\d{1,3})\s*金币", raw_t)
+            m_cn = re.fullmatch(r"(?:立刻|立即)?[获獲]得\s*(\d{1,3})\s*金[币幣]", raw_t)
             if m_cn:
                 amt = int(m_cn.group(1))
                 if 5 <= amt <= 200:
@@ -140,6 +144,11 @@ class Catalog:
         if kind == "champions" and legacy_season and int(legacy_season[1]) != self.season:
             return None
         found = self._aliases[kind].get(normalized(text), set())
+        if not found:
+            from .i18n import to_simplified
+            simp = to_simplified(text)
+            if simp != text:
+                found = self._aliases[kind].get(normalized(simp), set())
         if not found:
             found = self._aliases[kind].get(api_alias(text, self.season), set())
         return next(iter(found)) if len(found) == 1 else None
@@ -159,10 +168,12 @@ class Catalog:
         if exact:
             return exact
         # OCR guesses are deliberately conservative. Unrecognized names remain unknown.
+        from .i18n import to_simplified
         clean = normalized(text)
+        clean_simp = normalized(to_simplified(text))
         matches = set()
         for key, identifiers in self._aliases[kind].items():
-            if len(key) >= 3 and key in clean and not key.isascii():
+            if len(key) >= 3 and not key.isascii() and (key in clean or (clean_simp != clean and key in clean_simp)):
                 matches.update(identifiers)
         return next(iter(matches)) if len(matches) == 1 else None
 

@@ -3265,6 +3265,7 @@ def gear_alternatives(group, primary_items, limit=3):
         # Never force a bogus substitution pair onto an irreplaceable item when no valid slot matches
         if not rep_id:
             continue
+        comp_ids = [part["id"] for part in (it.get("components") or []) if part.get("id")][:2]
         recipe = " + ".join(part["name"] for part in (it.get("components") or []))
         for idx, p_it in enumerate(primaries):
             if p_it.get("id") == rep_id:
@@ -3274,6 +3275,7 @@ def gear_alternatives(group, primary_items, limit=3):
             "id": iid,
             "name": it.get("name", ""),
             "recipe": recipe,
+            "component_ids": comp_ids,
             "replaces_id": rep_id,
             "replaces_name": rep_name,
             "role_hint": role_hint,
@@ -3557,6 +3559,19 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
     owned_pool = Counter(gear_hints.get("held_finished_counts") or {})
     hand_authored = provider in ("TFT Academy", CUSTOM_PROVIDER)
     builds = {b["unit"]["id"]: b["items"] for b in (details.get("source_builds") or [])} if details and hand_authored else {}
+    recipes_map = ((catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes") or {}) if catalog else {}
+
+    def _item_comp_ids_and_recipe(it_obj: dict) -> tuple[list[str], str]:
+        c_objs = [p for p in (it_obj.get("components") or []) if isinstance(p, dict) and p.get("id")]
+        c_ids = [p["id"] for p in c_objs[:2]]
+        rec_s = " + ".join(p.get("name") or (catalog.name(p["id"]) if catalog else p["id"]) for p in c_objs[:2])
+        if len(c_ids) < 2 and it_obj.get("id"):
+            fb = list(recipes_map.get(base_item_id(it_obj["id"])) or ())[:2]
+            if len(fb) == 2:
+                c_ids = fb
+                rec_s = " + ".join((catalog.name(c) if catalog else c) for c in fb)
+        return c_ids, rec_s
+
     popup_gear = []
     carry_id = None
     tank_id = None
@@ -3569,7 +3584,7 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
         item_list = builds.get(unit_obj.get("id"), group.get("summary") or [])
         formatted_items = []
         for it in item_list[:3]:
-            recipe = " + ".join(part["name"] for part in (it.get("components") or []))
+            comp_ids, recipe = _item_comp_ids_and_recipe(it)
             iid = it.get("id")
             biid = base_item_id(iid) if iid else None
             is_owned_it = bool(biid and owned_pool.get(biid, 0) > 0)
@@ -3582,6 +3597,7 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
                 "id": iid,
                 "name": it.get("name", ""),
                 "recipe": recipe,
+                "component_ids": comp_ids,
                 "core_note": c_note,
                 "owned": is_owned_it,
             })
@@ -3599,11 +3615,12 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
         item_list = builds.get(unit_obj.get("id"), group.get("summary") or [])
         formatted_items = []
         for it in item_list[:3]:
-            recipe = " + ".join(part["name"] for part in (it.get("components") or []))
+            comp_ids, recipe = _item_comp_ids_and_recipe(it)
             formatted_items.append({
                 "id": it.get("id"),
                 "name": it.get("name", ""),
                 "recipe": recipe,
+                "component_ids": comp_ids,
                 "core_note": item_irreplaceable_note(it.get("id")),
             })
         if formatted_items:
@@ -4004,6 +4021,13 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             "name": catalog.name(aid),
             "switch_choices": switch_choices,
         })
+    ww_cost = 2 if "DA_WorththeWaitII" in owned_augs else (1 if "DA_WorththeWait" in owned_augs else 0)
+    ww_uid = scan.get("worth_wait_unit") if isinstance(scan, dict) else None
+    worth_wait_state = {
+        "cost": ww_cost,
+        "unit_id": ww_uid,
+        "unit_name": (catalog.name(ww_uid) if ww_uid else None),
+    } if ww_cost else None
     held_emblems = sorted(detect_held_emblems(scan, catalog), key=lambda e: e["item_id"])
     unlocked_spat_line, _ = build_spatula_pan_advice(scan, catalog, details=None)
     base_emblem_line = (
@@ -4195,6 +4219,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                    craft_line, craft_caution_line, tempo_slam_line, carousel_line, reforge_line, missing_gear_line, roster_progress_line,
                    locked_emblem_line, locked_artifact_line, unlocked_sig,
                    eff_pacing, eff_tempo, owned_aug_line,
+                   (worth_wait_state["cost"], worth_wait_state["unit_id"]) if worth_wait_state else None,
                    tuple((c["id"], len(c["switch_choices"])) for c in owned_augment_chips),
                    tuple(p["id"] for p in pending_aug_opts),
                    (sera_hl or {}).get("tone"), (sera_hl or {}).get("label"), len(excluded))
@@ -4228,6 +4253,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 "seraphine_highlight": sera_hl,
                 "owned_aug_line": owned_aug_line,
                 "owned_augment_chips": owned_augment_chips,
+                "worth_wait_state": worth_wait_state,
                 "pending_aug_pick": pending_aug_opts,
                 "shop_highlight_slots": shop_slots,
                 "excluded_count": len(excluded),
@@ -4419,6 +4445,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
     sig = ("comps", hud_badge, source, goal, target_comp, is_stage1, stage1_compact, stage1_preview_line,
            shop_line, top_craft_line, slam_line,
            top_carousel_line, top_reforge_line, emblem_line, artifact_line, owned_aug_line,
+           (worth_wait_state["cost"], worth_wait_state["unit_id"]) if worth_wait_state else None,
            tuple(sorted(_unlocked_unit_ids_from_scan(scan))),
            tuple((c["id"], len(c["switch_choices"])) for c in owned_augment_chips),
            tuple(p["id"] for p in pending_aug_opts),
@@ -4446,6 +4473,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         "artifact_line": artifact_line,
         "owned_aug_line": owned_aug_line,
         "owned_augment_chips": owned_augment_chips,
+        "worth_wait_state": worth_wait_state,
         "pending_aug_pick": pending_aug_opts,
         "seraphine_alert": top_seraphine_alert,
         "shop_highlight_slots": shop_slots,

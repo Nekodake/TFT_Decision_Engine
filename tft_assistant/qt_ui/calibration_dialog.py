@@ -5,9 +5,10 @@ from PIL import Image
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
+    QFileDialog, QFrame, QHBoxLayout,
     QSlider, QVBoxLayout, QWidget,
 )
+from .localized import QDialog, QLabel, QPushButton
 
 from .. import capture
 from ..calibration import (

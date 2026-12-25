@@ -8,7 +8,8 @@ from PySide6.QtGui import (
     QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath,
     QPen, QPixmap, QPolygonF,
 )
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QToolTip, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolTip, QWidget
+from .localized import QCheckBox, QLabel, QPushButton
 
 from ..unit_identity import reference_directory
 from ..visual_attributes import item_directory
@@ -47,6 +48,15 @@ class QtIconCache:
             except Exception:
                 self.portrait_dir = self.item_dir = None
 
+    def icon_path(self, identifier, *, item=False) -> str | None:
+        if not identifier:
+            return None
+        folder = self.item_dir if item else self.portrait_dir
+        if not folder:
+            return None
+        path = folder / (hashlib.sha256(str(identifier).encode()).hexdigest()[:20] + ".png")
+        return path.as_posix() if path.is_file() else None
+
     def get(self, identifier, size, *, item=False, dim=False, radius=8):
         if not identifier:
             return None
@@ -80,6 +90,36 @@ class QtIconCache:
             except (OSError, ValueError):
                 self._pixmaps[key] = None
         return self._pixmaps[key]
+
+
+def format_item_recipe_tooltip(icon_cache, title: str, *, component_ids=None, recipe: str = "", extra_lines=None) -> str:
+    """Build a crisp HTML hover tooltip displaying component mini-icons + recipe path."""
+    import html as _html
+    from ..i18n import ui_text
+
+    lines = [f"<b style='color:#F5DC9B;'>{_html.escape(ui_text(title))}</b>"]
+    c_ids = [c for c in (component_ids or ()) if c]
+    parts_txt = [p.strip() for p in str(recipe or "").split("+") if p.strip()]
+    if len(c_ids) == 2 and len(parts_txt) == 2 and icon_cache is not None:
+        p0 = icon_cache.icon_path(c_ids[0], item=True)
+        p1 = icon_cache.icon_path(c_ids[1], item=True)
+        n0 = _html.escape(ui_text(parts_txt[0]))
+        n1 = _html.escape(ui_text(parts_txt[1]))
+        img0 = f"<img src='file:///{p0}' width='16' height='16' style='vertical-align:middle;'> " if p0 else ""
+        img1 = f"<img src='file:///{p1}' width='16' height='16' style='vertical-align:middle;'> " if p1 else ""
+        lines.append(
+            f"<span style='color:#E5C57A;'>{_html.escape(ui_text('合成路径：'))}</span>"
+            f"{img0}{n0} + {img1}{n1}"
+        )
+    elif recipe:
+        lines.append(
+            f"<span style='color:#E5C57A;'>{_html.escape(ui_text('合成路径：'))}</span>"
+            f"{_html.escape(ui_text(recipe))}"
+        )
+    for extra in (extra_lines or ()):
+        if extra:
+            lines.append(_html.escape(ui_text(str(extra))))
+    return "<div style='line-height:1.45;'>" + "<br>".join(lines) + "</div>"
 
 
 class GlassSurface(QFrame):

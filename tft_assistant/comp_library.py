@@ -461,8 +461,23 @@ class CompLibrary:
 
     def entries(self, goal="win", query="", all_comps=False, owned_components=None, limit=LIBRARY_LIMIT):
         goal = goal if goal in self.rankings else "win"
-        search_terms = [(term, self.catalog.resolve(token, "champions"))
-                        for token in query.split() if (term := normalized(token))]
+        from .i18n import to_simplified
+        search_terms = []
+        for token in query.split():
+            term = normalized(token)
+            if not term:
+                continue
+            cand_terms = {term}
+            simp = normalized(to_simplified(token))
+            if simp:
+                cand_terms.add(simp)
+            for kind in ("champions", "traits", "items", "augments"):
+                rid = self.catalog.resolve(token, kind)
+                if rid:
+                    cn = normalized(self.catalog.name(rid))
+                    if cn:
+                        cand_terms.add(cn)
+            search_terms.append((cand_terms, self.catalog.resolve(token, "champions")))
         owned = Counter(owned_components) if owned_components is not None else None
         if all_comps or (search_terms and self.source == "academy"):
             entries = self._all_entries[goal]
@@ -474,7 +489,11 @@ class CompLibrary:
                 continue
             if search_terms:
                 unit_ids = {unit["id"] for unit in entry["units"]}
-                if not all(token in self._search[entry["id"]] or identifier in unit_ids for token, identifier in search_terms):
+                haystack = self._search[entry["id"]]
+                if not all(
+                    any(t in haystack for t in cand_terms) or identifier in unit_ids
+                    for cand_terms, identifier in search_terms
+                ):
                     continue
             if owned is not None:
                 entry = {**entry, "component_match": self._component_match(entry, owned)}

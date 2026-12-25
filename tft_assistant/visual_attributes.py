@@ -144,6 +144,14 @@ class ItemIcons:
         if min(x1-x0, y1-y0) < 8 or not .55 <= (x1-x0) / (y1-y0) <= 1.8 or (x1-x0)*(y1-y0) > image.width*image.height*.012:
             return {"status": "unconfirmed", "reason": "装备图标位置尺寸异常"}
         crop = image.crop(rect).convert("RGB")
+        # Reject flat / low-texture empty slots (e.g. bright pink/gold arena floor showing through
+        # an empty left-bench slot) before normalized template correlation can false-match glowing icons.
+        inner_dx, inner_dy = max(1, round(crop.width * .18)), max(1, round(crop.height * .18))
+        inner_rgb = np.asarray(crop.crop((inner_dx, inner_dy, max(inner_dx + 2, crop.width - inner_dx), max(inner_dy + 2, crop.height - inner_dy))))
+        inner_std = float(np.std(inner_rgb)) if inner_rgb.size else 0.0
+        if inner_std < 18.0:
+            return {"status": "unconfirmed", "id": None, "name": "", "score": 0.0, "margin": 0.0,
+                    "bbox": box, "method": "local_item_icon", "reason": "区域纹理过平，疑似空槽背景"}
         patches = []
         for inset in (0, .08, .16):
             dx, dy = round(crop.width*inset), round(crop.height*inset)
@@ -186,9 +194,16 @@ class ItemIcons:
             score, identifier = top_score, top_id
         second_distinct = next((row[0] for row in scores if base_item_id(row[2]) != top_family), 0.0)
         margin = score - second_distinct
-        accepted = score >= .76 and margin >= .055
+        item_name = self.catalog.name(identifier) or ""
+        is_radiant = ("Radiant" in str(identifier) or "光明" in item_name)
+        if is_radiant:
+            # Bright golden/pink Radiant icons can false-match glowing arena backgrounds at 0.76;
+            # real Radiant icons carry sharp gold artwork and match cleanly above 0.86.
+            accepted = score >= .86 and margin >= .08 and inner_std >= 24.0
+        else:
+            accepted = score >= .76 and margin >= .055
         return {"status": "matched" if accepted else "unconfirmed", "id": identifier if accepted else None,
-                "name": self.catalog.name(identifier), "score": round(score, 4), "margin": round(margin, 4),
+                "name": item_name, "score": round(score, 4), "margin": round(margin, 4),
                 "bbox": box, "method": "local_item_icon", "reason": "图标匹配分数或差距不足" if not accepted else "本地图标匹配，分数不是正确概率"}
 
 
@@ -212,12 +227,29 @@ def scan_inventory(image, icons):
         if any(abs((box[0]+box[2]-old[0]-old[2])/2) < height*.012 and abs((box[1]+box[3]-old[1]-old[3])/2) < height*.014 for old in selected):
             continue
         selected.append(box)
+    # Real left-rail item bench slots sit in a single vertical column; drop off-column arena floor squares.
+    if len(selected) >= 3:
+        cxs = sorted((b[0] + b[2]) * 0.5 for b in selected)
+        med_cx = cxs[len(cxs) // 2]
+        selected = [b for b in selected if abs((b[0] + b[2]) * 0.5 - med_cx) <= height * .018]
     output = []
     for box in sorted(selected, key=lambda box: box[1]):
         x0, y0, x1, y1 = box
         inset = max(2, round((x1-x0)*.2))
         patch = region[y0-top+inset:y1-top-inset, x0+inset:x1-inset]
-        if patch.size and float(np.mean(patch)) < 35 and float(np.std(patch)) < 18:
+        is_empty_slot = False
+        if patch.size:
+            p_mean = float(np.mean(patch))
+            p_std = float(np.std(patch))
+            if (p_mean < 35 and p_std < 18) or p_std < 22.0:
+                is_empty_slot = True
+            else:
+                gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY).astype(np.float32)
+                gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+                gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+                if float(np.mean(np.hypot(gx, gy))) < 28.0:
+                    is_empty_slot = True
+        if is_empty_slot:
             output.append({"status": "empty", "bbox": normalized_box(box, image)})
         else:
             output.append(icons.identify(image, normalized_box(box, image)))

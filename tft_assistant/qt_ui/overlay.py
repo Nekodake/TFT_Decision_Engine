@@ -2,20 +2,21 @@
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+    QApplication, QFrame, QGridLayout, QHBoxLayout,
     QScrollArea, QVBoxLayout, QWidget,
 )
+from .localized import QLabel, QPushButton
 
 from .. import diagnostics as debug
 from ..overlay_model import DEFAULT_OVERLAY_PREFS, load_overlay_prefs, save_overlay_prefs
 from .theme import (
     BG_HEX, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_DIM_HEX, GOLD_HEX, MUTED_HEX,
-    SUCCESS_BG, SUCCESS_HEX, WARN_BG, WARN_HEX,
+    SURFACE_HEX, SUCCESS_BG, SUCCESS_HEX, WARN_BG, WARN_HEX,
     brand_pixmap, configure_overlay_win32, qfont, show_overlay_noactivate,
 )
 from .widgets import (
     ChampionPortrait, GlassCard, GlassSurface, HexBoardWidget,
-    QtIconCache, SegmentedSwitch, pill_badge,
+    QtIconCache, SegmentedSwitch, format_item_recipe_tooltip, pill_badge,
 )
 
 
@@ -174,6 +175,7 @@ class QtDetailPopup(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.icon_cache = icon_cache
         self.on_enter = on_enter
@@ -495,11 +497,18 @@ class QtDetailPopup(QWidget):
                             (a["name"] + "(次选)" if a.get("degraded") else a["name"])
                             for a in alts[:3] if a.get("replaces_id") == item.get("id")
                         ]
-                        alt_tip = ("\n可平替：" + " / ".join(slot_alts)) if slot_alts else ""
-                        note_tip = f"\n{core_note}" if core_note else ""
-                        status_tip = "\n状态：✓ 已有（点击取消标记）" if is_owned_it else "\n点击手动标记「已有」以扣除选秀缺口"
-                        tip = item["name"] + (f"\n合成：{recipe}" if recipe else "") + note_tip + alt_tip + (
-                            status_tip if self.on_toggle_owned_item else ""
+                        extras = []
+                        if core_note:
+                            extras.append(core_note)
+                        if slot_alts:
+                            extras.append("可平替：" + " / ".join(slot_alts))
+                        if self.on_toggle_owned_item:
+                            extras.append("状态：✓ 已有（点击取消标记）" if is_owned_it else "点击手动标记「已有」以扣除选秀缺口")
+                        tip = format_item_recipe_tooltip(
+                            self.icon_cache, item["name"],
+                            component_ids=item.get("component_ids"),
+                            recipe=recipe or "",
+                            extra_lines=extras,
                         )
                         ic = _ToggleableItemIcon(
                             pix, item.get("id"), owned=is_owned_it,
@@ -523,11 +532,16 @@ class QtDetailPopup(QWidget):
                         role_hint = alt.get("role_hint") or ""
                         recipe = alt.get("recipe") or ""
                         prefix_lbl = "降级次选" if alt.get("degraded") else "平替"
-                        tip = (
+                        title_alt = (
                             f"{prefix_lbl} · 缺「{rep_name}」→ 换「{alt['name']}」"
                             + (f"（{role_hint}）" if role_hint else "")
                             if rep_name else f"平替 · {alt['name']}"
-                        ) + (f"\n合成：{recipe}" if recipe else "")
+                        )
+                        tip = format_item_recipe_tooltip(
+                            self.icon_cache, title_alt,
+                            component_ids=alt.get("component_ids"),
+                            recipe=recipe,
+                        )
                         rep_pix = self.icon_cache.get(rep_id, 14, item=True, radius=3) if rep_id else None
                         if rep_pix:
                             pair = QFrame()
@@ -587,7 +601,12 @@ class QtDetailPopup(QWidget):
                         ic.setPixmap(pix)
                         ic.setFixedSize(22, 22)
                         recipe = item.get("recipe")
-                        ic.setToolTip(item["name"] + (f"\n合成：{recipe}" if recipe else ""))
+                        tip = format_item_recipe_tooltip(
+                            self.icon_cache, item["name"],
+                            component_ids=item.get("component_ids"),
+                            recipe=recipe or "",
+                        )
+                        ic.setToolTip(tip)
                         cl.addWidget(ic)
                 orow.addWidget(card, 1)
             self.body_layout.addLayout(orow)
@@ -839,7 +858,8 @@ class QtAdviceOverlay(QWidget):
                  on_exit_augment=None, on_reset_initial=None, on_refresh=None,
                  on_toggle_owned_item=None, on_adjust_stage1_bought=None,
                  on_switch_auto_augment=None, on_dismiss_pending_aug=None,
-                 on_add_augment=None, on_toggle_unit_star=None):
+                 on_add_augment=None, on_toggle_unit_star=None,
+                 on_pick_worth_wait_unit=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -849,6 +869,7 @@ class QtAdviceOverlay(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setWindowTitle("云顶即时建议")
 
@@ -864,6 +885,7 @@ class QtAdviceOverlay(QWidget):
         self.on_reset_initial = on_reset_initial
         self.on_refresh = on_refresh
         self.on_toggle_unit_star = on_toggle_unit_star
+        self.on_pick_worth_wait_unit = on_pick_worth_wait_unit
         self.on_toggle_owned_item = on_toggle_owned_item
         self.on_adjust_stage1_bought = on_adjust_stage1_bought
         self.on_switch_auto_augment = on_switch_auto_augment
@@ -1769,6 +1791,17 @@ class QtAdviceOverlay(QWidget):
                         active=True,
                         tooltip=f"自动记录纠偏：切换为本轮另一个候选「{nxt_name}」",
                     ))
+            if aid in ("DA_WorththeWait", "DA_WorththeWaitII") and self.on_pick_worth_wait_unit:
+                ww = payload.get("worth_wait_state") or {}
+                ww_cost = 2 if aid == "DA_WorththeWaitII" else 1
+                ww_name = ww.get("unit_name")
+                ww_btn = _mini_btn(
+                    f"送:{ww_name}" if ww_name else f"选{ww_cost}费送牌",
+                    lambda _=False, c=ww_cost: self._open_worth_wait_menu(c),
+                    active=True,
+                    tooltip="指定「值得等待」每回合赠送的弈子，立即推荐对应直通阵容",
+                )
+                row.addWidget(ww_btn)
         if self.on_add_augment and len(chips) < 4:
             row.addWidget(_mini_btn(
                 "+",
@@ -1777,6 +1810,34 @@ class QtAdviceOverlay(QWidget):
             ))
         row.addStretch(1)
         self.structured_layout.addLayout(row)
+
+    def _open_worth_wait_menu(self, cost: int):
+        if not self.on_pick_worth_wait_unit or not self._catalog:
+            return
+        from PySide6.QtWidgets import QMenu
+        champs = (self._catalog.entities.get("champions") or {})
+        cands = sorted(
+            (
+                (info.get("name") or uid, uid)
+                for uid, info in champs.items()
+                if isinstance(info, dict) and int(info.get("cost") or 0) == int(cost)
+            ),
+            key=lambda x: x[0],
+        )
+        menu = QMenu(self)
+        menu.setStyleSheet(
+            f"QMenu {{ background-color: {SURFACE_HEX}; color: {FG_HEX}; border: 1px solid {GOLD_HEX}; "
+            "border-radius: 8px; padding: 4px; font-size: 11px; }"
+            f"QMenu::item {{ padding: 4px 12px; border-radius: 4px; }}"
+            f"QMenu::item:selected {{ background-color: #2E2A1E; color: {GOLD_BRIGHT_HEX}; }}"
+        )
+        clear_act = menu.addAction("清除指定（改为自动识别场上棋子）")
+        clear_act.triggered.connect(lambda _=False: self.on_pick_worth_wait_unit(None))
+        menu.addSeparator()
+        for nm, uid in cands:
+            act = menu.addAction(nm)
+            act.triggered.connect(lambda _=False, u=uid: self.on_pick_worth_wait_unit(u))
+        menu.exec(QCursor.pos())
 
     def _find_updated_detail(self, payload):
         if not self._active_detail:

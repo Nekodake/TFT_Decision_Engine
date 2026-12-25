@@ -4,9 +4,10 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout,
+    QScrollArea, QTextEdit, QVBoxLayout, QWidget,
 )
+from .localized import QComboBox, QDialog, QLabel, QLineEdit, QPushButton
 
 from ..comp_library import CompLibrary
 from ..custom_comps import (

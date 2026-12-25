@@ -6,10 +6,11 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QProgressBar, QPushButton, QScrollArea,
+    QFileDialog, QFrame, QHBoxLayout,
+    QListWidget, QListWidgetItem, QProgressBar, QScrollArea,
     QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
+from .localized import QComboBox, QDialog, QLabel, QLineEdit, QPushButton
 
 from .. import APP_VERSION, ISSUES_URL, RELEASES_URL, diagnostics as debug
 from ..comp_library import CompLibrary

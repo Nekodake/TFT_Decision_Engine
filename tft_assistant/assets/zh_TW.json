@@ -1,0 +1,3518 @@
+{
+  "season": 19,
+  "patch": "19.2",
+  "version": "16.24.1",
+  "names": {
+    "champions": {
+      "DA_19_Ahri": [
+        "阿璃"
+      ],
+      "DA_Akali_TrueDamage19": [
+        "阿卡莉"
+      ],
+      "DA_AkaliKDA19": [
+        "阿卡莉"
+      ],
+      "DA_Alistar19": [
+        "亞歷斯塔",
+        "亚历斯塔"
+      ],
+      "DA_Alune19": [
+        "亞盧妮",
+        "亚卢妮"
+      ],
+      "DA_Amumu19": [
+        "阿姆姆"
+      ],
+      "DA_Annie19": [
+        "安妮"
+      ],
+      "DA_Aphelios19": [
+        "亞菲利歐",
+        "亚菲利欧"
+      ],
+      "DA_Ashe19": [
+        "艾希"
+      ],
+      "DA_Aurora19": [
+        "歐羅拉",
+        "欧罗拉"
+      ],
+      "DA_Bard19": [
+        "巴德"
+      ],
+      "DA_BaronNashor19": [
+        "巴龍納什",
+        "巴龙纳什"
+      ],
+      "DA_Braum19": [
+        "布郎姆"
+      ],
+      "DA_Briar19": [
+        "布蕾爾",
+        "布蕾尔"
+      ],
+      "DA_Camille19": [
+        "卡蜜兒",
+        "卡蜜儿"
+      ],
+      "DA_Draven19": [
+        "達瑞文",
+        "达瑞文"
+      ],
+      "DA_DrMundo19": [
+        "蒙多醫生",
+        "蒙多医生"
+      ],
+      "DA_Ekko19": [
+        "艾克"
+      ],
+      "DA_Elise19": [
+        "伊莉絲",
+        "伊莉丝"
+      ],
+      "DA_Evelynn19": [
+        "伊芙琳"
+      ],
+      "DA_Ezreal19": [
+        "伊澤瑞爾",
+        "伊泽瑞尔"
+      ],
+      "DA_Galio19": [
+        "加里歐",
+        "加里欧"
+      ],
+      "DA_Garen19": [
+        "蓋倫",
+        "盖伦"
+      ],
+      "DA_Gnar19": [
+        "吶兒",
+        "呐儿"
+      ],
+      "DA_Gragas19": [
+        "古拉格斯"
+      ],
+      "DA_Graves19": [
+        "葛雷夫"
+      ],
+      "DA_Gwen19": [
+        "關",
+        "关"
+      ],
+      "DA_Illaoi19": [
+        "伊羅旖",
+        "伊罗旖"
+      ],
+      "DA_Janna19": [
+        "珍娜"
+      ],
+      "DA_Jax19": [
+        "賈克斯",
+        "贾克斯"
+      ],
+      "DA_Jhin19": [
+        "燼",
+        "烬"
+      ],
+      "DA_Jinx19": [
+        "吉茵珂絲",
+        "吉茵珂丝"
+      ],
+      "DA_Kaisa19": [
+        "凱莎",
+        "凯莎"
+      ],
+      "DA_Karthus19": [
+        "卡爾瑟斯",
+        "卡尔瑟斯"
+      ],
+      "DA_Katarina19": [
+        "卡特蓮娜",
+        "卡特莲娜"
+      ],
+      "DA_Kayle19": [
+        "凱爾",
+        "凯尔"
+      ],
+      "DA_Kayn19": [
+        "慨影"
+      ],
+      "DA_Kennen19": [
+        "凱能",
+        "凯能"
+      ],
+      "DA_Kobuko19": [
+        "柯布柯"
+      ],
+      "DA_KSante19": [
+        "卡桑帝"
+      ],
+      "DA_LeeSin19": [
+        "李星"
+      ],
+      "DA_Leona19": [
+        "雷歐娜",
+        "雷欧娜"
+      ],
+      "DA_Lillia19": [
+        "莉莉亞",
+        "莉莉亚"
+      ],
+      "DA_Locke19": [
+        "洛克"
+      ],
+      "DA_Lucian19": [
+        "路西恩"
+      ],
+      "DA_Lulu19": [
+        "露璐"
+      ],
+      "DA_Lux19": [
+        "拉克絲",
+        "拉克丝"
+      ],
+      "DA_Malzahar19": [
+        "馬爾札哈",
+        "马尔札哈"
+      ],
+      "DA_Mel19": [
+        "梅爾",
+        "梅尔"
+      ],
+      "DA_MissFortune19": [
+        "好運姐",
+        "好运姐"
+      ],
+      "DA_Mordekaiser19": [
+        "魔鬥凱薩",
+        "魔斗凯萨"
+      ],
+      "DA_Nasus19": [
+        "納瑟斯",
+        "纳瑟斯"
+      ],
+      "DA_Neeko19": [
+        "妮可"
+      ],
+      "DA_Nidalee19": [
+        "奈德麗",
+        "奈德丽"
+      ],
+      "DA_Nunu19": [
+        "努努和威朗普"
+      ],
+      "DA_Olaf19": [
+        "歐拉夫",
+        "欧拉夫"
+      ],
+      "DA_Pyke19": [
+        "派克"
+      ],
+      "DA_Qiyana19": [
+        "姬亞娜",
+        "姬亚娜"
+      ],
+      "DA_Rakan19": [
+        "銳空",
+        "锐空"
+      ],
+      "DA_Rell19": [
+        "銳兒",
+        "锐儿"
+      ],
+      "DA_RenataGlasc19": [
+        "睿娜妲．格萊斯克",
+        "睿娜妲．格莱斯克"
+      ],
+      "DA_Renekton19": [
+        "雷尼克頓",
+        "雷尼克顿"
+      ],
+      "DA_Samira19": [
+        "煞蜜拉"
+      ],
+      "DA_Senna19": [
+        "姍娜",
+        "姗娜"
+      ],
+      "DA_Seraphine19_Indie": [
+        "瑟菈紛",
+        "瑟菈纷"
+      ],
+      "DA_Sett19": [
+        "賽特",
+        "赛特"
+      ],
+      "DA_Shyvana19": [
+        "希瓦娜"
+      ],
+      "DA_Smeech19": [
+        "斯米奇"
+      ],
+      "DA_Sona19": [
+        "索娜"
+      ],
+      "DA_Swain19": [
+        "斯溫",
+        "斯温"
+      ],
+      "DA_Syndra19": [
+        "星朵拉"
+      ],
+      "DA_Taliyah19": [
+        "塔莉雅"
+      ],
+      "DA_Taric19": [
+        "塔里克"
+      ],
+      "DA_Teemo19": [
+        "提摩"
+      ],
+      "DA_Thresh19": [
+        "瑟雷西"
+      ],
+      "DA_Tibbers19": [
+        "泰貝爾",
+        "泰贝尔"
+      ],
+      "DA_Tristana19": [
+        "崔絲塔娜",
+        "崔丝塔娜"
+      ],
+      "DA_TwistedFate19": [
+        "逆命"
+      ],
+      "DA_Varus19": [
+        "法洛士"
+      ],
+      "DA_Vayne19": [
+        "汎",
+        "泛"
+      ],
+      "DA_Vi19": [
+        "菲艾"
+      ],
+      "DA_Viego19": [
+        "維爾戈",
+        "维尔戈"
+      ],
+      "DA_Vladimir19": [
+        "弗拉迪米爾",
+        "弗拉迪米尔"
+      ],
+      "DA_Wukong19": [
+        "悟空"
+      ],
+      "DA_Xayah19": [
+        "剎雅",
+        "刹雅"
+      ],
+      "DA_Yasuo19": [
+        "犽宿"
+      ],
+      "DA_Yone19": [
+        "犽凝"
+      ],
+      "DA_Yorick19": [
+        "約瑞科",
+        "约瑞科"
+      ],
+      "DA_Yunara19": [
+        "尤娜拉"
+      ],
+      "DA_Yuumi19": [
+        "悠咪"
+      ],
+      "DA_Zac19": [
+        "札克"
+      ],
+      "DA_Zeri19": [
+        "婕莉"
+      ],
+      "DA_Ziggs19": [
+        "希格斯"
+      ],
+      "DA_Zoe19": [
+        "柔依"
+      ]
+    },
+    "items": {
+      "DA_AdaptiveHelm": [
+        "適性神盔",
+        "适性神盔"
+      ],
+      "DA_AdaptiveHelm_Radiant": [
+        "聖光適性神盔",
+        "圣光适性神盔"
+      ],
+      "DA_Arcanist19_Emblem": [
+        "奧術大師徽章",
+        "奥术大师徽章"
+      ],
+      "DA_ArchangelsStaff": [
+        "大天使之杖"
+      ],
+      "DA_ArchangelsStaffRadiant": [
+        "聖光大天使之杖",
+        "圣光大天使之杖"
+      ],
+      "DA_Artifact_AegisOfDawn": [
+        "黎明聖盾",
+        "黎明圣盾"
+      ],
+      "DA_Artifact_AegisOfDusk": [
+        "黃昏聖盾",
+        "黄昏圣盾"
+      ],
+      "DA_Artifact_BlightingJewel": [
+        "枯萎寶石",
+        "枯萎宝石"
+      ],
+      "DA_Artifact_CappaJuice": [
+        "帽帽果汁"
+      ],
+      "DA_Artifact_Dawncore": [
+        "破曉之核",
+        "破晓之核"
+      ],
+      "DA_Artifact_DeathsDefiance": [
+        "死亡之蔑"
+      ],
+      "DA_Artifact_EternalPact": [
+        "永恆契約",
+        "永恒契约"
+      ],
+      "DA_Artifact_Fishbones": [
+        "惡鯊火箭",
+        "恶鲨火箭"
+      ],
+      "DA_Artifact_ForbiddenIdol": [
+        "禁忌之像"
+      ],
+      "DA_Artifact_GamblersBlade": [
+        "賭徒之刀",
+        "赌徒之刀"
+      ],
+      "DA_Artifact_GoldCollector": [
+        "金幣蒐集者",
+        "金币蒐集者"
+      ],
+      "DA_Artifact_HellfireHatchet": [
+        "獄火手斧",
+        "狱火手斧"
+      ],
+      "DA_Artifact_HorizonFocus": [
+        "視界專注",
+        "视界专注"
+      ],
+      "DA_Artifact_Hullcrusher": [
+        "碎船戰斧",
+        "碎船战斧"
+      ],
+      "DA_Artifact_InfinityForce": [
+        "無盡之力",
+        "无尽之力"
+      ],
+      "DA_Artifact_LichBane": [
+        "巫妖之禍",
+        "巫妖之祸"
+      ],
+      "DA_Artifact_LightshieldCrest": [
+        "光盾之紋",
+        "光盾之纹"
+      ],
+      "DA_Artifact_LudensTempest": [
+        "盧登驟雨",
+        "卢登骤雨"
+      ],
+      "DA_Artifact_Manazane": [
+        "魔力之蘊",
+        "魔力之蕴"
+      ],
+      "DA_Artifact_Mittens": [
+        "小手套"
+      ],
+      "DA_Artifact_MogulsMail": [
+        "權貴之甲",
+        "权贵之甲"
+      ],
+      "DA_Artifact_NavoriFlickerblade": [
+        "閃刃",
+        "闪刃"
+      ],
+      "DA_Artifact_RapidFireCannon": [
+        "衝擊火炮",
+        "冲击火炮"
+      ],
+      "DA_Artifact_SeekersArmguard": [
+        "探索者護腕",
+        "探索者护腕"
+      ],
+      "DA_Artifact_SilvermereDawn": [
+        "銀織黎明",
+        "银织黎明"
+      ],
+      "DA_Artifact_StatikkShiv": [
+        "史提克彈簧刀",
+        "史提克弹簧刀"
+      ],
+      "DA_Artifact_TheIndomitable": [
+        "不屈鬥魂",
+        "不屈斗魂"
+      ],
+      "DA_Artifact_TitanicHydra": [
+        "泰坦九頭蛇",
+        "泰坦九头蛇"
+      ],
+      "DA_Artifact_VoidGauntlet": [
+        "虛空武鬥場",
+        "虚空武斗场"
+      ],
+      "DA_Artifact_WitsEnd": [
+        "智慧末刃"
+      ],
+      "DA_Artifact_ZhonyasParadox": [
+        "中婭悖論之鐘",
+        "中娅悖论之钟"
+      ],
+      "DA_Bard19_UniqueItem": [
+        "巴德的漂泊旅人號角",
+        "巴德的漂泊旅人号角"
+      ],
+      "DA_Bloodthirster": [
+        "嗜血者"
+      ],
+      "DA_BloodthirsterRadiant": [
+        "聖光嗜血者",
+        "圣光嗜血者"
+      ],
+      "DA_BlueBuff": [
+        "藍Buff",
+        "蓝Buff"
+      ],
+      "DA_BlueBuffRadiant": [
+        "聖光藍Buff",
+        "圣光蓝Buff"
+      ],
+      "DA_Bodyguard19_Emblem": [
+        "保鑣徽章",
+        "保镳徽章"
+      ],
+      "DA_BrambleVest": [
+        "刺藤胸甲"
+      ],
+      "DA_BrambleVestRadiant": [
+        "聖光刺藤胸甲",
+        "圣光刺藤胸甲"
+      ],
+      "DA_ChaliceOfPower": [
+        "力量聖杯",
+        "力量圣杯"
+      ],
+      "DA_Choreographer19_Emblem": [
+        "編舞者徽章",
+        "编舞者徽章"
+      ],
+      "DA_Component_BFSword": [
+        "暴風之劍",
+        "暴风之剑"
+      ],
+      "DA_Component_ChainVest": [
+        "鎖子甲",
+        "锁子甲"
+      ],
+      "DA_Component_FryingPan": [
+        "平底鍋",
+        "平底锅"
+      ],
+      "DA_Component_GiantsBelt": [
+        "巨人腰帶",
+        "巨人腰带"
+      ],
+      "DA_Component_NeedlesslyLargeRod": [
+        "巨型魔棒"
+      ],
+      "DA_Component_NegatronCloak": [
+        "負極斗篷",
+        "负极斗篷"
+      ],
+      "DA_Component_RecurveBow": [
+        "反曲弓"
+      ],
+      "DA_Component_SparringGloves": [
+        "格鬥手套",
+        "格斗手套"
+      ],
+      "DA_Component_Spatula": [
+        "鍋鏟",
+        "锅铲"
+      ],
+      "DA_Component_TearOfTheGoddess": [
+        "女神之淚",
+        "女神之泪"
+      ],
+      "DA_Consumable_ChampionDuplicator": [
+        "英雄複製裝置",
+        "英雄复制装置"
+      ],
+      "DA_Consumable_GoldenItemRemover": [
+        "黃金裝備移除器",
+        "黄金装备移除器"
+      ],
+      "DA_Consumable_ItemRemover": [
+        "裝備移除器",
+        "装备移除器"
+      ],
+      "DA_Consumable_LesserChampionDuplicator": [
+        "初級英雄複製裝置",
+        "初级英雄复制装置"
+      ],
+      "DA_Crownguard": [
+        "皇冠守衛",
+        "皇冠守卫"
+      ],
+      "DA_CrownguardRadiant": [
+        "聖光皇冠守衛",
+        "圣光皇冠守卫"
+      ],
+      "DA_Deathblade": [
+        "死神之刃"
+      ],
+      "DA_DeathbladeRadiant": [
+        "聖光死神之刃",
+        "圣光死神之刃"
+      ],
+      "DA_DemonVision19_Emblem": [
+        "搖滾徽章",
+        "摇滚徽章"
+      ],
+      "DA_DragonsClaw": [
+        "龍之爪",
+        "龙之爪"
+      ],
+      "DA_DragonsClawRadiant": [
+        "聖光龍之爪",
+        "圣光龙之爪"
+      ],
+      "DA_EdgeOfNight": [
+        "夜色緣界",
+        "夜色缘界"
+      ],
+      "DA_EdgeOfNightRadiant": [
+        "聖光夜色緣界",
+        "圣光夜色缘界"
+      ],
+      "DA_Evenshroud": [
+        "均等法衣"
+      ],
+      "DA_EvenshroudRadiant": [
+        "聖光均等法衣",
+        "圣光均等法衣"
+      ],
+      "DA_Frontman19_Emblem": [
+        "主唱徽章"
+      ],
+      "DA_GargoyleStoneplate": [
+        "石像鬼磐核"
+      ],
+      "DA_GargoyleStoneplate_Radiant": [
+        "聖光石像鬼磐核",
+        "圣光石像鬼磐核"
+      ],
+      "DA_GiantSlayer": [
+        "巨人殺手",
+        "巨人杀手"
+      ],
+      "DA_GiantSlayer_Radiant": [
+        "聖光巨人殺手",
+        "圣光巨人杀手"
+      ],
+      "DA_GuinsoosRageblade": [
+        "鬼索的狂暴之刃"
+      ],
+      "DA_GuinsoosRagebladeRadiant": [
+        "聖光鬼索的狂暴之刃",
+        "圣光鬼索的狂暴之刃"
+      ],
+      "DA_HandOfJustice": [
+        "正義手套",
+        "正义手套"
+      ],
+      "DA_HandOfJusticeRadiant": [
+        "聖光正義手套",
+        "圣光正义手套"
+      ],
+      "DA_Heartsteel19_Emblem": [
+        "心鋼之聲徽章",
+        "心钢之声徽章"
+      ],
+      "DA_Heartsteel19_PrismaticQuestItem": [
+        "心鋼之聲稜鏡任務",
+        "心钢之声棱镜任务"
+      ],
+      "DA_Heavenscale19_DangerousItem": [
+        "饕餮之卷"
+      ],
+      "DA_Heavenscale19_HeavenlyPrayer": [
+        "天祈之卷"
+      ],
+      "DA_HextechGunblade": [
+        "海克斯科技槍刃",
+        "海克斯科技枪刃"
+      ],
+      "DA_HextechGunbladeRadiant": [
+        "聖光海克斯科技槍刃",
+        "圣光海克斯科技枪刃"
+      ],
+      "DA_Hitmaker19_Emblem": [
+        "金曲製造機徽章",
+        "金曲制造机徽章"
+      ],
+      "DA_IllBeats19_Emblem": [
+        "ILLBEATS徽章"
+      ],
+      "DA_InfinityEdge": [
+        "無盡之刃",
+        "无尽之刃"
+      ],
+      "DA_InfinityEdgeRadiant": [
+        "聖光無盡之刃",
+        "圣光无尽之刃"
+      ],
+      "DA_IonicSpark": [
+        "Ionic Spark"
+      ],
+      "DA_IonicSpark19_Emblem": [
+        "Ionic Spark徽章"
+      ],
+      "DA_IonicSpark19_GreaterEncore": [
+        "安可安可"
+      ],
+      "DA_IonicSpark19_LargeAPConsumable": [
+        "大型海克斯混搭"
+      ],
+      "DA_IonicSpark19_LargeASConsumable": [
+        "大型鯊鯊碎片",
+        "大型鲨鲨碎片"
+      ],
+      "DA_IonicSpark19_LargeCritConsumable": [
+        "大型貓咪捲餅禮包",
+        "大型猫咪卷饼礼包"
+      ],
+      "DA_IonicSpark19_LargeHPConsumable": [
+        "大份切碎芹菜"
+      ],
+      "DA_IonicSpark19_LesserEncore": [
+        "小型安可"
+      ],
+      "DA_IonicSpark19_PrismaticQuestItem": [
+        "Ionic Spark稜鏡任務",
+        "Ionic Spark棱镜任务"
+      ],
+      "DA_IonicSpark19_SmallADConsumable": [
+        "無畏護符",
+        "无畏护符"
+      ],
+      "DA_IonicSpark19_SmallAPConsumable": [
+        "熱情護符",
+        "热情护符"
+      ],
+      "DA_IonicSpark19_SmallASConsumable": [
+        "活力護符",
+        "活力护符"
+      ],
+      "DA_IonicSpark19_SmallCritConsumable": [
+        "吉運護符",
+        "吉运护符"
+      ],
+      "DA_IonicSpark19_SmallHPConsumable": [
+        "歡欣護符",
+        "欢欣护符"
+      ],
+      "DA_IonicSparkRadiant": [
+        "聖光Ionic Spark",
+        "圣光Ionic Spark"
+      ],
+      "DA_Item_Artifact_TalismanOfAscension": [
+        "昇華護符",
+        "昇华护符"
+      ],
+      "DA_Jazz19_Emblem": [
+        "爵士樂徽章",
+        "爵士乐徽章"
+      ],
+      "DA_JeweledGauntlet": [
+        "寶石手套",
+        "宝石手套"
+      ],
+      "DA_JeweledGauntletRadiant": [
+        "聖光寶石手套",
+        "圣光宝石手套"
+      ],
+      "DA_Juggernaut19_Emblem": [
+        "重裝戰士徽章",
+        "重装战士徽章"
+      ],
+      "DA_KDA19_Emblem": [
+        "K/DA徽章"
+      ],
+      "DA_KDA19_PrismaticQuestItem": [
+        "K/DA稜鏡任務",
+        "K/DA棱镜任务"
+      ],
+      "DA_KrakensFury": [
+        "海妖之怒"
+      ],
+      "DA_KrakensFury_Radiant": [
+        "聖光海妖之怒",
+        "圣光海妖之怒"
+      ],
+      "DA_LastWhisper": [
+        "最後耳語",
+        "最後耳语"
+      ],
+      "DA_LastWhisperRadiant": [
+        "聖光最後耳語",
+        "圣光最後耳语"
+      ],
+      "DA_LuckyItemChest": [
+        "幸運道具寶箱",
+        "幸运道具宝箱"
+      ],
+      "DA_MasterworkUpgrade": [
+        "傑作升級道具",
+        "杰作升级道具"
+      ],
+      "DA_Morellonomicon": [
+        "黑魔禁書",
+        "黑魔禁书"
+      ],
+      "DA_MorellonomiconRadiant": [
+        "聖光黑魔禁書",
+        "圣光黑魔禁书"
+      ],
+      "DA_Mosher19_Emblem": [
+        "殺戮者徽章",
+        "杀戮者徽章"
+      ],
+      "DA_NashorsTooth": [
+        "納什之牙",
+        "纳什之牙"
+      ],
+      "DA_NashorsToothRadiant": [
+        "聖光納什之牙",
+        "圣光纳什之牙"
+      ],
+      "DA_Oceansong19_Emblem": [
+        "海灘流行樂徽章",
+        "海滩流行乐徽章"
+      ],
+      "DA_Pentakill19_Emblem": [
+        "殺五社徽章",
+        "杀五社徽章"
+      ],
+      "DA_Pentakill19_PrismaticQuestItem": [
+        "殺五社稜鏡任務",
+        "杀五社棱镜任务"
+      ],
+      "DA_ProtectorsVow": [
+        "保衛者之誓",
+        "保卫者之誓"
+      ],
+      "DA_ProtectorsVowRadiant": [
+        "聖光保衛者之誓",
+        "圣光保卫者之誓"
+      ],
+      "DA_Quicksilver": [
+        "水銀兜帽",
+        "水银兜帽"
+      ],
+      "DA_QuicksilverRadiant": [
+        "聖光水銀兜帽",
+        "圣光水银兜帽"
+      ],
+      "DA_RabadonsDeathcap": [
+        "死亡之帽"
+      ],
+      "DA_RabadonsDeathcap_Radiant": [
+        "聖光死亡之帽",
+        "圣光死亡之帽"
+      ],
+      "DA_RadiantLuckyItemChest": [
+        "聖光幸運道具寶箱",
+        "圣光幸运道具宝箱"
+      ],
+      "DA_RanduinsOmen": [
+        "蘭頓之兆",
+        "兰顿之兆"
+      ],
+      "DA_RedBuff": [
+        "紅Buff",
+        "红Buff"
+      ],
+      "DA_RedBuffRadiant": [
+        "聖光紅Buff",
+        "圣光红Buff"
+      ],
+      "DA_Reforger": [
+        "重鑄器",
+        "重铸器"
+      ],
+      "DA_Renegade19_Emblem": [
+        "叛徒徽章"
+      ],
+      "DA_ScissorSalvager": [
+        "回收工具"
+      ],
+      "DA_SpearOfShojin": [
+        "精進之矛",
+        "精进之矛"
+      ],
+      "DA_SpearOfShojinRadiant": [
+        "聖光精進之矛",
+        "圣光精进之矛"
+      ],
+      "DA_SpiritVisage": [
+        "振奮盔甲",
+        "振奋盔甲"
+      ],
+      "DA_SpiritVisage_Radiant": [
+        "聖光振奮盔甲",
+        "圣光振奋盔甲"
+      ],
+      "DA_SteadfastHeart": [
+        "堅定之心",
+        "坚定之心"
+      ],
+      "DA_SteadfastHeartRadiant": [
+        "聖光堅定之心",
+        "圣光坚定之心"
+      ],
+      "DA_SteraksGage": [
+        "史特拉克手套"
+      ],
+      "DA_SteraksGageRadiant": [
+        "聖光史特拉克手套",
+        "圣光史特拉克手套"
+      ],
+      "DA_StrikersFlail": [
+        "打手連枷",
+        "打手连枷"
+      ],
+      "DA_StrikersFlailRadiant": [
+        "聖光打手連枷",
+        "圣光打手连枷"
+      ],
+      "DA_SunfireCape": [
+        "日炎斗篷"
+      ],
+      "DA_SunfireCape_Radiant": [
+        "聖光日炎斗篷",
+        "圣光日炎斗篷"
+      ],
+      "DA_Swiftstriker19_Emblem": [
+        "迅捷先鋒徽章",
+        "迅捷先锋徽章"
+      ],
+      "DA_TacticiansCape": [
+        "聯盟棋手披風",
+        "联盟棋手披风"
+      ],
+      "DA_TacticiansCrown": [
+        "棋手皇冠"
+      ],
+      "DA_TacticiansShield": [
+        "棋手之盾"
+      ],
+      "DA_ThiefsGloves": [
+        "竊賊手套",
+        "窃贼手套"
+      ],
+      "DA_ThiefsGlovesRadiant": [
+        "聖光竊賊手套",
+        "圣光窃贼手套"
+      ],
+      "DA_TitansResolve": [
+        "泰坦的決意",
+        "泰坦的决意"
+      ],
+      "DA_TitansResolve_Radiant": [
+        "聖光泰坦的決意",
+        "圣光泰坦的决意"
+      ],
+      "DA_TrueDamage19_Emblem": [
+        "True Damage徽章"
+      ],
+      "DA_TrueDamage19_PrismaticQuestItem": [
+        "True Damage稜鏡任務",
+        "True Damage棱镜任务"
+      ],
+      "DA_Virtuosos19_Emblem": [
+        "古典樂徽章",
+        "古典乐徽章"
+      ],
+      "DA_VoidStaff": [
+        "虛空之杖",
+        "虚空之杖"
+      ],
+      "DA_VoidStaffRadiant": [
+        "聖光虛空之杖",
+        "圣光虚空之杖"
+      ],
+      "DA_WarmogsArmor": [
+        "好戰者鎧甲",
+        "好战者铠甲"
+      ],
+      "DA_WarmogsArmorRadiant": [
+        "聖光好戰者鎧甲",
+        "圣光好战者铠甲"
+      ],
+      "DA_ZekesHerald": [
+        "錫柯的號角",
+        "锡柯的号角"
+      ],
+      "DA_ZZRotPortal": [
+        "虛空之門",
+        "虚空之门"
+      ],
+      "TFT_Consumable_ChampionDuplicator_I": [
+        "小小英雄複製裝置",
+        "小小英雄复制装置"
+      ],
+      "TFT_Emblem_CHANGEME": [
+        "不世之才徽章"
+      ]
+    },
+    "traits": {
+      "DA_Akali_TrueDamage19_UniqueTrait": [
+        "自由發揮",
+        "自由发挥"
+      ],
+      "DA_Alistar19_UniqueTrait": [
+        "鄉村音樂",
+        "乡村音乐"
+      ],
+      "DA_Amumu19_UniqueTrait": [
+        "情緒搖滾",
+        "情绪摇滚"
+      ],
+      "DA_Arcanist19": [
+        "奧術大師",
+        "奥术大师"
+      ],
+      "DA_BaronNashor19_UniqueTrait": [
+        "一怪樂團",
+        "一怪乐团"
+      ],
+      "DA_Bodyguard19": [
+        "保鑣",
+        "保镳"
+      ],
+      "DA_Choreographer19": [
+        "編舞者",
+        "编舞者"
+      ],
+      "DA_Collab19": [
+        "合作"
+      ],
+      "DA_DemonVision19": [
+        "搖滾樂",
+        "摇滚乐"
+      ],
+      "DA_DrMundo19_UniqueTrait": [
+        "音樂界巨頭",
+        "音乐界巨头"
+      ],
+      "DA_EDM19": [
+        "電子舞曲",
+        "电子舞曲"
+      ],
+      "DA_Encore19": [
+        "要不要來首安可曲",
+        "要不要来首安可曲"
+      ],
+      "DA_Frontman19": [
+        "主唱"
+      ],
+      "DA_Garen19_UniqueTrait": [
+        "合成波"
+      ],
+      "DA_GlitterBomb19": [
+        "超流行"
+      ],
+      "DA_Gwen19_UniqueTrait": [
+        "旋律之心"
+      ],
+      "DA_Heartsteel19": [
+        "心鋼之聲",
+        "心钢之声"
+      ],
+      "DA_Heavenscale19": [
+        "古風",
+        "古风"
+      ],
+      "DA_Hitmaker19": [
+        "金曲製造機",
+        "金曲制造机"
+      ],
+      "DA_Illbeats19": [
+        "IllBeats"
+      ],
+      "DA_IonicSpark19": [
+        "Ionic Spark"
+      ],
+      "DA_Janna19_UniqueTrait": [
+        "風之女神",
+        "风之女神"
+      ],
+      "DA_Jazz19": [
+        "爵士樂",
+        "爵士乐"
+      ],
+      "DA_Juggernaut19": [
+        "重裝戰士",
+        "重装战士"
+      ],
+      "DA_KDA19": [
+        "K/DA"
+      ],
+      "DA_Malzahar19_UniqueTrait": [
+        "作曲"
+      ],
+      "DA_Manager19": [
+        "經紀人",
+        "经纪人"
+      ],
+      "DA_MissFortune19_UniqueTrait": [
+        "8-Bit"
+      ],
+      "DA_Mosher19": [
+        "殺戮者",
+        "杀戮者"
+      ],
+      "DA_MysticInstrument19": [
+        "神祕樂器",
+        "神秘乐器"
+      ],
+      "DA_Nidalee19_UniqueTrait": [
+        "流浪樂手",
+        "流浪乐手"
+      ],
+      "DA_Nunu19_UniqueTrait": [
+        "迪斯可"
+      ],
+      "DA_OceanSong19": [
+        "海灘流行樂",
+        "海滩流行乐"
+      ],
+      "DA_Pentakill19": [
+        "殺五社",
+        "杀五社"
+      ],
+      "DA_Prodigy19": [
+        "不世之才"
+      ],
+      "DA_Rakan19_UniqueTrait": [
+        "男團",
+        "男团"
+      ],
+      "DA_Rell19_UniqueTrait": [
+        "節奏大師",
+        "节奏大师"
+      ],
+      "DA_Renegade19": [
+        "叛徒"
+      ],
+      "DA_RnB19": [
+        "R&B"
+      ],
+      "DA_Seraphine19_IndieTrait": [
+        "硬地音樂",
+        "硬地音乐"
+      ],
+      "DA_Seraphine19_RisingStarTrait": [
+        "閃耀新星",
+        "闪耀新星"
+      ],
+      "DA_Seraphine19_SuperstarTrait": [
+        "超級巨星",
+        "超级巨星"
+      ],
+      "DA_Sona19_UniqueTrait": [
+        "製作人",
+        "制作人"
+      ],
+      "DA_Swiftstriker19": [
+        "迅捷先鋒",
+        "迅捷先锋"
+      ],
+      "DA_Teemo19_UniqueTrait": [
+        "熱潮製造者",
+        "热潮制造者"
+      ],
+      "DA_Trickshot19": [
+        "炫技射手"
+      ],
+      "DA_TrueDamage19": [
+        "True Damage"
+      ],
+      "DA_TwistedFate19_UniqueTrait": [
+        "探戈"
+      ],
+      "DA_Virtuosos19": [
+        "古典樂",
+        "古典乐"
+      ],
+      "DA_Zeri19_UniqueTrait": [
+        "哥特"
+      ]
+    },
+    "augments": {
+      "DA_18_FOURcing": [
+        "四之力"
+      ],
+      "DA_18_WeightTheWorth": [
+        "衡量價值",
+        "衡量价值"
+      ],
+      "DA_19_AimHigh": [
+        "志存高遠",
+        "志存高远"
+      ],
+      "DA_19_ArcanistCirclet": [
+        "奧術大師之環",
+        "奥术大师之环"
+      ],
+      "DA_19_ArcanistCrown": [
+        "奧術大師之冠",
+        "奥术大师之冠"
+      ],
+      "DA_19_ChoreographerCirclet": [
+        "編舞者之環",
+        "编舞者之环"
+      ],
+      "DA_19_ChoreographerCrown": [
+        "編舞者之冠",
+        "编舞者之冠"
+      ],
+      "DA_19_DemonVisionCirclet": [
+        "搖滾樂之環",
+        "摇滚乐之环"
+      ],
+      "DA_19_DemonVisionCrown": [
+        "搖滾樂之冠",
+        "摇滚乐之冠"
+      ],
+      "DA_19_HeartsteelCirclet": [
+        "心鋼之聲之環",
+        "心钢之声之环"
+      ],
+      "DA_19_HeartsteelCrown": [
+        "心鋼之聲之冠",
+        "心钢之声之冠"
+      ],
+      "DA_19_HeartsteelPrismaticTour": [
+        "心鋼之聲稜鏡巡演",
+        "心钢之声棱镜巡演"
+      ],
+      "DA_19_HeartsteelPrismaticTourPlus": [
+        "心鋼之聲稜鏡巡演+",
+        "心钢之声棱镜巡演+"
+      ],
+      "DA_19_HitmakerCirclet": [
+        "金曲製造機之環",
+        "金曲制造机之环"
+      ],
+      "DA_19_HitmakerCrown": [
+        "金曲製造機之冠",
+        "金曲制造机之冠"
+      ],
+      "DA_19_HundredPercentChanceOfSlay": [
+        "驚豔全場 機率百分百",
+        "惊艳全场 机率百分百"
+      ],
+      "DA_19_IllBeatsCirclet": [
+        "Illbeats之環",
+        "Illbeats之环"
+      ],
+      "DA_19_IllBeatsCrown": [
+        "Illbeats之冠"
+      ],
+      "DA_19_IonicSparkCirclet": [
+        "Ionic Spark之環",
+        "Ionic Spark之环"
+      ],
+      "DA_19_IonicSparkCrown": [
+        "Ionic Spark之冠"
+      ],
+      "DA_19_IonicSparkPrismaticTour": [
+        "Ionic Spark稜鏡巡演",
+        "Ionic Spark棱镜巡演"
+      ],
+      "DA_19_IonicSparkPrismaticTourPlus": [
+        "Ionic Spark稜鏡巡演+",
+        "Ionic Spark棱镜巡演+"
+      ],
+      "DA_19_JazzCirclet": [
+        "爵士樂之環",
+        "爵士乐之环"
+      ],
+      "DA_19_JazzCrown": [
+        "爵士樂之冠",
+        "爵士乐之冠"
+      ],
+      "DA_19_KDACirclet": [
+        "K/DA之環",
+        "K/DA之环"
+      ],
+      "DA_19_KDACrown": [
+        "K/DA之冠"
+      ],
+      "DA_19_KDAPrismaticTour": [
+        "K/DA 稜鏡巡演",
+        "K/DA 棱镜巡演"
+      ],
+      "DA_19_KDAPrismaticTourPlus": [
+        "K/DA稜鏡巡演+",
+        "K/DA棱镜巡演+"
+      ],
+      "DA_19_MosherCirclet": [
+        "殺戮者之環",
+        "杀戮者之环"
+      ],
+      "DA_19_MosherCrown": [
+        "殺戮者之冠",
+        "杀戮者之冠"
+      ],
+      "DA_19_OceanSongCirclet": [
+        "海灘流行樂之環",
+        "海滩流行乐之环"
+      ],
+      "DA_19_OceanSongCrown": [
+        "海灘流行樂之冠",
+        "海滩流行乐之冠"
+      ],
+      "DA_19_PentakillCirclet": [
+        "殺五社之環",
+        "杀五社之环"
+      ],
+      "DA_19_PentakillCrown": [
+        "殺五社之冠",
+        "杀五社之冠"
+      ],
+      "DA_19_PentakillPrismaticTour": [
+        "殺五社稜鏡巡演",
+        "杀五社棱镜巡演"
+      ],
+      "DA_19_PentakillPrismaticTourPlus": [
+        "殺五社稜鏡巡演+",
+        "杀五社棱镜巡演+"
+      ],
+      "DA_19_PyramidScheme": [
+        "金字塔計畫",
+        "金字塔计画"
+      ],
+      "DA_19_RareCollection": [
+        "稀有收藏"
+      ],
+      "DA_19_RenegadeCirclet": [
+        "叛徒之環",
+        "叛徒之环"
+      ],
+      "DA_19_RenegadeCrown": [
+        "叛徒之冠"
+      ],
+      "DA_19_SwiftstrikerCirclet": [
+        "迅捷先鋒之環",
+        "迅捷先锋之环"
+      ],
+      "DA_19_SwiftstrikerCrown": [
+        "迅捷先鋒之冠",
+        "迅捷先锋之冠"
+      ],
+      "DA_19_TrueDamageCirclet": [
+        "True Damage之環",
+        "True Damage之环"
+      ],
+      "DA_19_TrueDamageCrown": [
+        "True Damage之冠"
+      ],
+      "DA_19_TrueDamagePrismaticTour": [
+        "True Damage稜鏡巡演",
+        "True Damage棱镜巡演"
+      ],
+      "DA_19_VirtuososCirclet": [
+        "古典樂之環",
+        "古典乐之环"
+      ],
+      "DA_19_VirtuososCrown": [
+        "古典樂之冠",
+        "古典乐之冠"
+      ],
+      "DA_AdvancedLoan": [
+        "進階貸款",
+        "进阶贷款"
+      ],
+      "DA_AdvancedLoanPlus": [
+        "進階貸款+",
+        "进阶贷款+"
+      ],
+      "DA_AllThatShimmers": [
+        "鱗光四射",
+        "鳞光四射"
+      ],
+      "DA_AllThatShimmers+": [
+        "鱗光四射+",
+        "鳞光四射+"
+      ],
+      "DA_Annie19_HeroAugment": [
+        "泰貝爾！我看不到舞台",
+        "泰贝尔！我看不到舞台"
+      ],
+      "DA_ArcaneViktory": [
+        "奧術：維克特必勝",
+        "奥术：维克特必胜"
+      ],
+      "DA_ArmedAndGenerous": [
+        "全副武裝慷慨大方",
+        "全副武装慷慨大方"
+      ],
+      "DA_ArmorStand": [
+        "護甲立架",
+        "护甲立架"
+      ],
+      "DA_Ascension": [
+        "飛昇",
+        "飞昇"
+      ],
+      "DA_Augment19_Heartsteel_BigSolo": [
+        "單打獨鬥",
+        "单打独斗"
+      ],
+      "DA_Augment19_Heartsteel_SmallSquad": [
+        "小分隊",
+        "小分队"
+      ],
+      "DA_Augment19_Manager_ManagementTrack": [
+        "管理進度",
+        "管理进度"
+      ],
+      "DA_Augment19_Manager_ManagementTrackPlus": [
+        "管理進度+",
+        "管理进度+"
+      ],
+      "DA_Augment19_Manager_StakeholderMeeting": [
+        "相關人員管理",
+        "相关人员管理"
+      ],
+      "DA_Augment19_Manager_StakeholderMeetingLate": [
+        "相關人員管理+",
+        "相关人员管理+"
+      ],
+      "DA_AugmentedPower": [
+        "增幅之力"
+      ],
+      "DA_BacklineBlueprint": [
+        "後排藍圖",
+        "後排蓝图"
+      ],
+      "DA_BackupBows": [
+        "備用弓箭",
+        "备用弓箭"
+      ],
+      "DA_BandOfThieves": [
+        "神偷軍團",
+        "神偷军团"
+      ],
+      "DA_BandOfThievesII": [
+        "神偷軍團II",
+        "神偷军团II"
+      ],
+      "DA_BandOfThievesIIPlus": [
+        "神偷軍團II+",
+        "神偷军团II+"
+      ],
+      "DA_BandOfThievesIIPlusPlus": [
+        "神偷軍團II++",
+        "神偷军团II++"
+      ],
+      "DA_BaronsLair": [
+        "巴龍巢穴",
+        "巴龙巢穴"
+      ],
+      "DA_BattleOfTheBands": [
+        "樂團爭霸",
+        "乐团争霸"
+      ],
+      "DA_BeltOverflow": [
+        "腰帶多多",
+        "腰带多多"
+      ],
+      "DA_BeltSmith1": [
+        "皮帶匠",
+        "皮带匠"
+      ],
+      "DA_BeltSmith2": [
+        "皮帶匠II",
+        "皮带匠II"
+      ],
+      "DA_BigGrabBag": [
+        "大禮包",
+        "大礼包"
+      ],
+      "DA_BirthdayPresent": [
+        "生日禮物",
+        "生日礼物"
+      ],
+      "DA_BirthdayReunion": [
+        "生日團聚",
+        "生日团聚"
+      ],
+      "DA_BodyguardTraining": [
+        "保鑣訓練",
+        "保镳训练"
+      ],
+      "DA_BonusGift": [
+        "額外禮物",
+        "额外礼物"
+      ],
+      "DA_BonusGiftPlus": [
+        "額外禮物+",
+        "额外礼物+"
+      ],
+      "DA_BoosterBox": [
+        "強化箱",
+        "强化箱"
+      ],
+      "DA_BoosterPack": [
+        "強化包",
+        "强化包"
+      ],
+      "DA_BoosterPackPlus": [
+        "強化包+",
+        "强化包+"
+      ],
+      "DA_BoosterPackPlusPlus": [
+        "強化包++",
+        "强化包++"
+      ],
+      "DA_BoxingLessons": [
+        "拳擊訓練",
+        "拳击训练"
+      ],
+      "DA_BranchingOut": [
+        "斜槓英雄",
+        "斜杠英雄"
+      ],
+      "DA_BranchingOutPlus": [
+        "斜槓英雄+",
+        "斜杠英雄+"
+      ],
+      "DA_BuildABud": [
+        "開局新手包",
+        "开局新手包"
+      ],
+      "DA_BundleOShrooms": [
+        "蘑菇大禮包II",
+        "蘑菇大礼包II"
+      ],
+      "DA_BuriedTreasuresIII": [
+        "地底寶藏III",
+        "地底宝藏III"
+      ],
+      "DA_CalculatedLoss": [
+        "這次戰敗也在計算之中",
+        "这次战败也在计算之中"
+      ],
+      "DA_CalledShot": [
+        "打擊宣言",
+        "打击宣言"
+      ],
+      "DA_CallToChaos": [
+        "混沌召喚",
+        "混沌召唤"
+      ],
+      "DA_CapitalGainsI": [
+        "資本利得",
+        "资本利得"
+      ],
+      "DA_CapitalGainsII": [
+        "資本利得II",
+        "资本利得II"
+      ],
+      "DA_CaretakersAlly": [
+        "守望者之友"
+      ],
+      "DA_CaretakersFavor": [
+        "守望者眷顧",
+        "守望者眷顾"
+      ],
+      "DA_CarveAPath": [
+        "殺出血路",
+        "杀出血路"
+      ],
+      "DA_CasterApprentice": [
+        "法師弟子",
+        "法师弟子"
+      ],
+      "DA_CelestialBlessingI": [
+        "天賜聖典",
+        "天赐圣典"
+      ],
+      "DA_CelestialBlessingII": [
+        "天賜聖典II",
+        "天赐圣典II"
+      ],
+      "DA_CelestialBlessingIII": [
+        "天賜聖典III",
+        "天赐圣典III"
+      ],
+      "DA_ChaliceOfPowerAugment": [
+        "力量聖杯",
+        "力量圣杯"
+      ],
+      "DA_ChampDelivery": [
+        "英雄外送"
+      ],
+      "DA_ChampDeliveryPlus": [
+        "英雄外送+"
+      ],
+      "DA_ChampDeliveryPlusPlus": [
+        "英雄外送++"
+      ],
+      "DA_ChampionAirdrop": [
+        "英雄空投"
+      ],
+      "DA_CheatCode": [
+        "作弊密碼",
+        "作弊密码"
+      ],
+      "DA_CheatCodeGold": [
+        "作弊密碼II",
+        "作弊密码II"
+      ],
+      "DA_CheatCodePrismatic": [
+        "作弊密碼 III",
+        "作弊密码 III"
+      ],
+      "DA_Choreographer19_DanceParty": [
+        "舞蹈派對",
+        "舞蹈派对"
+      ],
+      "DA_Classical19_CombatAugment": [
+        "劇場傳奇",
+        "剧场传奇"
+      ],
+      "DA_ClearMind": [
+        "思緒清晰",
+        "思绪清晰"
+      ],
+      "DA_Cloning": [
+        "複製",
+        "复制"
+      ],
+      "DA_ClutteredMind": [
+        "思緒雜亂",
+        "思绪杂乱"
+      ],
+      "DA_CognitiveOverload": [
+        "認知超載",
+        "认知超载"
+      ],
+      "DA_ComebackStory": [
+        "逆轉佳話",
+        "逆转佳话"
+      ],
+      "DA_CommerceCore": [
+        "貿易核心",
+        "贸易核心"
+      ],
+      "DA_ComponentQuest": [
+        "組件任務",
+        "组件任务"
+      ],
+      "DA_ConstructACompanion": [
+        "打造夥伴"
+      ],
+      "DA_CookingPot": [
+        "烹飪鍋",
+        "烹饪锅"
+      ],
+      "DA_Corrosion": [
+        "腐蝕",
+        "腐蚀"
+      ],
+      "DA_CraftedCrafting": [
+        "精心製作",
+        "精心制作"
+      ],
+      "DA_CritQuintessence": [
+        "暴擊符文+",
+        "暴击符文+"
+      ],
+      "DA_CryMeARiver": [
+        "淚如泉湧",
+        "泪如泉涌"
+      ],
+      "DA_CursedCrown": [
+        "詛咒之冠",
+        "诅咒之冠"
+      ],
+      "DA_CyberneticImplants_Gold": [
+        "模控機械移植",
+        "模控机械移植"
+      ],
+      "DA_CyberneticUplink_Gold": [
+        "模控機械上鏈",
+        "模控机械上链"
+      ],
+      "DA_DangerousDuet": [
+        "奇異二重唱",
+        "奇异二重唱"
+      ],
+      "DA_DangerousDuetII": [
+        "奇異二重唱II",
+        "奇异二重唱II"
+      ],
+      "DA_DangerousDuetIII": [
+        "奇異二重唱III",
+        "奇异二重唱III"
+      ],
+      "DA_DeadlierBlades": [
+        "更致命之刃"
+      ],
+      "DA_DeadlierCaps": [
+        "致死之帽"
+      ],
+      "DA_DemonVision19_Deathbringer": [
+        "冥使威壓",
+        "冥使威压"
+      ],
+      "DA_DemonVision19_RockAllNite": [
+        "徹夜搖滾",
+        "彻夜摇滚"
+      ],
+      "DA_DoubleTrouble": [
+        "雙胞胎",
+        "双胞胎"
+      ],
+      "DA_Dummify": [
+        "鈍化",
+        "钝化"
+      ],
+      "DA_DuoQueue": [
+        "雙排",
+        "双排"
+      ],
+      "DA_DuplicatorDeal": [
+        "複製裝置交易",
+        "复制装置交易"
+      ],
+      "DA_EarlyLearnings": [
+        "早期教育"
+      ],
+      "DA_ElectrochargeI": [
+        "電光反擊",
+        "电光反击"
+      ],
+      "DA_ElectrochargeII": [
+        "電光反擊II",
+        "电光反击II"
+      ],
+      "DA_Elise19_HeroAugment": [
+        "咬痕"
+      ],
+      "DA_EpicRolldown": [
+        "史詩重抽",
+        "史诗重抽"
+      ],
+      "DA_Epoch": [
+        "紀元",
+        "纪元"
+      ],
+      "DA_EpochPlus": [
+        "紀元+",
+        "纪元+"
+      ],
+      "DA_ExclusiveCustomization": [
+        "量身訂做",
+        "量身订做"
+      ],
+      "DA_ExpectedUnexpectedness": [
+        "預料中的意外",
+        "预料中的意外"
+      ],
+      "DA_Expedition": [
+        "遠征",
+        "远征"
+      ],
+      "DA_ExtraBuckles": [
+        "額外扣環",
+        "额外扣环"
+      ],
+      "DA_FeelingLucky": [
+        "鴻運當頭+",
+        "鸿运当头+"
+      ],
+      "DA_FighterApprentice": [
+        "鬥士弟子",
+        "斗士弟子"
+      ],
+      "DA_FighterFlight": [
+        "或戰或跑",
+        "或战或跑"
+      ],
+      "DA_FighterFlightII": [
+        "或戰或跑II",
+        "或战或跑II"
+      ],
+      "DA_FindYourCenter": [
+        "中堅自強",
+        "中坚自强"
+      ],
+      "DA_Flexible": [
+        "靈活變通",
+        "灵活变通"
+      ],
+      "DA_FlowingTears": [
+        "淚光閃閃",
+        "泪光闪闪"
+      ],
+      "DA_FocusedFire": [
+        "集中火力"
+      ],
+      "DA_ForgeAFriend": [
+        "鑄造朋友",
+        "铸造朋友"
+      ],
+      "DA_ForgedInStrength": [
+        "力量鍛造",
+        "力量锻造"
+      ],
+      "DA_FourFourTime": [
+        "4/4拍"
+      ],
+      "DA_FrontlineFoundation": [
+        "前線基礎",
+        "前线基础"
+      ],
+      "DA_FutureFocused": [
+        "著眼未來",
+        "着眼未来"
+      ],
+      "DA_GainGold": [
+        "下載知識II",
+        "下载知识II"
+      ],
+      "DA_GiantAndMighty": [
+        "巨大強悍",
+        "巨大强悍"
+      ],
+      "DA_GildedSteel": [
+        "不破金鋼",
+        "不破金钢"
+      ],
+      "DA_GlassCannon_Gold": [
+        "玻璃大砲II",
+        "玻璃大炮II"
+      ],
+      "DA_GlassCannon_Silver": [
+        "玻璃大砲",
+        "玻璃大炮"
+      ],
+      "DA_Glitterbomb19_RerollExe": [
+        "reroll.exe"
+      ],
+      "DA_GoldDestiny": [
+        "金色命運",
+        "金色命运"
+      ],
+      "DA_GoldDestinyPlus": [
+        "金色命運+",
+        "金色命运+"
+      ],
+      "DA_GoldenEgg": [
+        "黃金蛋",
+        "黄金蛋"
+      ],
+      "DA_GoldenGamble": [
+        "黃金豪賭",
+        "黄金豪赌"
+      ],
+      "DA_GoldenGamblePlus": [
+        "黃金豪賭+",
+        "黄金豪赌+"
+      ],
+      "DA_GoldenGamblePlusPlus": [
+        "黃金豪賭++",
+        "黄金豪赌++"
+      ],
+      "DA_GoodForSomethingI": [
+        "死得有價值",
+        "死得有价值"
+      ],
+      "DA_GoodFOURtune": [
+        "「四四」如意"
+      ],
+      "DA_GroupHugI": [
+        "大家來抱抱",
+        "大家来抱抱"
+      ],
+      "DA_GroupHugII": [
+        "大家來抱抱II",
+        "大家来抱抱II"
+      ],
+      "DA_HardBargain": [
+        "討價還價",
+        "讨价还价"
+      ],
+      "DA_HealingOrbsI": [
+        "治癒靈球",
+        "治癒灵球"
+      ],
+      "DA_HealingOrbsII": [
+        "治癒靈球II",
+        "治癒灵球II"
+      ],
+      "DA_HeartOfSteel": [
+        "心之抗防"
+      ],
+      "DA_Heavenscale19_TheImmortalJourney": [
+        "無盡旅程",
+        "无尽旅程"
+      ],
+      "DA_HedgeFund": [
+        "避險基金",
+        "避险基金"
+      ],
+      "DA_HeroicGrabBag": [
+        "英雄禮包",
+        "英雄礼包"
+      ],
+      "DA_HeroicGrabBagPlus": [
+        "英雄禮包+",
+        "英雄礼包+"
+      ],
+      "DA_HeroicGrabBagPlusPlus": [
+        "英雄禮包++",
+        "英雄礼包++"
+      ],
+      "DA_HoldTheLine": [
+        "堅守前線",
+        "坚守前线"
+      ],
+      "DA_Hustler": [
+        "私房錢",
+        "私房钱"
+      ],
+      "DA_InfinityProtection": [
+        "無限守護",
+        "无限守护"
+      ],
+      "DA_InvestedPlus": [
+        "投資+",
+        "投资+"
+      ],
+      "DA_InvestedPlusPlus": [
+        "投資++",
+        "投资++"
+      ],
+      "DA_InvestmentStrategy": [
+        "投資策略II",
+        "投资策略II"
+      ],
+      "DA_InvestmentStrategyI": [
+        "投資策略",
+        "投资策略"
+      ],
+      "DA_IonicSpark19_ForeverBurningBrighter": [
+        "永遠熾亮燃燒",
+        "永远炽亮燃烧"
+      ],
+      "DA_IonicSpark19_LightUpTheSky": [
+        "點亮星空",
+        "点亮星空"
+      ],
+      "DA_IonicSpark19_OurHeartsAligned": [
+        "我們心心相印",
+        "我们心心相印"
+      ],
+      "DA_IronAssets": [
+        "鋼鐵素材",
+        "钢铁素材"
+      ],
+      "DA_ItemGrabBag": [
+        "道具組合包",
+        "道具组合包"
+      ],
+      "DA_ItsMeBaby": [
+        "是我，寶貝",
+        "是我，宝贝"
+      ],
+      "DA_Jazz19_DigOnThis": [
+        "全心享受"
+      ],
+      "DA_JeweledLotus_I": [
+        "珠光蓮花",
+        "珠光莲花"
+      ],
+      "DA_JeweledLotus_II": [
+        "珠光蓮花II",
+        "珠光莲花II"
+      ],
+      "DA_KDA19_RunningWild": [
+        "猛禽走獸",
+        "猛禽走兽"
+      ],
+      "DA_KDA19_StarPower": [
+        "星光力量"
+      ],
+      "DA_Kennen19_HeroAugment": [
+        "他是閃電使者",
+        "他是闪电使者"
+      ],
+      "DA_KickStart": [
+        "加速開始",
+        "加速开始"
+      ],
+      "DA_Kingslayer": [
+        "弒君之道",
+        "弑君之道"
+      ],
+      "DA_KnowledgeDownload": [
+        "下載知識",
+        "下载知识"
+      ],
+      "DA_LateGameScaling": [
+        "大器晚成"
+      ],
+      "DA_LateGameSpecialist": [
+        "專打後期",
+        "专打後期"
+      ],
+      "DA_LatentForge": [
+        "潛在火爐",
+        "潜在火炉"
+      ],
+      "DA_LegionOfThrees": [
+        "「三」之軍團",
+        "「三」之军团"
+      ],
+      "DA_LevelUp": [
+        "升級！",
+        "升级！"
+      ],
+      "DA_Lillia19_HeroAugment": [
+        "舞動炫步",
+        "舞动炫步"
+      ],
+      "DA_LivingForge": [
+        "活火爐",
+        "活火炉"
+      ],
+      "DA_LuckyGloves": [
+        "好運手套",
+        "好运手套"
+      ],
+      "DA_LuckyGlovesPlus": [
+        "好運手套+",
+        "好运手套+"
+      ],
+      "DA_LuxurySubscription": [
+        "訂購奢侈品",
+        "订购奢侈品"
+      ],
+      "DA_MadScience": [
+        "瘋狂科學",
+        "疯狂科学"
+      ],
+      "DA_MagicRoll": [
+        "魔法擲骰",
+        "魔法掷骰"
+      ],
+      "DA_MakeshiftArmorI": [
+        "臨時戰甲",
+        "临时战甲"
+      ],
+      "DA_MakeshiftArmorII": [
+        "臨時戰甲II",
+        "临时战甲II"
+      ],
+      "DA_MarksmanApprentice": [
+        "射手弟子"
+      ],
+      "DA_MaxBuild": [
+        "頂裝",
+        "顶装"
+      ],
+      "DA_Min_Max": [
+        "最大最小化"
+      ],
+      "DA_MissedConnections": [
+        "就差你一個",
+        "就差你一个"
+      ],
+      "DA_MoneyHungry_NotBroken": [
+        "貪財",
+        "贪财"
+      ],
+      "DA_MoneyHungryPlus": [
+        "貪財+",
+        "贪财+"
+      ],
+      "DA_MoneyMonsoon": [
+        "天外橫財",
+        "天外横财"
+      ],
+      "DA_NestingAnvils": [
+        "套娃鐵砧",
+        "套娃铁砧"
+      ],
+      "DA_NestingAnvilsPlus": [
+        "套娃鐵砧+",
+        "套娃铁砧+"
+      ],
+      "DA_NoScoutNoPivot": [
+        "不偵察不換陣容",
+        "不侦察不换阵容"
+      ],
+      "DA_Oceansong19_EconAugment": [
+        "出土寶藏",
+        "出土宝藏"
+      ],
+      "DA_Olaf19_HeroAugment": [
+        "斧勢漸強",
+        "斧势渐强"
+      ],
+      "DA_Omelas": [
+        "獻祭假人",
+        "献祭假人"
+      ],
+      "DA_OneBuffTwoBuff": [
+        "一個Buff，兩個Buff",
+        "一个Buff，两个Buff"
+      ],
+      "DA_OneTwoFive": [
+        "一、二、五！"
+      ],
+      "DA_OneTwosThree": [
+        "一、二、三"
+      ],
+      "DA_PandorasBench": [
+        "潘朵拉的備戰區",
+        "潘朵拉的备战区"
+      ],
+      "DA_PandorasBox": [
+        "超級重整裝置",
+        "超级重整装置"
+      ],
+      "DA_PandorasItemsI": [
+        "潘朵拉的道具"
+      ],
+      "DA_PandorasItemsIII": [
+        "潘朵拉的道具III"
+      ],
+      "DA_PandorasItemsIIMinus": [
+        "潘朵拉的道具 II"
+      ],
+      "DA_PandorasItemsIIPlus": [
+        "潘朵拉的道具II+"
+      ],
+      "DA_PandorasItemsIIPlusPlus": [
+        "潘朵拉的道具II++"
+      ],
+      "DA_PartialAscension": [
+        "不完全飛昇",
+        "不完全飞昇"
+      ],
+      "DA_PatienceIsAVirtue": [
+        "耐心是美德"
+      ],
+      "DA_PatientStudy": [
+        "耐心學習",
+        "耐心学习"
+      ],
+      "DA_Pentakill19_GatheringStorm": [
+        "天寒地凍",
+        "天寒地冻"
+      ],
+      "DA_Pilfer": [
+        "盜取",
+        "盗取"
+      ],
+      "DA_Pinata": [
+        "皮納塔",
+        "皮纳塔"
+      ],
+      "DA_PlotArmor": [
+        "主角威能"
+      ],
+      "DA_PortableForge": [
+        "攜帶型打鐵舖",
+        "携带型打铁舖"
+      ],
+      "DA_PrismaticDestiny": [
+        "稜鏡命運",
+        "棱镜命运"
+      ],
+      "DA_PrismaticDestinyPlus": [
+        "稜鏡命運+",
+        "棱镜命运+"
+      ],
+      "DA_PrismaticTicket": [
+        "稜鏡票券",
+        "棱镜票券"
+      ],
+      "DA_PromisedProtection": [
+        "誓言守護",
+        "誓言守护"
+      ],
+      "DA_QuickStreaks": [
+        "接二連三",
+        "接二连三"
+      ],
+      "DA_RadiantRascal": [
+        "聖光無賴",
+        "圣光无赖"
+      ],
+      "DA_RadiantRelic": [
+        "聖物抉擇",
+        "圣物抉择"
+      ],
+      "DA_RanduinsOmenAugment": [
+        "蘭頓之兆",
+        "兰顿之兆"
+      ],
+      "DA_Recombobulator": [
+        "重整裝置",
+        "重整装置"
+      ],
+      "DA_Renegade19_HighRolling": [
+        "豪賭一把",
+        "豪赌一把"
+      ],
+      "DA_Renekton19_HeroAugment": [
+        "救生員值勤中",
+        "救生员值勤中"
+      ],
+      "DA_Replication": [
+        "複製",
+        "复制"
+      ],
+      "DA_ReunionShowI": [
+        "重聚演出"
+      ],
+      "DA_ReunionShowII": [
+        "重聚演出 II"
+      ],
+      "DA_RollingForDays": [
+        "抽好抽滿",
+        "抽好抽满"
+      ],
+      "DA_Royalties": [
+        "版稅",
+        "版税"
+      ],
+      "DA_SalvageBin": [
+        "回收再利用"
+      ],
+      "DA_SalvageBinPlus": [
+        "回收再利用+"
+      ],
+      "DA_SeraphimsStaff": [
+        "熾天使之杖",
+        "炽天使之杖"
+      ],
+      "DA_Sett19_HeroAugment": [
+        "關鍵句",
+        "关键句"
+      ],
+      "DA_ShimmerscaleEssence": [
+        "微光龍鱗精粹",
+        "微光龙鳞精粹"
+      ],
+      "DA_ShoppingSpree": [
+        "賺錢不手軟",
+        "赚钱不手软"
+      ],
+      "DA_SilverDestiny": [
+        "銀色命運",
+        "银色命运"
+      ],
+      "DA_SilverDestinyPlus": [
+        "銀色命運+",
+        "银色命运+"
+      ],
+      "DA_SilverDestinyPlusPlus": [
+        "銀色命運++",
+        "银色命运++"
+      ],
+      "DA_SilverSpoon": [
+        "銀湯匙",
+        "银汤匙"
+      ],
+      "DA_Slammin": [
+        "砸起來",
+        "砸起来"
+      ],
+      "DA_SlamminPlus": [
+        "砸起來+",
+        "砸起来+"
+      ],
+      "DA_SliceOfLife": [
+        "循序漸進",
+        "循序渐进"
+      ],
+      "DA_SlightlyMagicRoll": [
+        "一點點重抽魔法",
+        "一点点重抽魔法"
+      ],
+      "DA_SmallGrabBag": [
+        "小型禮包",
+        "小型礼包"
+      ],
+      "DA_SoloLeveling": [
+        "獨自升等",
+        "独自升等"
+      ],
+      "DA_SoloPlate": [
+        "單人磐核",
+        "单人磐核"
+      ],
+      "DA_SoulAwakening": [
+        "魂力覺醒",
+        "魂力觉醒"
+      ],
+      "DA_SpeedyDoubleKill": [
+        "疾速雙殺",
+        "疾速双杀"
+      ],
+      "DA_SpiritOfRedemption": [
+        "靈魂救贖",
+        "灵魂救赎"
+      ],
+      "DA_SpreadingRoots": [
+        "荊棘蔓延",
+        "荆棘蔓延"
+      ],
+      "DA_SpreadingRootsPlus": [
+        "荊棘蔓延+",
+        "荆棘蔓延+"
+      ],
+      "DA_Staffsmith": [
+        "杖匠II"
+      ],
+      "DA_StaffSmith1": [
+        "杖匠"
+      ],
+      "DA_StarOfTheShow": [
+        "全場焦點",
+        "全场焦点"
+      ],
+      "DA_StatsOnStats": [
+        "能力值堆起來",
+        "能力值堆起来"
+      ],
+      "DA_StatsOnStatsII": [
+        "能力值堆起來II",
+        "能力值堆起来II"
+      ],
+      "DA_Steamroll": [
+        "掌握節拍",
+        "掌握节拍"
+      ],
+      "DA_SubmitToThePit": [
+        "進入衝撞區",
+        "进入冲撞区"
+      ],
+      "DA_SweetTreats": [
+        "美味甜點",
+        "美味甜点"
+      ],
+      "DA_Swiftstriker19_DeathByAThousandCuts": [
+        "千刀萬剮",
+        "千刀万剐"
+      ],
+      "DA_SwordOverflow": [
+        "刀劍湧流",
+        "刀剑涌流"
+      ],
+      "DA_Swordsmith": [
+        "劍匠II",
+        "剑匠II"
+      ],
+      "DA_SwordSmith1": [
+        "劍匠",
+        "剑匠"
+      ],
+      "DA_TacticiansKitchen": [
+        "棋手廚房",
+        "棋手厨房"
+      ],
+      "DA_TankApprentice": [
+        "坦克弟子"
+      ],
+      "DA_TeamBuilding": [
+        "建立團隊",
+        "建立团队"
+      ],
+      "DA_ThatsThatEspresso": [
+        "濃縮咖啡",
+        "浓缩咖啡"
+      ],
+      "DA_TheDrop": [
+        "電音高潮",
+        "电音高潮"
+      ],
+      "DA_TheDropGold": [
+        "電音高潮II",
+        "电音高潮II"
+      ],
+      "DA_TheGoldenDragon": [
+        "黃金巨龍",
+        "黄金巨龙"
+      ],
+      "DA_TheTower": [
+        "防禦高塔",
+        "防御高塔"
+      ],
+      "DA_TheTraitTree": [
+        "特性神木"
+      ],
+      "DA_TheTraitTreePlus": [
+        "特性神木+"
+      ],
+      "DA_ThreeFourTime": [
+        "3/4拍"
+      ],
+      "DA_ThreeStepsAhead": [
+        "領先三步",
+        "领先三步"
+      ],
+      "DA_TimeSkip": [
+        "時光跳躍",
+        "时光跳跃"
+      ],
+      "DA_TonsOfStatsI": [
+        "能力值大補包",
+        "能力值大补包"
+      ],
+      "DA_TonsOfStatsII": [
+        "能力值大補包",
+        "能力值大补包"
+      ],
+      "DA_TradeSector": [
+        "交易之星"
+      ],
+      "DA_TradeSectorPlus": [
+        "交易之星+"
+      ],
+      "DA_TraitLadder": [
+        "特性階梯",
+        "特性阶梯"
+      ],
+      "DA_TrueDamage19_PainIntoPassion": [
+        "化苦痛為熱情",
+        "化苦痛为热情"
+      ],
+      "DA_TwinGuardians": [
+        "雙生守衛",
+        "双生守卫"
+      ],
+      "DA_UpwardMobility": [
+        "向上流動",
+        "向上流动"
+      ],
+      "DA_URF": [
+        "阿福快打"
+      ],
+      "DA_UrfsGrabBag": [
+        "阿福大禮包",
+        "阿福大礼包"
+      ],
+      "DA_VerticalityI": [
+        "特性參天",
+        "特性参天"
+      ],
+      "DA_VerticalityII": [
+        "特性參天 II",
+        "特性参天 II"
+      ],
+      "DA_VerticalityIII": [
+        "特性參天 III",
+        "特性参天 III"
+      ],
+      "DA_VIPAccess": [
+        "盲盒"
+      ],
+      "DA_VIPAccessII": [
+        "盲盒II"
+      ],
+      "DA_VIPAccessIIPlus": [
+        "盲盒II"
+      ],
+      "DA_VIPAccessPlus": [
+        "盲盒"
+      ],
+      "DA_VIPAccessPlusPlus": [
+        "盲盒"
+      ],
+      "DA_WandOverflow": [
+        "魔杖湧流",
+        "魔杖涌流"
+      ],
+      "DA_Warpath": [
+        "刃馬合一",
+        "刃马合一"
+      ],
+      "DA_WeStickTogether": [
+        "攜手同行",
+        "携手同行"
+      ],
+      "DA_WorldTour": [
+        "世界巡迴",
+        "世界巡回"
+      ],
+      "DA_WorththeWait": [
+        "值得等待"
+      ],
+      "DA_WorththeWaitII": [
+        "值得等待II"
+      ],
+      "DA_WovenMagic": [
+        "魔力編織",
+        "魔力编织"
+      ],
+      "DA_YoungAndWildAndFree": [
+        "自由奔放"
+      ],
+      "DA_ZekesHeraldAugment": [
+        "錫柯的號角",
+        "锡柯的号角"
+      ],
+      "DA_ZZRotAugment": [
+        "虛空之門",
+        "虚空之门"
+      ]
+    }
+  },
+  "source": {
+    "champions": {
+      "DA_19_Ahri": "阿狸",
+      "DA_Akali_TrueDamage19": "阿卡丽",
+      "DA_AkaliKDA19": "阿卡丽",
+      "DA_Alistar19": "阿利斯塔",
+      "DA_Alune19": "拉露恩",
+      "DA_Amumu19": "阿木木",
+      "DA_Annie19": "安妮",
+      "DA_Aphelios19": "厄斐琉斯",
+      "DA_Ashe19": "艾希",
+      "DA_Aurora19": "阿萝拉",
+      "DA_Bard19": "巴德",
+      "DA_BaronNashor19": "纳什男爵",
+      "DA_Braum19": "布隆",
+      "DA_Briar19": "贝蕾亚",
+      "DA_Camille19": "卡蜜尔",
+      "DA_Draven19": "德莱文",
+      "DA_DrMundo19": "蒙多医生",
+      "DA_Ekko19": "艾克",
+      "DA_Elise19": "伊莉丝",
+      "DA_Evelynn19": "伊芙琳",
+      "DA_Ezreal19": "伊泽瑞尔",
+      "DA_Galio19": "加里奥",
+      "DA_Garen19": "盖伦",
+      "DA_Gnar19": "纳尔",
+      "DA_Gragas19": "古拉加斯",
+      "DA_Graves19": "格雷福斯",
+      "DA_Gwen19": "格温",
+      "DA_Illaoi19": "俄洛伊",
+      "DA_Janna19": "迦娜",
+      "DA_Jax19": "贾克斯",
+      "DA_Jhin19": "烬",
+      "DA_Jinx19": "金克丝",
+      "DA_Kaisa19": "卡莎",
+      "DA_Karthus19": "卡尔萨斯",
+      "DA_Katarina19": "卡特琳娜",
+      "DA_Kayle19": "凯尔",
+      "DA_Kayn19": "凯隐",
+      "DA_Kennen19": "凯南",
+      "DA_Kobuko19": "可酷伯",
+      "DA_KSante19": "奎桑提",
+      "DA_LeeSin19": "李青",
+      "DA_Leona19": "蕾欧娜",
+      "DA_Lillia19": "莉莉娅",
+      "DA_Locke19": "洛克",
+      "DA_Lucian19": "卢锡安",
+      "DA_Lulu19": "璐璐",
+      "DA_Lux19": "拉克丝",
+      "DA_Malzahar19": "玛尔扎哈",
+      "DA_Mel19": "梅尔",
+      "DA_MissFortune19": "厄运小姐",
+      "DA_Mordekaiser19": "莫德凯撒",
+      "DA_Nasus19": "内瑟斯",
+      "DA_Neeko19": "妮蔻",
+      "DA_Nidalee19": "奈德丽",
+      "DA_Nunu19": "努努和威朗普",
+      "DA_Olaf19": "奥拉夫",
+      "DA_Pyke19": "派克",
+      "DA_Qiyana19": "奇亚娜",
+      "DA_Rakan19": "洛",
+      "DA_Rell19": "芮尔",
+      "DA_RenataGlasc19": "烈娜塔·戈拉斯克",
+      "DA_Renekton19": "雷克顿",
+      "DA_Samira19": "莎弥拉",
+      "DA_Senna19": "赛娜",
+      "DA_Seraphine19_Indie": "萨勒芬妮",
+      "DA_Sett19": "瑟提",
+      "DA_Shyvana19": "希瓦娜",
+      "DA_Smeech19": "史密奇",
+      "DA_Sona19": "娑娜",
+      "DA_Swain19": "斯维因",
+      "DA_Syndra19": "辛德拉",
+      "DA_Taliyah19": "塔莉垭",
+      "DA_Taric19": "塔里克",
+      "DA_Teemo19": "提莫",
+      "DA_Thresh19": "锤石",
+      "DA_Tibbers19": "提伯斯",
+      "DA_Tristana19": "崔丝塔娜",
+      "DA_TwistedFate19": "崔斯特",
+      "DA_Varus19": "韦鲁斯",
+      "DA_Vayne19": "薇恩",
+      "DA_Vi19": "蔚",
+      "DA_Viego19": "佛耶戈",
+      "DA_Vladimir19": "弗拉基米尔",
+      "DA_Wukong19": "孙悟空",
+      "DA_Xayah19": "霞",
+      "DA_Yasuo19": "亚索",
+      "DA_Yone19": "永恩",
+      "DA_Yorick19": "约里克",
+      "DA_Yunara19": "芸阿娜",
+      "DA_Yuumi19": "悠米",
+      "DA_Zac19": "扎克",
+      "DA_Zeri19": "泽丽",
+      "DA_Ziggs19": "吉格斯",
+      "DA_Zoe19": "佐伊"
+    },
+    "items": {
+      "DA_AdaptiveHelm": "适应性头盔",
+      "DA_AdaptiveHelm_Radiant": "光明版适应性头盔",
+      "DA_Arcanist19_Emblem": "法师纹章",
+      "DA_ArchangelsStaff": "大天使之杖",
+      "DA_ArchangelsStaffRadiant": "光明版大天使之杖",
+      "DA_Artifact_AegisOfDawn": "黎明圣盾",
+      "DA_Artifact_AegisOfDusk": "黄昏圣盾",
+      "DA_Artifact_BlightingJewel": "枯萎珠宝",
+      "DA_Artifact_CappaJuice": "帽子饮品",
+      "DA_Artifact_Dawncore": "黎明核心",
+      "DA_Artifact_DeathsDefiance": "死亡蔑视",
+      "DA_Artifact_EternalPact": "永恒契约",
+      "DA_Artifact_Fishbones": "鱼骨头",
+      "DA_Artifact_ForbiddenIdol": "禁忌雕像",
+      "DA_Artifact_GamblersBlade": "投机者之刃",
+      "DA_Artifact_GoldCollector": "金币收集者",
+      "DA_Artifact_HellfireHatchet": "恶火小斧",
+      "DA_Artifact_HorizonFocus": "视界专注",
+      "DA_Artifact_Hullcrusher": "碎舰者",
+      "DA_Artifact_InfinityForce": "三相之力",
+      "DA_Artifact_LichBane": "巫妖之祸",
+      "DA_Artifact_LightshieldCrest": "光盾徽章",
+      "DA_Artifact_LudensTempest": "卢登的激荡",
+      "DA_Artifact_Manazane": "魔蕴",
+      "DA_Artifact_Mittens": "连指手套",
+      "DA_Artifact_MogulsMail": "大亨之铠",
+      "DA_Artifact_NavoriFlickerblade": "纳沃利烁刃",
+      "DA_Artifact_RapidFireCannon": "疾射火炮",
+      "DA_Artifact_SeekersArmguard": "探索者的护臂",
+      "DA_Artifact_SilvermereDawn": "密银黎明",
+      "DA_Artifact_StatikkShiv": "斯塔缇克电刃",
+      "DA_Artifact_TheIndomitable": "顽强不屈",
+      "DA_Artifact_TitanicHydra": "巨型九头蛇",
+      "DA_Artifact_VoidGauntlet": "虚空护手",
+      "DA_Artifact_WitsEnd": "智慧末刃",
+      "DA_Artifact_ZhonyasParadox": "中娅悖论",
+      "DA_Bard19_UniqueItem": "巴德的旅者号角",
+      "DA_Bloodthirster": "饮血剑",
+      "DA_BloodthirsterRadiant": "光明版饮血剑",
+      "DA_BlueBuff": "蓝霸符",
+      "DA_BlueBuffRadiant": "光明版蓝霸符",
+      "DA_Bodyguard19_Emblem": "护卫纹章",
+      "DA_BrambleVest": "棘刺背心",
+      "DA_BrambleVestRadiant": "光明版棘刺背心",
+      "DA_ChaliceOfPower": "能量圣杯",
+      "DA_Choreographer19_Emblem": "编舞师纹章",
+      "DA_Component_BFSword": "暴风大剑",
+      "DA_Component_ChainVest": "锁子甲",
+      "DA_Component_FryingPan": "金锅锅",
+      "DA_Component_GiantsBelt": "巨人腰带",
+      "DA_Component_NeedlesslyLargeRod": "无用大棒",
+      "DA_Component_NegatronCloak": "负极斗篷",
+      "DA_Component_RecurveBow": "反曲之弓",
+      "DA_Component_SparringGloves": "拳套",
+      "DA_Component_Spatula": "金铲铲",
+      "DA_Component_TearOfTheGoddess": "女神之泪",
+      "DA_Consumable_ChampionDuplicator": "英雄复制器",
+      "DA_Consumable_GoldenItemRemover": "金制装备拆卸器",
+      "DA_Consumable_ItemRemover": "装备拆卸器",
+      "DA_Consumable_LesserChampionDuplicator": "次级英雄复制器",
+      "DA_Crownguard": "冕卫",
+      "DA_CrownguardRadiant": "光明版冕卫",
+      "DA_Deathblade": "死亡之刃",
+      "DA_DeathbladeRadiant": "光明版死亡之刃",
+      "DA_DemonVision19_Emblem": "摇滚恶魔纹章",
+      "DA_DragonsClaw": "巨龙之爪",
+      "DA_DragonsClawRadiant": "光明版巨龙之爪",
+      "DA_EdgeOfNight": "夜之锋刃",
+      "DA_EdgeOfNightRadiant": "光明版夜之锋刃",
+      "DA_Evenshroud": "薄暮法袍",
+      "DA_EvenshroudRadiant": "光明版薄暮法袍",
+      "DA_Frontman19_Emblem": "主唱纹章",
+      "DA_GargoyleStoneplate": "石像鬼石板甲",
+      "DA_GargoyleStoneplate_Radiant": "光明版石像鬼石板甲",
+      "DA_GiantSlayer": "巨人杀手",
+      "DA_GiantSlayer_Radiant": "光明版巨人杀手",
+      "DA_GuinsoosRageblade": "鬼索的狂暴之刃",
+      "DA_GuinsoosRagebladeRadiant": "光明版鬼索的狂暴之刃",
+      "DA_HandOfJustice": "正义之手",
+      "DA_HandOfJusticeRadiant": "光明版正义之手",
+      "DA_Heartsteel19_Emblem": "心之钢纹章",
+      "DA_Heartsteel19_PrismaticQuestItem": "【心之钢】棱彩任务",
+      "DA_Heavenscale19_DangerousItem": "异兽绘卷",
+      "DA_Heavenscale19_HeavenlyPrayer": "天祈绘卷",
+      "DA_HextechGunblade": "海克斯科技枪刃",
+      "DA_HextechGunbladeRadiant": "光明版海克斯科技枪刃",
+      "DA_Hitmaker19_Emblem": "音乐制作人纹章",
+      "DA_IllBeats19_Emblem": "大触打击乐纹章",
+      "DA_InfinityEdge": "无尽之刃",
+      "DA_InfinityEdgeRadiant": "光明版无尽之刃",
+      "DA_IonicSpark": "离子火花",
+      "DA_IonicSpark19_Emblem": "离子火花纹章",
+      "DA_IonicSpark19_GreaterEncore": "安可应援",
+      "DA_IonicSpark19_LargeAPConsumable": "大型海克斯组合",
+      "DA_IonicSpark19_LargeASConsumable": "大型鲨鱼薯片",
+      "DA_IonicSpark19_LargeCritConsumable": "大型猫咪卷包",
+      "DA_IonicSpark19_LargeHPConsumable": "大型芹菜碎粒",
+      "DA_IonicSpark19_LesserEncore": "小型安可应援",
+      "DA_IonicSpark19_PrismaticQuestItem": "【离子火花】棱彩任务",
+      "DA_IonicSpark19_SmallADConsumable": "无畏护符",
+      "DA_IonicSpark19_SmallAPConsumable": "热情护符",
+      "DA_IonicSpark19_SmallASConsumable": "元气护符",
+      "DA_IonicSpark19_SmallCritConsumable": "幸运护符",
+      "DA_IonicSpark19_SmallHPConsumable": "喜悦护符",
+      "DA_IonicSparkRadiant": "光明版离子火花",
+      "DA_Item_Artifact_TalismanOfAscension": "飞升护符",
+      "DA_Jazz19_Emblem": "爵士乐纹章",
+      "DA_JeweledGauntlet": "珠光护手",
+      "DA_JeweledGauntletRadiant": "光明版珠光护手",
+      "DA_Juggernaut19_Emblem": "主宰纹章",
+      "DA_KDA19_Emblem": "K/DA纹章",
+      "DA_KDA19_PrismaticQuestItem": "【KDA】棱彩任务",
+      "DA_KrakensFury": "海妖之怒",
+      "DA_KrakensFury_Radiant": "光明版海妖之怒",
+      "DA_LastWhisper": "最后的轻语",
+      "DA_LastWhisperRadiant": "光明版最后的轻语",
+      "DA_LuckyItemChest": "幸运装备宝箱",
+      "DA_MasterworkUpgrade": "杰作升级",
+      "DA_Morellonomicon": "莫雷洛秘典",
+      "DA_MorellonomiconRadiant": "光明版莫雷洛秘典",
+      "DA_Mosher19_Emblem": "舞者纹章",
+      "DA_NashorsTooth": "纳什之牙",
+      "DA_NashorsToothRadiant": "光明版纳什之牙",
+      "DA_Oceansong19_Emblem": "海之歌纹章",
+      "DA_Pentakill19_Emblem": "五杀乐队纹章",
+      "DA_Pentakill19_PrismaticQuestItem": "【五杀乐队】棱彩任务",
+      "DA_ProtectorsVow": "圣盾使的誓约",
+      "DA_ProtectorsVowRadiant": "光明版圣盾使的誓约",
+      "DA_Quicksilver": "水银",
+      "DA_QuicksilverRadiant": "光明版水银",
+      "DA_RabadonsDeathcap": "灭世者的死亡之帽",
+      "DA_RabadonsDeathcap_Radiant": "光明版灭世者的死亡之帽",
+      "DA_RadiantLuckyItemChest": "光明版幸运装备宝箱",
+      "DA_RanduinsOmen": "兰顿之兆",
+      "DA_RedBuff": "红霸符",
+      "DA_RedBuffRadiant": "光明版红霸符",
+      "DA_Reforger": "装备重铸器",
+      "DA_Renegade19_Emblem": "非主流纹章",
+      "DA_ScissorSalvager": "打捞术",
+      "DA_SpearOfShojin": "朔极之矛",
+      "DA_SpearOfShojinRadiant": "光明版朔极之矛",
+      "DA_SpiritVisage": "振奋盔甲",
+      "DA_SpiritVisage_Radiant": "光明版振奋盔甲",
+      "DA_SteadfastHeart": "坚定之心",
+      "DA_SteadfastHeartRadiant": "光明版坚定之心",
+      "DA_SteraksGage": "斯特拉克的挑战护手",
+      "DA_SteraksGageRadiant": "光明版斯特拉克的挑战护手",
+      "DA_StrikersFlail": "强袭者的链枷",
+      "DA_StrikersFlailRadiant": "光明版强袭者的链枷",
+      "DA_SunfireCape": "日炎斗篷",
+      "DA_SunfireCape_Radiant": "光明版日炎斗篷",
+      "DA_Swiftstriker19_Emblem": "迅击鼓手纹章",
+      "DA_TacticiansCape": "金锅铲冠冕",
+      "DA_TacticiansCrown": "金铲铲冠冕",
+      "DA_TacticiansShield": "金锅锅冠冕",
+      "DA_ThiefsGloves": "窃贼手套",
+      "DA_ThiefsGlovesRadiant": "光明版窃贼手套",
+      "DA_TitansResolve": "泰坦的坚决",
+      "DA_TitansResolve_Radiant": "光明版泰坦的坚决",
+      "DA_TrueDamage19_Emblem": "真实伤害纹章",
+      "DA_TrueDamage19_PrismaticQuestItem": "【真实伤害】棱彩任务",
+      "DA_Virtuosos19_Emblem": "古典乐纹章",
+      "DA_VoidStaff": "虚空之杖",
+      "DA_VoidStaffRadiant": "光明版虚空之杖",
+      "DA_WarmogsArmor": "狂徒铠甲",
+      "DA_WarmogsArmorRadiant": "光明版狂徒铠甲",
+      "DA_ZekesHerald": "基克的先驱",
+      "DA_ZZRotPortal": "兹若特传送门",
+      "TFT_Consumable_ChampionDuplicator_I": "微型英雄复制器",
+      "TFT_Emblem_CHANGEME": "天才纹章"
+    },
+    "traits": {
+      "DA_Akali_TrueDamage19_UniqueTrait": "说唱女王",
+      "DA_Alistar19_UniqueTrait": "乡村音乐",
+      "DA_Amumu19_UniqueTrait": "EMO",
+      "DA_Arcanist19": "法师",
+      "DA_BaronNashor19_UniqueTrait": "一只怪乐团",
+      "DA_Bodyguard19": "护卫",
+      "DA_Choreographer19": "编舞师",
+      "DA_Collab19": "合奏",
+      "DA_DemonVision19": "摇滚恶魔",
+      "DA_DrMundo19_UniqueTrait": "唱片大亨",
+      "DA_EDM19": "电子舞曲",
+      "DA_Encore19": "安可",
+      "DA_Frontman19": "主唱",
+      "DA_Garen19_UniqueTrait": "合成器浪潮",
+      "DA_GlitterBomb19": "高能流行",
+      "DA_Gwen19_UniqueTrait": "灵罗吉他",
+      "DA_Heartsteel19": "心之钢",
+      "DA_Heavenscale19": "国风",
+      "DA_Hitmaker19": "音乐制作人",
+      "DA_Illbeats19": "大触打击乐",
+      "DA_IonicSpark19": "离子火花",
+      "DA_Janna19_UniqueTrait": "乐风仙子",
+      "DA_Jazz19": "爵士乐",
+      "DA_Juggernaut19": "主宰",
+      "DA_KDA19": "K/DA",
+      "DA_Malzahar19_UniqueTrait": "作曲家",
+      "DA_Manager19": "经纪人",
+      "DA_MissFortune19_UniqueTrait": "8比特音乐",
+      "DA_Mosher19": "舞者",
+      "DA_MysticInstrument19": "神秘乐器",
+      "DA_Nidalee19_UniqueTrait": "马里亚奇",
+      "DA_Nunu19_UniqueTrait": "迪斯科",
+      "DA_OceanSong19": "海之歌",
+      "DA_Pentakill19": "五杀乐队",
+      "DA_Prodigy19": "天才",
+      "DA_Rakan19_UniqueTrait": "幻翎BOYS",
+      "DA_Rell19_UniqueTrait": "节奏大师",
+      "DA_Renegade19": "非主流",
+      "DA_RnB19": "R&B",
+      "DA_Seraphine19_IndieTrait": "独立音乐人",
+      "DA_Seraphine19_RisingStarTrait": "明日新星",
+      "DA_Seraphine19_SuperstarTrait": "超级巨星",
+      "DA_Sona19_UniqueTrait": "音乐总监",
+      "DA_Swiftstriker19": "迅击鼓手",
+      "DA_Teemo19_UniqueTrait": "气氛大王",
+      "DA_Trickshot19": "花式射手",
+      "DA_TrueDamage19": "真实伤害",
+      "DA_TwistedFate19_UniqueTrait": "探戈",
+      "DA_Virtuosos19": "古典乐",
+      "DA_Zeri19_UniqueTrait": "哥特"
+    },
+    "augments": {
+      "DA_18_FOURcing": "四之力",
+      "DA_18_WeightTheWorth": "等待得值",
+      "DA_19_AimHigh": "志存高远",
+      "DA_19_ArcanistCirclet": "法师之环",
+      "DA_19_ArcanistCrown": "法师之冕",
+      "DA_19_ChoreographerCirclet": "编舞师之环",
+      "DA_19_ChoreographerCrown": "编舞师之冕",
+      "DA_19_DemonVisionCirclet": "摇滚恶魔之环",
+      "DA_19_DemonVisionCrown": "摇滚恶魔之冕",
+      "DA_19_HeartsteelCirclet": "心之钢之环",
+      "DA_19_HeartsteelCrown": "心之钢之冕",
+      "DA_19_HeartsteelPrismaticTour": "棱彩巡演：心之钢",
+      "DA_19_HeartsteelPrismaticTourPlus": "棱彩巡演：心之钢+",
+      "DA_19_HitmakerCirclet": "音乐制作人之环",
+      "DA_19_HitmakerCrown": "音乐制作人之冕",
+      "DA_19_HundredPercentChanceOfSlay": "100%的风头归我",
+      "DA_19_IllBeatsCirclet": "大触打击乐之环",
+      "DA_19_IllBeatsCrown": "大触打击乐之冕",
+      "DA_19_IonicSparkCirclet": "离子火花之环",
+      "DA_19_IonicSparkCrown": "离子火花之冕",
+      "DA_19_IonicSparkPrismaticTour": "棱彩巡演：离子火花",
+      "DA_19_IonicSparkPrismaticTourPlus": "棱彩巡演：离子火花+",
+      "DA_19_JazzCirclet": "爵士乐之环",
+      "DA_19_JazzCrown": "爵士乐之冕",
+      "DA_19_KDACirclet": "K/DA之环",
+      "DA_19_KDACrown": "K/DA之冕",
+      "DA_19_KDAPrismaticTour": "棱彩巡演：K/DA",
+      "DA_19_KDAPrismaticTourPlus": "棱彩巡演：K/DA+",
+      "DA_19_MosherCirclet": "舞者之环",
+      "DA_19_MosherCrown": "舞者之冕",
+      "DA_19_OceanSongCirclet": "海之歌之环",
+      "DA_19_OceanSongCrown": "海之歌之冕",
+      "DA_19_PentakillCirclet": "五杀乐队之环",
+      "DA_19_PentakillCrown": "五杀乐队之冕",
+      "DA_19_PentakillPrismaticTour": "棱彩巡演：五杀乐队",
+      "DA_19_PentakillPrismaticTourPlus": "棱彩巡演：五杀乐队+",
+      "DA_19_PyramidScheme": "金字塔骗局",
+      "DA_19_RareCollection": "稀有珍藏",
+      "DA_19_RenegadeCirclet": "非主流之环",
+      "DA_19_RenegadeCrown": "非主流之冕",
+      "DA_19_SwiftstrikerCirclet": "迅击鼓手之环",
+      "DA_19_SwiftstrikerCrown": "迅击鼓手之冕",
+      "DA_19_TrueDamageCirclet": "真实伤害之环",
+      "DA_19_TrueDamageCrown": "真实伤害之冕",
+      "DA_19_TrueDamagePrismaticTour": "棱彩巡演：真实伤害",
+      "DA_19_VirtuososCirclet": "古典乐之环",
+      "DA_19_VirtuososCrown": "古典乐之冕",
+      "DA_AdvancedLoan": "高级贷款",
+      "DA_AdvancedLoanPlus": "高级贷款+",
+      "DA_AllThatShimmers": "闪若金鳞",
+      "DA_AllThatShimmers+": "闪若金鳞+",
+      "DA_Annie19_HeroAugment": "举高点，提伯斯！我看不到舞台",
+      "DA_ArcaneViktory": "双城赢家",
+      "DA_ArmedAndGenerous": "悬枪济世",
+      "DA_ArmorStand": "盔甲架",
+      "DA_Ascension": "飞升",
+      "DA_Augment19_Heartsteel_BigSolo": "一枝独秀",
+      "DA_Augment19_Heartsteel_SmallSquad": "小分队",
+      "DA_Augment19_Manager_ManagementTrack": "生涯规划",
+      "DA_Augment19_Manager_ManagementTrackPlus": "生涯规划+",
+      "DA_Augment19_Manager_StakeholderMeeting": "股东大会",
+      "DA_Augment19_Manager_StakeholderMeetingLate": "股东大会+",
+      "DA_AugmentedPower": "强化之能量",
+      "DA_BacklineBlueprint": "后排蓝图",
+      "DA_BackupBows": "战时补给：反曲之弓",
+      "DA_BandOfThieves": "窃贼帮派",
+      "DA_BandOfThievesII": "窃贼帮派 II",
+      "DA_BandOfThievesIIPlus": "窃贼帮派 II+",
+      "DA_BandOfThievesIIPlusPlus": "窃贼帮派 II++",
+      "DA_BaronsLair": "男爵幻域",
+      "DA_BattleOfTheBands": "乐队之战",
+      "DA_BeltOverflow": "腰带溢流",
+      "DA_BeltSmith1": "带之工匠",
+      "DA_BeltSmith2": "带之工匠 II",
+      "DA_BigGrabBag": "大百宝袋",
+      "DA_BirthdayPresent": "生日礼物",
+      "DA_BirthdayReunion": "生日聚会",
+      "DA_BodyguardTraining": "利落保镖",
+      "DA_BonusGift": "意外之礼",
+      "DA_BonusGiftPlus": "意外之礼+",
+      "DA_BoosterBox": "强化宝盒",
+      "DA_BoosterPack": "扩展包",
+      "DA_BoosterPackPlus": "扩展包+",
+      "DA_BoosterPackPlusPlus": "扩展包++",
+      "DA_BoxingLessons": "拳击课程",
+      "DA_BranchingOut": "节外生枝",
+      "DA_BranchingOutPlus": "节外生枝+",
+      "DA_BuildABud": "来个好伙计！",
+      "DA_BundleOShrooms": "蘑菇大礼包 II",
+      "DA_BuriedTreasuresIII": "珍藏财宝 III",
+      "DA_CalculatedLoss": "存心失利",
+      "DA_CalledShot": "进攻宣告",
+      "DA_CallToChaos": "混沌召唤",
+      "DA_CapitalGainsI": "资本利得",
+      "DA_CapitalGainsII": "资本利得 II",
+      "DA_CaretakersAlly": "游神的盟友",
+      "DA_CaretakersFavor": "游神的眷顾",
+      "DA_CarveAPath": "战时补给：暴风大剑",
+      "DA_CasterApprentice": "法师学徒",
+      "DA_CelestialBlessingI": "星界赐福",
+      "DA_CelestialBlessingII": "星界赐福 II",
+      "DA_CelestialBlessingIII": "星界赐福 III",
+      "DA_ChaliceOfPowerAugment": "能量圣杯",
+      "DA_ChampDelivery": "弈子配送",
+      "DA_ChampDeliveryPlus": "弈子配送+",
+      "DA_ChampDeliveryPlusPlus": "弈子配送++",
+      "DA_ChampionAirdrop": "弈子空投",
+      "DA_CheatCode": "作弊码",
+      "DA_CheatCodeGold": "作弊码 II",
+      "DA_CheatCodePrismatic": "作弊码 III",
+      "DA_Choreographer19_DanceParty": "舞蹈派对",
+      "DA_Classical19_CombatAugment": "在剧院中永生",
+      "DA_ClearMind": "清晰头脑",
+      "DA_Cloning": "克隆",
+      "DA_ClutteredMind": "纷乱头脑",
+      "DA_CognitiveOverload": "认知过载",
+      "DA_ComebackStory": "绝境反击",
+      "DA_CommerceCore": "贸易中心",
+      "DA_ComponentQuest": "基础装备大冒险",
+      "DA_ConstructACompanion": "挑个好伙计！",
+      "DA_CookingPot": "金色炊具",
+      "DA_Corrosion": "腐蚀",
+      "DA_CraftedCrafting": "精心打造",
+      "DA_CritQuintessence": "暴击符文+",
+      "DA_CryMeARiver": "泪流成河",
+      "DA_CursedCrown": "诅咒冠冕",
+      "DA_CyberneticImplants_Gold": "源计划植入",
+      "DA_CyberneticUplink_Gold": "源计划上行链路",
+      "DA_DangerousDuet": "奇异二重奏",
+      "DA_DangerousDuetII": "奇异二重奏 II",
+      "DA_DangerousDuetIII": "奇异二重奏 III",
+      "DA_DeadlierBlades": "更要命的战刃",
+      "DA_DeadlierCaps": "更要命的帽子",
+      "DA_DemonVision19_Deathbringer": "寄灭绝于偶像",
+      "DA_DemonVision19_RockAllNite": "彻夜摇滚",
+      "DA_DoubleTrouble": "好事成双",
+      "DA_Dummify": "假人化",
+      "DA_DuoQueue": "双排",
+      "DA_DuplicatorDeal": "盗宗逆徒",
+      "DA_EarlyLearnings": "宝宝学院",
+      "DA_ElectrochargeI": "电火花",
+      "DA_ElectrochargeII": "电火花 II",
+      "DA_Elise19_HeroAugment": "齿痕",
+      "DA_EpicRolldown": "8级D干的传说",
+      "DA_Epoch": "新纪元",
+      "DA_EpochPlus": "新纪元+",
+      "DA_ExclusiveCustomization": "专属定制",
+      "DA_ExpectedUnexpectedness": "意料之中的意外",
+      "DA_Expedition": "远征",
+      "DA_ExtraBuckles": "战时补给：巨人腰带",
+      "DA_FeelingLucky": "手气不错+",
+      "DA_FighterApprentice": "战士学徒",
+      "DA_FighterFlight": "战斗机编队",
+      "DA_FighterFlightII": "战斗机编队 II",
+      "DA_FindYourCenter": "C位的觉悟",
+      "DA_Flexible": "灵活摇摆",
+      "DA_FlowingTears": "战时补给：女神之泪",
+      "DA_FocusedFire": "集中火力",
+      "DA_ForgeAFriend": "锻造挚友",
+      "DA_ForgedInStrength": "神力天铸",
+      "DA_FourFourTime": "四分之四拍",
+      "DA_FrontlineFoundation": "前线地基",
+      "DA_FutureFocused": "高瞻远瞩",
+      "DA_GainGold": "知识下载 II",
+      "DA_GiantAndMighty": "大而有力",
+      "DA_GildedSteel": "镀金钢铁",
+      "DA_GlassCannon_Gold": "玻璃大炮 II",
+      "DA_GlassCannon_Silver": "玻璃大炮",
+      "DA_Glitterbomb19_RerollExe": "刷新.exe",
+      "DA_GoldDestiny": "黄金命运",
+      "DA_GoldDestinyPlus": "黄金命运+",
+      "DA_GoldenEgg": "金蛋",
+      "DA_GoldenGamble": "黄金赌约",
+      "DA_GoldenGamblePlus": "黄金赌约+",
+      "DA_GoldenGamblePlusPlus": "黄金赌约++",
+      "DA_GoodForSomethingI": "有用之材",
+      "DA_GoodFOURtune": "四喜临门",
+      "DA_GroupHugI": "拥抱",
+      "DA_GroupHugII": "拥抱 II",
+      "DA_HardBargain": "砍价高手",
+      "DA_HealingOrbsI": "治疗法球",
+      "DA_HealingOrbsII": "治疗法球 II",
+      "DA_HeartOfSteel": "心之钢",
+      "DA_Heavenscale19_TheImmortalJourney": "我欲成仙",
+      "DA_HedgeFund": "对冲基金",
+      "DA_HeroicGrabBag": "英勇福袋",
+      "DA_HeroicGrabBagPlus": "英勇福袋+",
+      "DA_HeroicGrabBagPlusPlus": "英勇福袋++",
+      "DA_HoldTheLine": "坚守防线",
+      "DA_Hustler": "花到上头",
+      "DA_InfinityProtection": "三相庇护",
+      "DA_InvestedPlus": "投资+",
+      "DA_InvestedPlusPlus": "投资++",
+      "DA_InvestmentStrategy": "投资策略 II",
+      "DA_InvestmentStrategyI": "投资策略",
+      "DA_IonicSpark19_ForeverBurningBrighter": "各绽异彩，光芒万丈",
+      "DA_IonicSpark19_LightUpTheSky": "夜空正被点亮",
+      "DA_IonicSpark19_OurHeartsAligned": "声浪高涨，心跳合拍",
+      "DA_IronAssets": "黑铁资产",
+      "DA_ItemGrabBag": "装备百宝袋",
+      "DA_ItsMeBaby": "是我，宝贝！",
+      "DA_Jazz19_DigOnThis": "洗耳恭听",
+      "DA_JeweledLotus_I": "珠光莲花",
+      "DA_JeweledLotus_II": "珠光莲花 II",
+      "DA_KDA19_RunningWild": "叫嚣着狂乱的极致",
+      "DA_KDA19_StarPower": "巨星能量",
+      "DA_Kennen19_HeroAugment": "他是电 他是光",
+      "DA_KickStart": "博弈开启",
+      "DA_Kingslayer": "弑君突刺",
+      "DA_KnowledgeDownload": "知识下载",
+      "DA_LateGameScaling": "后期收益",
+      "DA_LateGameSpecialist": "后期专家",
+      "DA_LatentForge": "休眠锻炉",
+      "DA_LegionOfThrees": "三幻神",
+      "DA_LevelUp": "升级咯！",
+      "DA_Lillia19_HeroAugment": "我又蹦又唱",
+      "DA_LivingForge": "活体锻炉",
+      "DA_LuckyGloves": "幸运手套",
+      "DA_LuckyGlovesPlus": "幸运手套+",
+      "DA_LuxurySubscription": "奢侈品订购",
+      "DA_MadScience": "科学狂人",
+      "DA_MagicRoll": "魔法投掷",
+      "DA_MakeshiftArmorI": "应急护甲",
+      "DA_MakeshiftArmorII": "应急护甲 II",
+      "DA_MarksmanApprentice": "射手学徒",
+      "DA_MaxBuild": "顶尖构筑",
+      "DA_Min_Max": "可大可小",
+      "DA_MissedConnections": "别再错过",
+      "DA_MoneyHungry_NotBroken": "贪财",
+      "DA_MoneyHungryPlus": "贪财+",
+      "DA_MoneyMonsoon": "摇钱树",
+      "DA_NestingAnvils": "锻造器套娃",
+      "DA_NestingAnvilsPlus": "锻造器套娃+",
+      "DA_NoScoutNoPivot": "不侦察，不变阵",
+      "DA_Oceansong19_EconAugment": "赶海",
+      "DA_Olaf19_HeroAugment": "狂斧渐强音",
+      "DA_Omelas": "假人祭品",
+      "DA_OneBuffTwoBuff": "1个霸符，2个霸符",
+      "DA_OneTwoFive": "一，二，五！",
+      "DA_OneTwosThree": "一二二三",
+      "DA_PandorasBench": "潘朵拉的备战席",
+      "DA_PandorasBox": "超级变形重组器",
+      "DA_PandorasItemsI": "潘朵拉的装备",
+      "DA_PandorasItemsIII": "潘朵拉的装备 III",
+      "DA_PandorasItemsIIMinus": "潘朵拉的装备 II",
+      "DA_PandorasItemsIIPlus": "潘朵拉的装备 II+",
+      "DA_PandorasItemsIIPlusPlus": "潘朵拉的装备 II++",
+      "DA_PartialAscension": "部分飞升",
+      "DA_PatienceIsAVirtue": "耐心是一种美德",
+      "DA_PatientStudy": "耐心学习",
+      "DA_Pentakill19_GatheringStorm": "风暴聚集",
+      "DA_Pilfer": "挖角",
+      "DA_Pinata": "皮纳塔",
+      "DA_PlotArmor": "应急护盾",
+      "DA_PortableForge": "便携锻炉",
+      "DA_PrismaticDestiny": "棱彩命运",
+      "DA_PrismaticDestinyPlus": "棱彩命运+",
+      "DA_PrismaticTicket": "棱彩门票",
+      "DA_PromisedProtection": "承诺之护",
+      "DA_QuickStreaks": "连败连胜才能连鸡",
+      "DA_RadiantRascal": "光明无赖",
+      "DA_RadiantRelic": "光明圣物",
+      "DA_RanduinsOmenAugment": "兰顿之兆",
+      "DA_Recombobulator": "变形重组器",
+      "DA_Renegade19_HighRolling": "丶掷骰犭王人灬",
+      "DA_Renekton19_HeroAugment": "救生员值班中",
+      "DA_Replication": "反响",
+      "DA_ReunionShowI": "重聚演出",
+      "DA_ReunionShowII": "重聚演出 II",
+      "DA_RollingForDays": "D个痛快！",
+      "DA_Royalties": "版税",
+      "DA_SalvageBin": "打捞桶",
+      "DA_SalvageBinPlus": "打捞桶+",
+      "DA_SeraphimsStaff": "炽天使之拥",
+      "DA_Sett19_HeroAugment": "爆梗重拳",
+      "DA_ShimmerscaleEssence": "金鳞精萃",
+      "DA_ShoppingSpree": "大买特买",
+      "DA_SilverDestiny": "白银命运",
+      "DA_SilverDestinyPlus": "白银命运+",
+      "DA_SilverDestinyPlusPlus": "白银命运++",
+      "DA_SilverSpoon": "银汤匙",
+      "DA_Slammin": "物尽其用",
+      "DA_SlamminPlus": "物尽其用+",
+      "DA_SliceOfLife": "人生切片",
+      "DA_SlightlyMagicRoll": "轻量魔法投掷",
+      "DA_SmallGrabBag": "小小福袋",
+      "DA_SoloLeveling": "独自升级",
+      "DA_SoloPlate": "单身板甲",
+      "DA_SoulAwakening": "灵魂唤醒",
+      "DA_SpeedyDoubleKill": "一波带走俩",
+      "DA_SpiritOfRedemption": "救赎盔甲",
+      "DA_SpreadingRoots": "蔓延之根",
+      "DA_SpreadingRootsPlus": "蔓延之根+",
+      "DA_Staffsmith": "杖之工匠 II",
+      "DA_StaffSmith1": "杖之工匠",
+      "DA_StarOfTheShow": "大明星",
+      "DA_StatsOnStats": "属性叠属性",
+      "DA_StatsOnStatsII": "属性叠属性 II",
+      "DA_Steamroll": "跟上节奏",
+      "DA_SubmitToThePit": "冲进舞池",
+      "DA_SweetTreats": "甜点",
+      "DA_Swiftstriker19_DeathByAThousandCuts": "千刀万剐",
+      "DA_SwordOverflow": "大剑溢流",
+      "DA_Swordsmith": "剑之工匠 II",
+      "DA_SwordSmith1": "剑之工匠",
+      "DA_TacticiansKitchen": "锅铲厨房",
+      "DA_TankApprentice": "坦克学徒",
+      "DA_TeamBuilding": "团队建设",
+      "DA_ThatsThatEspresso": "浓缩咖啡",
+      "DA_TheDrop": "Drop",
+      "DA_TheDropGold": "Drop II",
+      "DA_TheGoldenDragon": "金霖龙",
+      "DA_TheTower": "高塔",
+      "DA_TheTraitTree": "羁绊树",
+      "DA_TheTraitTreePlus": "羁绊树+",
+      "DA_ThreeFourTime": "四分之三拍",
+      "DA_ThreeStepsAhead": "武者之心，灭而后生",
+      "DA_TimeSkip": "时间跳跃",
+      "DA_TonsOfStatsI": "成吨的属性",
+      "DA_TonsOfStatsII": "成吨的属性！",
+      "DA_TradeSector": "DD街区",
+      "DA_TradeSectorPlus": "DD街区+",
+      "DA_TraitLadder": "羁绊天梯",
+      "DA_TrueDamage19_PainIntoPassion": "化痛苦为激情",
+      "DA_TwinGuardians": "双子守护神",
+      "DA_UpwardMobility": "上进心",
+      "DA_URF": "厨神阿福",
+      "DA_UrfsGrabBag": "阿福的百宝袋",
+      "DA_VerticalityI": "纵深",
+      "DA_VerticalityII": "纵深 II",
+      "DA_VerticalityIII": "纵深 III",
+      "DA_VIPAccess": "盲盒",
+      "DA_VIPAccessII": "盲盒 II",
+      "DA_VIPAccessIIPlus": "盲盒 II",
+      "DA_VIPAccessPlus": "盲盒",
+      "DA_VIPAccessPlusPlus": "盲盒",
+      "DA_WandOverflow": "法杖溢流",
+      "DA_Warpath": "征战之路",
+      "DA_WeStickTogether": "水乳交融",
+      "DA_WorldTour": "世界巡演",
+      "DA_WorththeWait": "值得等待",
+      "DA_WorththeWaitII": "值得等待 II",
+      "DA_WovenMagic": "纺织魔法",
+      "DA_YoungAndWildAndFree": "不拘一格",
+      "DA_ZekesHeraldAugment": "基克的先驱",
+      "DA_ZZRotAugment": "兹若特传送门"
+    }
+  },
+  "augment_text": {
+    "DA_18_FOURcing": "獲得1名隨機4費英雄。該英雄每裝備1件道具，你的戰隊就會獲得120生命。",
+    "DA_18_WeightTheWorth": "首次將英雄升到3星後，接下來每回合都會獲得1個該英雄的複製體，持續到這場遊戲結束。再次將同一名英雄升到3星後，獲得額外複製體。獲得1件初級英雄複製裝置。",
+    "DA_19_AimHigh": "前2次購買可解鎖的獨特5費英雄時，都會獲得1件該英雄的推薦道具及7金錢。",
+    "DA_19_ArcanistCirclet": "獲得1枚奧術大師徽章、1滴女神之淚、1個斯溫及1個卡爾瑟斯。",
+    "DA_19_ArcanistCrown": "獲得1枚奧術大師徽章、1副寶石手套、1個斯溫及1個希格斯。",
+    "DA_19_ChoreographerCirclet": "獲得1枚編舞者徽章、1條巨人腰帶及1個蓋倫。",
+    "DA_19_ChoreographerCrown": "獲得1枚編舞者徽章、1頂適性神盔及1個星朵拉。",
+    "DA_19_DemonVisionCirclet": "獲得1枚搖滾樂徽章、1把巨型魔棒及1個斯溫。",
+    "DA_19_DemonVisionCrown": "獲得1枚搖滾樂徽章、1副正義手套及1個卡蜜兒。",
+    "DA_19_HeartsteelCirclet": "獲得1枚心鋼之聲徽章、1副格鬥手套、1個卡桑帝及1個伊澤瑞爾。",
+    "DA_19_HeartsteelCrown": "獲得1枚心鋼之聲徽章、1個堅定之心、1個卡桑帝及1個慨影。",
+    "DA_19_HeartsteelPrismaticTour": "獲得心鋼之聲稜鏡任務、3名心鋼之聲英雄、1個幸運道具寶箱及7金錢。\r\n\r\n<rules>在隊伍中有7名心鋼之聲單位時，使用心鋼之聲友軍造成傷害、格擋傷害和回復生命！</>",
+    "DA_19_HeartsteelPrismaticTourPlus": "獲得心鋼之聲稜鏡任務、3名心鋼之聲英雄、3個組件及2金錢。\r\n\r\n<rules>在隊伍中有7名心鋼之聲單位時，使用心鋼之聲友軍造成傷害、格擋傷害和回復生命！</>",
+    "DA_19_HitmakerCirclet": "獲得1枚金曲製造機徽章、1把暴風之劍、1個姍娜及1個路西恩。",
+    "DA_19_HitmakerCrown": "獲得1枚金曲製造機徽章、1把無盡之刃、1個姍娜及1個路西恩。",
+    "DA_19_HundredPercentChanceOfSlay": "獲得1個凱莎及1個伊芙琳。我方最強大的凱莎普攻時，她和我方最強大的伊芙琳會獲得3%<img id=\"Icon.Critchance\"/>暴擊率。達100%<img id=\"Icon.Critchance\"/>時，伊芙琳會處決生命低於12%的敵軍。",
+    "DA_19_IllBeatsCirclet": "獲得1枚Illbeats徽章、1個女神之淚及1個達瑞文。",
+    "DA_19_IllBeatsCrown": "獲得1枚Illbeats徽章、1把暴風之劍及1個達瑞文。",
+    "DA_19_IonicSparkCirclet": "獲得1枚Ionic Spark徽章、1把巨型魔棒及1個布蕾爾。",
+    "DA_19_IonicSparkCrown": "獲得1枚Ionic Spark徽章、1件負極斗篷、1個伊莉絲及1個安妮。",
+    "DA_19_IonicSparkPrismaticTour": "獲得Ionic Spark稜鏡任務、3名Ionic Spark英雄、1個幸運道具寶箱及7金錢。\r\n\r\n<rules>在隊伍中有7名Ionic Spark單位時，持續</>10<rules>回合收集專輯簽名，然後部署</>10 <rules>Ionic Spark！</>",
+    "DA_19_IonicSparkPrismaticTourPlus": "獲得Ionic Spark稜鏡任務、3名Ionic Spark英雄、2個組件及10金錢。\r\n\r\n<rules>在隊伍中有7名Ionic Spark單位時，持續</>10<rules>回合收集專輯簽名，然後部署</>10 <rules>Ionic Spark！</>",
+    "DA_19_JazzCirclet": "獲得1枚爵士樂徽章、1把反曲弓、1個巴德及1個2星路西恩。",
+    "DA_19_JazzCrown": "獲得1枚爵士樂徽章、1副振奮盔甲、1個加里歐及1個路西恩。",
+    "DA_19_KDACirclet": "獲得1枚K/DA徽章、1把巨型魔棒及1個凱莎。",
+    "DA_19_KDACrown": "獲得1枚K/DA徽章、1把巨型魔棒、1個妮可及1個古拉格斯。",
+    "DA_19_KDAPrismaticTour": "獲得K/DA稜鏡任務、3名K/DA英雄、2個小小複製裝置、1個初級英雄複製裝置及10金錢。\r\n\r\n<rules>K/DA英雄總星等達到</>21<rules>！</>",
+    "DA_19_KDAPrismaticTourPlus": "獲得K/DA稜鏡任務、3名K/DA英雄、1個初級英雄複製裝置及8次免費重抽。\r\n\r\n<rules>K/DA英雄總星等達到</>21<rules>！</>",
+    "DA_19_MosherCirclet": "獲得1枚殺戮者徽章、1件鎖子甲及1個布蕾爾。",
+    "DA_19_MosherCrown": "獲得1枚殺戮者徽章、1個泰坦的決意及1個卡蜜兒。",
+    "DA_19_OceanSongCirclet": "獲得1枚海灘流行樂徽章、1副格鬥手套及1個雷尼克頓。",
+    "DA_19_OceanSongCrown": "獲得1枚海灘流行樂徽章、1個女神之淚及1個星朵拉。",
+    "DA_19_PentakillCirclet": "獲得1枚殺五社徽章、1件負極斗篷及1個卡爾瑟斯。",
+    "DA_19_PentakillCrown": "獲得1枚殺五社徽章、1把反曲弓及1個吶兒。",
+    "DA_19_PentakillPrismaticTour": "獲得殺五社稜鏡任務、3名殺五社英雄、1個幸運道具寶箱及7金錢。\r\n\r\n<rules>在隊伍中有7名殺五社單位時，讓光之使者取得多次擊殺並達到等級10！</>",
+    "DA_19_PentakillPrismaticTourPlus": "獲得殺五社稜鏡任務、3名殺五社英雄、2個組件及6金錢。\r\n\r\n<rules>在隊伍中有7名殺五社單位時，讓光之使者取得多次擊殺並達到等級10！</>",
+    "DA_19_PyramidScheme": "和尚未加入金字塔計畫的對手對戰，就從他身上偷取1金錢，並給予對手此增幅裝置的弱化版本。\r\n\r\n回合開始：計畫中每多一個玩家就可獲得1金錢，如所有玩家都在計劃中則可獲得10金錢。",
+    "DA_19_RareCollection": "每部署一名不同的可解鎖英雄，我方隊伍獲得40生命及3%攻速。",
+    "DA_19_RenegadeCirclet": "獲得1枚叛徒徽章、1副格鬥手套及1個2星姬亞娜。",
+    "DA_19_RenegadeCrown": "獲得1枚叛徒徽章、1副正義手套及2個姬亞娜。",
+    "DA_19_SwiftstrikerCirclet": "獲得1枚迅捷先鋒徽章、1把反曲弓、1個巴德及1個2星尤娜拉。",
+    "DA_19_SwiftstrikerCrown": "獲得1枚迅捷先鋒徽章、1頂死亡之帽、1個巴德及1個賈克斯。",
+    "DA_19_TrueDamageCirclet": "獲得1枚True Damage徽章、1條巨人腰帶、1個艾克及1個姬亞娜。",
+    "DA_19_TrueDamageCrown": "獲得1枚True Damage徽章、1把無盡之刃及1個姍娜。",
+    "DA_19_TrueDamagePrismaticTour": "獲得True Damage稜鏡任務、3名True Damage英雄、3個組件及2金錢。\r\n\r\n<rules>在隊伍中有5名True Damage單位時，達成正確的勝負順序！</>",
+    "DA_19_VirtuososCirclet": "獲得1枚古典樂徽章、1滴女神之淚及1個2星睿娜妲。",
+    "DA_19_VirtuososCrown": "獲得1枚古典樂徽章、1個石像鬼磐核及1個納瑟斯。",
+    "DA_AdvancedLoan": "獲得24金錢。我方下一件增幅裝置降低一級。",
+    "DA_AdvancedLoanPlus": "獲得33金錢。我方下一件增幅裝置降低一級。",
+    "DA_AllThatShimmers": "選擇1件能產生金錢的神器。獲得1台磁性卸除器。",
+    "DA_AllThatShimmers+": "選擇一件能產生金錢的神器。獲得一台磁性卸除器與4金錢。",
+    "DA_Annie19_HeroAugment": "獲得1個安妮並解鎖泰貝爾。我方最強大的安妮變成魔攻法師，在戰鬥開始時跳到我方最強大的泰貝爾身上。",
+    "DA_ArcaneViktory": "戰鬥開始8秒後，暈眩敵方隊伍1.5秒。戰鬥開始18秒後重複一次。\r\n\r\n<Rules>2024《聯盟戰棋》澳門公開賽</>",
+    "DA_ArmedAndGenerous": "獲得1把海克斯科技槍刃。你的槍刃對友軍的治療效果現在會以75%的效果額外作用於第二個目標。",
+    "DA_ArmorStand": "獲得1個裝備竊賊手套的訓練假人。它總是會隨機出坦型道具。",
+    "DA_Ascension": "戰鬥開始12秒後，我方隊伍增加35%傷害增幅。",
+    "DA_Augment19_Heartsteel_BigSolo": "我方心鋼之聲本命英雄額外獲得150%所有已啟用的心鋼之聲加成。獲得1個賽特、1個慨影及1個伊澤瑞爾。",
+    "DA_Augment19_Heartsteel_SmallSquad": "部署3名以下心鋼之聲英雄時，其加成會提升140%。獲得1個賽特及1個伊澤瑞爾。",
+    "DA_Augment19_Manager_ManagementTrack": "獲得1枚經紀人徽章及1個雷歐娜。英雄透過經紀人獲得加成時，有50%機率獲得1金錢。\r\n\r\n透過經紀人特性獲得35金錢後，獲得1個蒙多醫生和1件好戰者鎧甲。",
+    "DA_Augment19_Manager_ManagementTrackPlus": "獲得1枚經紀人徽章及1個雷歐娜。當英雄從經紀人獲得加成時，有50%機率獲得1金錢。\r\n\r\n從經紀人特性取得20金錢後，獲得1個蒙多醫生和1件好戰者鎧甲。",
+    "DA_Augment19_Manager_StakeholderMeeting": "獲得2個額外的經紀人棋格。放置在經紀人棋格上的經紀人會獲得10%最大生命，並額外獲得50%棋格加成。4回合後，獲得1個雷歐娜和2個不世之才英雄。",
+    "DA_Augment19_Manager_StakeholderMeetingLate": "獲得2個額外的經紀人棋格。放置在經紀人棋格上的經紀人會獲得10%最大生命，並額外獲得50%棋格加成。獲得1個雷歐娜及2個不世之才英雄。",
+    "DA_AugmentedPower": "我方下一件增幅裝置提高一級。",
+    "DA_BacklineBlueprint": "獲得1個3費非坦克英雄，以及1枚對應其職業的徽章。",
+    "DA_BackupBows": "獲得1把反曲弓。英雄普攻1000次後，再獲得2個。",
+    "DA_BandOfThieves": "獲得1副竊賊手套。",
+    "DA_BandOfThievesII": "獲得2副竊賊手套。5場玩家戰鬥後，再獲得1副。",
+    "DA_BandOfThievesIIPlus": "獲得2副竊賊手套。5場玩家戰鬥後，再獲得1副。",
+    "DA_BandOfThievesIIPlusPlus": "獲得2副竊賊手套。3場玩家戰鬥後，再獲得1副。",
+    "DA_BaronsLair": "獲得1件隨機坦克道具。戰鬥開始8秒後，我方隊伍每秒增加4%額外物攻和魔攻，持續到戰鬥結束。\r\n\r\n<Rules>2025《聯盟戰棋》巴黎公開賽</>",
+    "DA_BattleOfTheBands": "如果你有2個或更多啟動中的樂團，我方隊伍獲得 18%物攻和魔攻。",
+    "DA_BeltOverflow": "獲得4個巨人腰帶。你的巨人腰帶會賦予+85額外生命。",
+    "DA_BeltSmith1": "獲得1件由巨人腰帶合成的隨機完整道具。",
+    "DA_BeltSmith2": "立即獲得1件由巨人腰帶合成的隨機完整道具，且1回合後再獲得1件。",
+    "DA_BigGrabBag": "獲得3個隨機組件、2金錢及1台重鑄器。",
+    "DA_BirthdayPresent": "每次升級時，獲得1名2星英雄與1金錢。英雄的費用層級等同你的等級減4 (最高：5費)。",
+    "DA_BirthdayReunion": "隨機獲得1名2星2費英雄。等級6時，隨機獲得1個道具組件。等級9時，隨機獲得一名2星5費英雄。\r\n\r\n<Rules>2024《聯盟戰棋：彩墨書話》Tactician's Crown</>",
+    "DA_BodyguardTraining": "友軍獲得15雙防，每有一個玩家等級，可再增加2。\r\n\r\n<Rules>2022《新發明 & 酷玩意》冠軍賽</>",
+    "DA_BonusGift": "開啟戰利品晶球時，有35%機率獲得1顆灰色戰利品晶球。獲得1顆灰色戰利品晶球。\r\n\r\n<rules>非野怪掉落戰利品晶球的機率較低。</>",
+    "DA_BonusGiftPlus": "開啟戰利品晶球時，有35%機率獲得1顆灰色戰利品晶球。獲得2顆灰色戰利品晶球。\r\n\r\n<rules>非野怪掉落戰利品晶球的機率較低。</>",
+    "DA_BoosterBox": "現在及下2個階段開始時，獲得多位英雄。(保證至少獲得1名全像造型英雄！)",
+    "DA_BoosterPack": "獲得總計12費的隨機英雄。(保證獲得至少1個3費！)",
+    "DA_BoosterPackPlus": "獲得總計18金錢的隨機英雄。(保證獲得至少1個4費！)",
+    "DA_BoosterPackPlusPlus": "獲得總計26費的隨機英雄。(保證獲得至少1個5費！)",
+    "DA_BoxingLessons": "戰鬥開始時，前排每有一名友軍，我方隊伍增加30生命。",
+    "DA_BranchingOut": "獲得1枚隨機徽章。",
+    "DA_BranchingOutPlus": "獲得1枚隨機徽章及1台重鑄器。",
+    "DA_BuildABud": "隨機獲得一名3星1費英雄。獲得9金錢。",
+    "DA_BundleOShrooms": "獲得11朵蘑菇，每朵蘑菇提供1次重抽、2經驗值，或3聯盟棋手生命。\r\n\r\n<rules>蘑菇有小機率變成超大蘑菇，給予雙倍戰利品</>",
+    "DA_BuriedTreasuresIII": "現在及接下來6個回合開始時，各獲得1個隨機道具組件。",
+    "DA_CalculatedLoss": "在你的戰鬥落敗後，獲得2金錢與一次免費的商店刷新。",
+    "DA_CalledShot": "將連勝數設為+4。獲得4金錢。",
+    "DA_CallToChaos": "獲得1個強大的隨機獎勵。",
+    "DA_CapitalGainsI": "儲存相當於你所獲利息的金錢。3-3階段時，獲得所存金錢100%的金錢。立即獲得1金錢。",
+    "DA_CapitalGainsII": "儲存相當於你所獲利息的金錢。3-3階段時，獲得所存金錢125%的金錢。立即獲得3金錢。",
+    "DA_CaretakersAlly": "立即獲得1名隨機2費英雄。每次升級時，都會獲得同一名英雄。",
+    "DA_CaretakersFavor": "達到等級5、6、7和8時，各獲得1個組件鐵砧。\r\n\r\n<Rules>組件鐵砧提供4種選擇。</>",
+    "DA_CarveAPath": "獲得1把暴風之劍。我方英雄造成65000物理傷害後，再獲得2把。",
+    "DA_CasterApprentice": "獲得1滴女神之淚。3場玩家戰鬥後，獲得1把巨型魔棒。",
+    "DA_CelestialBlessingI": "我方隊伍獲得12%全能吸血。溢補的治療量將轉變為護盾，護盾量上限為200生命。",
+    "DA_CelestialBlessingII": "我方隊伍獲得18%全能吸血。溢補的治療量將轉變為護盾，護盾量上限為400生命。",
+    "DA_CelestialBlessingIII": "我方隊伍獲得25%全能吸血。溢補的治療量將轉變為護盾，護盾量上限為1000生命。",
+    "DA_ChaliceOfPowerAugment": "獲得1個力量聖杯，此道具會賦予裝備者和同一排2格內的友軍25%魔攻和魔力回復1。",
+    "DA_ChampDelivery": "獲得3名2費英雄。6回合後，再獲得3個。",
+    "DA_ChampDeliveryPlus": "獲得3位3費英雄。6回合後，再獲得3個。",
+    "DA_ChampDeliveryPlusPlus": "獲得3名4費英雄。6回合後，再獲得3個。",
+    "DA_ChampionAirdrop": "立即獲得3名2費英雄，5回合後再獲得3名。每次空投後，回合延遲和英雄數量增加1。",
+    "DA_CheatCode": "現在及每個階段開始時，都會獲得一組新的作弊碼。第一次完全依照順序完成動作時，獲得獎勵。",
+    "DA_CheatCodeGold": "現在及每個階段開始時，都會獲得一組新的作弊碼。第一次依照指定順序完成完全相同的動作時，即可獲得獎勵。",
+    "DA_CheatCodePrismatic": "現在及每個階段開始時，都會獲得一組新的作弊碼。第一次完全依照順序完成動作時，獲得獎勵。",
+    "DA_Choreographer19_DanceParty": "當你贏得戰鬥時，每位存活的英雄都有5%機率掉落1金錢。每有一名編舞者在場，機率就會提升15%。獲得2名編舞者。",
+    "DA_Classical19_CombatAugment": "每次戰鬥中，前3名陣亡的友軍會變成雕像。雕像死亡時，會迷倒相鄰敵軍，持續4秒。獲得1個卡特蓮娜及1個睿娜妲．格萊斯克。",
+    "DA_ClearMind": "玩家戰鬥結束時，若我方備戰區沒有任何英雄，則獲得3經驗值。",
+    "DA_Cloning": "每場玩家戰鬥後，獲得盤面上隨機一名英雄的複製體。\r\n\r\n<rules>若你擁有的不重複英雄少於</>3<rules>名，可以改為獲得金錢。</>",
+    "DA_ClutteredMind": "獲得4位1費英雄。在玩家戰鬥結束時，若我方備戰區已經全滿，則獲得3經驗值。",
+    "DA_CognitiveOverload": "獲得11金錢、1個2星1費英雄、1個2費英雄、2個3費英雄、1經驗值，以及1次商店重抽機會。",
+    "DA_ComebackStory": "玩家每失去1點生命，我方隊伍獲得4生命及0.4%攻速。",
+    "DA_CommerceCore": "立即獲得16次免費商店重抽，且每回合再獲得3次，持續到遊戲結束。",
+    "DA_ComponentQuest": "獲得1個隨機組件和1金錢。接下來7場玩家戰鬥勝場，每場獲得1個不同的隨機組件。最後再獲得1金錢。",
+    "DA_ConstructACompanion": "我方購買的下一位1費英雄為3星。獲得2金錢。",
+    "DA_CookingPot": "每回合開始時，所有裝備平底鍋或鍋鏟道具的友軍，會賦予最靠近的英雄70永久生命。獲得1個平底鍋。",
+    "DA_Corrosion": "前兩排敵軍每2秒失去3雙防。",
+    "DA_CraftedCrafting": "每合成一件完整道具，獲得2次重抽機會。",
+    "DA_CritQuintessence": "獲得14金錢。我方隊伍增加1%暴擊率。",
+    "DA_CryMeARiver": "獲得1滴女神之淚。我方隊伍獲得1魔力回復。戰鬥開始12秒後，提升至3。",
+    "DA_CursedCrown": "最大隊伍規模+2，但輸掉玩家戰鬥時受到雙倍玩家傷害。",
+    "DA_CyberneticImplants_Gold": "我方英雄只要裝備道具，便獲得100生命與15%物攻。獲得1把暴風之劍。",
+    "DA_CyberneticUplink_Gold": "裝備道具的我方英雄增加100生命，並獲得2魔力回復。獲得1滴女神之淚。",
+    "DA_DangerousDuet": "戰鬥開始時，成對孤立的友軍獲得3%續戰力和5%傷害增幅。",
+    "DA_DangerousDuetII": "戰鬥開始時，成對孤立的友軍獲得5%續戰力和8%傷害增幅。",
+    "DA_DangerousDuetIII": "戰鬥開始時，成對孤立的友軍獲得8%續戰力和14%傷害增幅。",
+    "DA_DeadlierBlades": "獲得1把死神之刃。裝備死神之刃的單位參與擊殺時，永久獲得1%物攻。",
+    "DA_DeadlierCaps": "獲得1頂死亡之帽。裝備死亡之帽的單位參與擊殺時，賦予1魔力回復並永久獲得1%魔攻。",
+    "DA_DemonVision19_Deathbringer": "搖滾樂英雄或煉獄偶像每參與擊殺2次，永久獲得15生命和2%物攻與魔攻。獲得1個法洛士、1個歐拉夫及1個卡蜜兒。",
+    "DA_DemonVision19_RockAllNite": "搖滾樂英雄增加10%物攻和魔攻。煉獄偶像每存活2秒，再增加1%。獲得1個法洛士、1個歐拉夫及1個卡蜜兒。",
+    "DA_DoubleTrouble": "部署正好2名相同英雄時，兩者都獲得30%物攻和魔攻，以及30雙防。將其升至3星時，獲得1名2星的複製體。",
+    "DA_Dummify": "失去我方盤面和備戰區中所有英雄。獲得1個訓練假人，生命為所有英雄生命總和的75%。假人在每個階段都會獲得1150生命。獲得1名隨機非坦克的2星2費英雄。",
+    "DA_DuoQueue": "獲得2個隨機5費英雄及2個相同的隨機組件。",
+    "DA_DuplicatorDeal": "獲得3件英雄複製器。你無法再將英雄升到三星。",
+    "DA_EarlyLearnings": "我方隊伍獲得3%物攻與魔攻。此數值在每有一場玩家戰鬥後提升1%。1費英雄獲得雙倍效果。",
+    "DA_ElectrochargeI": "每次一名友軍受到4次普攻，會對鄰近敵軍造成25-80(依當前階段而定)魔法傷害(1秒冷卻)。",
+    "DA_ElectrochargeII": "每次一名友軍受到4次攻擊，會對鄰近敵軍造成55-110(依當前階段而定)魔法傷害(1秒冷卻)。",
+    "DA_Elise19_HeroAugment": "獲得1個伊莉絲。我方最強大的伊莉絲變成魔攻刺客，她的撕咬攻擊擊殺殘血敵軍後即可再次使用。",
+    "DA_EpicRolldown": "升至等級8時，獲得20次商店重抽。\r\n\r\n<Rules>2023《符文大地重鑄新生》冠軍賽</>",
+    "DA_Epoch": "現在以及每個階段開始時，獲得4經驗值與3次免費重抽。",
+    "DA_EpochPlus": "現在以及每個階段開始時獲得8經驗值與3次免費重抽機會。",
+    "DA_ExclusiveCustomization": "獲得1個幸運道具寶箱、1台磁性卸除器與7金錢。",
+    "DA_ExpectedUnexpectedness": "現在及下2個階段開始時，擲骰3次。根據總數獲得不同獎勵。",
+    "DA_Expedition": "每回合開始時，失去位於備戰區最右一格的英雄。以此方式失去總計33金錢的英雄後，獲得一項強力獎勵。立刻獲得1個3費英雄。",
+    "DA_ExtraBuckles": "獲得1條巨人腰帶。我方英雄受到75000傷害後，再獲得2條。",
+    "DA_FeelingLucky": "獲得18金錢，接著擲金幣。正面的話，再獲得6金錢。",
+    "DA_FighterApprentice": "獲得格鬥手套。3場玩家戰鬥後，獲得1件鎖子甲。",
+    "DA_FighterFlight": "我方鬥士和刺客移動速度加快，並獲得10%攻速。生命低於50%時，這些加成會加倍。",
+    "DA_FighterFlightII": "我方鬥士和刺客移動速度加快，並獲得18%攻速。生命低於50%時，這些加成會加倍。",
+    "DA_FindYourCenter": "在前排中央開始戰鬥的我方英雄獲得15%傷害增幅和25%最大生命。",
+    "DA_Flexible": "獲得1枚隨機徽章。每個階段開始時，隨機獲得1枚徽章。我方隊伍每持有1枚徽章，增加18生命。",
+    "DA_FlowingTears": "獲得1滴女神之淚。我方英雄消耗7000魔力後，再獲得2滴。",
+    "DA_FocusedFire": "我方隊伍增加10%物攻，每過5秒再增加4%。",
+    "DA_ForgeAFriend": "我方購買的下一位1費英雄為3星。獲得5金錢。",
+    "DA_ForgedInStrength": "獲得1件隨機神器。生命低於35時，額外獲得1件隨機神器、1件隨機完整道具與3個隨機組件。\r\n\r\n<Rules>2023「音樂大亂鬥」冠軍賽</>",
+    "DA_FourFourTime": "獲得4金錢、4玩家生命和4次重抽機會，並在4回合後隨機獲得1名4費英雄。",
+    "DA_FrontlineFoundation": "獲得1個2星1費坦克英雄，以及1枚對應其職業的徽章。",
+    "DA_FutureFocused": "失去20棋手生命，經過5個玩家戰鬥回合後，獲得3名4費英雄和5金錢。",
+    "DA_GainGold": "獲得30經驗值。",
+    "DA_GiantAndMighty": "我方隊伍體型變大，增加225生命與10%最大生命。",
+    "DA_GildedSteel": "獲得2個5費英雄。部署至少一個5費英雄後，我方1至4費英雄增加8%續戰力。\r\n\r\n<Rules>2025《K.O.競技場》Tactician's Crown</>",
+    "DA_GlassCannon_Gold": "戰鬥開始時，後排友軍以80%生命開場，但獲得25%傷害增幅。",
+    "DA_GlassCannon_Silver": "戰鬥開始時，後排友軍以80%生命開場，但獲得16%傷害增幅。",
+    "DA_Glitterbomb19_RerollExe": "包括此階段在內的所有階段開始時，獲得2次免費重抽，且每有250點超流行熱潮，額外加1次。獲得1個2星希格斯。",
+    "DA_GoldDestiny": "獲得1件隨機金級增幅裝置與3金錢。",
+    "DA_GoldDestinyPlus": "獲得1件隨機金級增幅裝置與5金錢。",
+    "DA_GoldenEgg": "獲得一顆黃金蛋，11回合後孵化出大量戰利品。贏得玩家戰鬥可使孵化速度加快1回合。",
+    "DA_GoldenGamble": "獲得2金錢並擲硬幣。若為正面，獲得1個聖光幸運道具寶箱。若為反面，獲得2個完整道具鐵砧。",
+    "DA_GoldenGamblePlus": "獲得3金錢並擲硬幣。若為正面，獲得1個聖光幸運道具寶箱。若為反面，獲得2個完整道具鐵砧。",
+    "DA_GoldenGamblePlusPlus": "獲得6金錢並擲硬幣。若為正面，獲得1個聖光幸運道具寶箱。若為反面，獲得2個完整道具鐵砧。",
+    "DA_GoodForSomethingI": "未持有道具的英雄死亡時，有45%機率掉落1金錢。",
+    "DA_GoodFOURtune": "開啟一輪有2星4費英雄的商店。只能購買1個英雄。獲得16金錢。",
+    "DA_GroupHugI": "戰鬥開始：友軍會賦予其他相鄰友軍7雙防。此效果可累加。",
+    "DA_GroupHugII": "戰鬥開始：友軍會賦予其他相鄰友軍10雙防。此效果可累加。",
+    "DA_HardBargain": "你無法選擇聯合徵召獎勵。每次聯合徵召回合，獲得額外6玩家生命與8金錢。\r\n<Rules>未選擇聯合徵召獎勵時，獲得一位尚未被選取的英雄，以及該英雄攜帶的道具</>",
+    "DA_HealingOrbsI": "敵軍陣亡後，1名鄰近友軍回復250生命。",
+    "DA_HealingOrbsII": "敵軍陣亡後，1名鄰近友軍回復575生命。",
+    "DA_HeartOfSteel": "獲得1個堅定之心。裝備者在戰鬥中每存活10秒，堅定之心獲得額外18永久最大生命。",
+    "DA_Heavenscale19_TheImmortalJourney": "獲得1個剎雅、1把精進之矛及10金錢。",
+    "DA_HedgeFund": "獲得22金錢。利息上限提升至10。",
+    "DA_HeroicGrabBag": "獲得2件初級英雄複製裝置。獲得6金錢。",
+    "DA_HeroicGrabBagPlus": "獲得2件初級英雄複製裝置。獲得8金錢。",
+    "DA_HeroicGrabBagPlusPlus": "獲得2件初級英雄複製裝置。獲得14金錢。",
+    "DA_HoldTheLine": "戰鬥開始時，我方前排每有1名友軍，後2排的友軍獲得11%魔攻和11%物攻。",
+    "DA_Hustler": "你不會獲得利息，但每個玩家戰鬥回合開始時獲得3金錢。立即獲得3金錢。\r\n\r\n<Rules>利息是指每存</>10<Rules>金錢可獲得的額外金錢。</>",
+    "DA_InfinityProtection": "立即獲得5金錢。在3-7階段，獲得1個無盡之力。「無盡之力」會賦予同一排的友軍等同15%生命的護盾。\r\n\r\n<Rules>2023《怪物來襲！》冠軍賽</>",
+    "DA_InvestedPlus": "獲得26金錢。每回合開始時，超過50金錢後每有10金錢(最多採計至80金錢)，獲得1次商店重抽機會。",
+    "DA_InvestedPlusPlus": "獲得45金錢。每回合開始時，超過50金錢後每有10金錢(最多採計至80金錢)，便獲得1次商店重抽機會。",
+    "DA_InvestmentStrategy": "每賺取1點利息，我方英雄永久獲得10最大生命。利息上限提升2。立即獲得6金錢。",
+    "DA_InvestmentStrategyI": "每賺取1點利息，我方英雄永久獲得8最大生命。立即獲得3金錢。",
+    "DA_IonicSpark19_ForeverBurningBrighter": "我方Ionic Spark英雄增加5%物攻和魔攻，粉絲每贈送50份禮物，該加成永久提升1%。獲得1個伊莉絲、1個尤娜拉及1個安妮。",
+    "DA_IonicSpark19_LightUpTheSky": "每3秒，生命值最高的3名敵軍會受到5%最大生命的魔法傷害，場上每有一位Ionic Spark英雄，傷害增加1%。獲得1個伊莉絲、1個尤娜拉及1個安妮。",
+    "DA_IonicSpark19_OurHeartsAligned": "每當Ionic Spark英雄總共消耗650魔力，他們會獲得一個10%最大生命的護盾，持續6秒。獲得1個伊莉絲、1個尤娜拉及1個安妮。",
+    "DA_IronAssets": "獲得1個組件鐵砧及3金錢。",
+    "DA_ItemGrabBag": "獲得1件隨機完整道具。",
+    "DA_ItsMeBaby": "右下角獲得1個冠軍賽棋格。聚光燈下的英雄獲得15%傷害增幅和15%攻速，且每參與擊殺5次，掉落1金錢。\r\n\r\n<Rules>2026「英雄棋譚」Tactician's Crown</>",
+    "DA_Jazz19_DigOnThis": "我方爵士樂英雄透過爵士樂特性獲得220%額外生命和傷害增幅。獲得1個路西恩及1個加里歐。",
+    "DA_JeweledLotus_I": "我方隊伍增加15%暴擊率並獲得<Keyword>精準。</>\r\n\r\n<Rules>精準：技能傷害可以暴擊。額外精準會賦予10%暴擊傷害。</>",
+    "DA_JeweledLotus_II": "我方隊伍增加25%暴擊率、10%暴擊傷害，並獲得<Keyword>精準</>。\r\n\r\n<Rules>精準：技能傷害可以暴擊。額外精準會賦予10%暴擊傷害。</>",
+    "DA_KDA19_RunningWild": "戰鬥開始時，我方最強大且沒有3道具的2名K/DA英雄，會暫時獲得一個推薦道具及30生命。獲得1個妮可及1個莉莉亞。",
+    "DA_KDA19_StarPower": "當你將一名K/DA英雄升到2星時，獲得一名免費的K/DA英雄。獲得1個莉莉亞及1個妮可。",
+    "DA_Kennen19_HeroAugment": "獲得1個凱能。我方最強大的凱能變成魔攻刺客，每次擊殺都會使其技能永久增加真實傷害。",
+    "DA_KickStart": "隨機獲得一名2星2費英雄和1金錢。",
+    "DA_Kingslayer": "贏得玩家戰鬥後，獲得1金錢。若該玩家生命比你多，則改為獲得6金錢。獲得1金錢。",
+    "DA_KnowledgeDownload": "獲得20經驗值。",
+    "DA_LateGameScaling": "玩家戰鬥回合開始時，獲得2經驗值。我方5費英雄獲得12%生命與12%攻速。\r\n\r\n<Rules>2025「機動魔都」Tactician's Crown</>",
+    "DA_LateGameSpecialist": "達到9級時，獲得27金錢。",
+    "DA_LatentForge": "在8個玩家戰鬥回合後，獲得1個神器鐵砧。",
+    "DA_LegionOfThrees": "獲得1枚隨機徽章。我方3費英雄及所有裝備徽章的友軍獲得150生命及12%攻速。\r\n\r\n<Rules>2021《最終審判》冠軍賽</>",
+    "DA_LevelUp": "購買經驗值時，額外獲得2經驗值。立即獲得8經驗值。",
+    "DA_Lillia19_HeroAugment": "獲得1個莉莉亞。我方最強大的的莉莉亞變成魔攻鬥士，在盤面上輕盈穿梭，並持續造成疊加的魔法傷害。",
+    "DA_LivingForge": "立即獲得1個神器鐵砧，且每打10場玩家戰鬥可獲得1個神器鐵砧。",
+    "DA_LuckyGloves": "竊賊手套必定給予我方英雄理想的道具。獲得2副格鬥手套和4金錢。",
+    "DA_LuckyGlovesPlus": "竊賊手套必定給予我方英雄理想的道具。立即獲得2副格鬥手套，4場玩家戰鬥後再獲得一副。",
+    "DA_LuxurySubscription": "獲得1個組合包，內含1名5費英雄，1名2星1費英雄及5金錢。\r\n\r\n接下來2個階段開始時，再次獲得組合包。",
+    "DA_MadScience": "每個友軍會隨機變大或變小。\r\n\r\n大型友軍獲得12%最大生命與16%物攻和魔攻。小型友友獲得11%續戰力和16%攻速",
+    "DA_MagicRoll": "擲3顆骰子。根據總數獲得獎勵。\r\n\r\n",
+    "DA_MakeshiftArmorI": "未裝備道具的英雄增加30雙防。",
+    "DA_MakeshiftArmorII": "未裝備道具的英雄增加55雙防。",
+    "DA_MarksmanApprentice": "獲得1把反曲弓。3場玩家戰鬥後，獲得1把暴風之劍。",
+    "DA_MaxBuild": "獲得10次免費商店重抽機會。升至等級9時，獲得3次免費商店重抽以及1件英雄複製裝置。\r\n\r\n<Rules>2020「浩瀚星河」冠軍賽</>",
+    "DA_Min_Max": "獲得1台黃金裝備移除器、4個隨機組件及4金錢。",
+    "DA_MissedConnections": "獲得所有1費英雄的複製體。",
+    "DA_MoneyHungry_NotBroken": "立即獲得7金錢，並在每階段開始時獲得7金錢。撿起金錢會讓我方聯盟棋手變大。",
+    "DA_MoneyHungryPlus": "立即獲得13金錢，並在每階段開始時獲得7金錢。撿起金錢會讓我方聯盟棋手變大。",
+    "DA_MoneyMonsoon": "現在與每個回合獲得7金錢，持續到遊戲結束。",
+    "DA_NestingAnvils": "獲得1個神器鐵砧。開啟時，獲得1個組件鐵砧。開啟時，獲得6金錢。",
+    "DA_NestingAnvilsPlus": "獲得1個神器鐵砧。開啟時，獲得1個組件鐵砧。開啟時，獲得8金錢。",
+    "DA_NoScoutNoPivot": "上場戰鬥的英雄無法放回備戰區也無法出售。經過玩家戰鬥後，你的英雄獲得1%生命、1%物攻及魔攻。",
+    "DA_Oceansong19_EconAugment": "在玩家戰鬥結束後，每種受到海灘流行樂器強化的海灘流行樂英雄都有機會發現一些戰利品！獲得1個塔里克、1個柔依及1個雷尼克頓。",
+    "DA_Olaf19_HeroAugment": "獲得1個歐拉夫。我方最強大的歐拉夫變成遠程普攻射手，擁有單體技能，且每次施放都會變得更強。",
+    "DA_Omelas": "獲得1個具有60%續戰力的訓練假人。只要假人在場，我方英雄將受到的所有傷害都會轉移到假人身上。",
+    "DA_OneBuffTwoBuff": "獲得1個紅Buff、1個藍Buff及1件英雄複製裝置。",
+    "DA_OneTwoFive": "獲得1個隨機組件、2金錢及1名隨機5費英雄。",
+    "DA_OneTwosThree": "獲得2名1費英雄、2名2費英雄及1名3費英雄。",
+    "DA_PandorasBench": "在每回合開始時，在備戰區最右邊3格的英雄將隨機幻化為同費英雄。獲得1金錢。",
+    "DA_PandorasBox": "我方盤面上的英雄永久變成高1費的隨機英雄(上限為5費)。隨後重鑄所有道具，獲得一個隨機金級增幅裝置，並獲得一個隨機完整道具。",
+    "DA_PandorasItemsI": "回合開始：我方備戰區中的道具將隨機變化。\r\n\r\n獲得1個隨機組件。",
+    "DA_PandorasItemsIII": "回合開始：我方備戰區中的道具將隨機變化。\r\n\r\n獲得1件聖光道具。",
+    "DA_PandorasItemsIIMinus": "回合開始：我方備戰區中的道具將隨機變化。\r\n\r\n獲得2個隨機組件和1金錢。",
+    "DA_PandorasItemsIIPlus": "回合開始：我方備戰區中的道具將隨機變化。\r\n\r\n獲得2個隨機組件和4金錢。",
+    "DA_PandorasItemsIIPlusPlus": "回合開始：我方備戰區中的道具將隨機變化。\r\n\r\n獲得2個隨機組件和7金錢。",
+    "DA_PartialAscension": "戰鬥開始12秒後，我方隊伍增加20%傷害增幅。",
+    "DA_PatienceIsAVirtue": "立刻獲得5次重抽。若上一回合沒有購買英雄，則下一回合可獲得1次免費重抽。",
+    "DA_PatientStudy": "玩家戰鬥勝利時獲得2經驗值，落敗獲得3經驗值。",
+    "DA_Pentakill19_GatheringStorm": "每次殺五社特性處決敵軍，我方殺五社英雄永久增加6生命。獲得1個歐拉夫、1個吶兒及1個卡爾瑟斯。",
+    "DA_Pilfer": "每回合，獲得1個上次戰鬥擊殺的第一位英雄的1星複製體。以此方式首次獲得價值21金錢的英雄時，獲得1副竊賊手套。",
+    "DA_Pinata": "獲得1個裝備3條巨人腰帶的訓練假人。我方訓練假人每受到700點傷害，掉落1金錢。",
+    "DA_PlotArmor": "我方隊伍增加10雙防。生命低於50%時，此加成提高至40，持續到戰鬥結束。",
+    "DA_PortableForge": "從4個神器中選擇1個。神器是擁有獨特效果的強大道具。",
+    "DA_PrismaticDestiny": "獲得1件隨機稜鏡增幅裝置與2金錢。",
+    "DA_PrismaticDestinyPlus": "獲得1件隨機稜鏡增幅裝置與7金錢。",
+    "DA_PrismaticTicket": "每次刷新商店，有45%機率獲得1次免費刷新。",
+    "DA_PromisedProtection": "獲得1個保衛者之誓。保衛者之誓的裝備者從所有來源額外獲得15%魔力和175最大生命。",
+    "DA_QuickStreaks": "你獲得的連勝和連敗進度加倍。獲得2金錢。",
+    "DA_RadiantRascal": "獲得1副聖光竊賊手套。此道具每回合會隨機裝備2件聖光道具。",
+    "DA_RadiantRelic": "從5件聖光道具中擇1。獲得1台磁性卸除器。",
+    "DA_RanduinsOmenAugment": "獲得蘭頓之兆，這個道具會賦予裝備者以及1格內的友軍40雙防。",
+    "DA_Recombobulator": "我方盤面上的英雄永久變成高1費的隨機英雄(上限為5費)。獲得2台磁性卸除器和3次免費重抽。",
+    "DA_Renegade19_HighRolling": "叛徒造成擊殺時有機率掉落戰利品，掉落率會隨暴擊率提升。戰利品的價值也能觸發暴擊，進而賦予更多戰利品。獲得1個姬亞娜。",
+    "DA_Renekton19_HeroAugment": "獲得1個雷尼克頓。我方最強大的雷尼克頓變成物攻鬥士，戰鬥開始時會先日光浴，當友軍陷入危險時才會衝入戰場。",
+    "DA_Replication": "從3個組件中選擇1個。接下來2回合，獲得該組件的1個複製品。",
+    "DA_ReunionShowI": "獲得總價值10金錢且具有共同特性的英雄。",
+    "DA_ReunionShowII": "獲得總價值16金錢且具有共同特性的英雄。",
+    "DA_RollingForDays": "獲得10次免費商店重抽機會。",
+    "DA_Royalties": "獲得1頂棋手皇冠和2金錢。每個回合獲得2金錢，持續到遊戲結束。",
+    "DA_SalvageBin": "立即獲得1件隨機的完整道具，並在經歷8場玩家戰鬥後，獲得1個組件。將英雄賣出時，會將他們身上的完整道具分解為組件(棋手道具和徽章除外)。",
+    "DA_SalvageBinPlus": "立即獲得1件隨機的完整道具，並在4場玩家戰鬥後，獲得1個組件。將英雄賣出時，會將他們身上的完整道具分解為組件(棋手道具和徽章除外)。",
+    "DA_SeraphimsStaff": "獲得1把大天使之杖。若裝備者擁有110%以上魔攻，大天使之杖將賦予2額外魔力回復。",
+    "DA_Sett19_HeroAugment": "獲得1個賽特。我方最強大的賽特變成物攻鬥士，能夠揮舞重拳處決敵軍，並將其擊飛。",
+    "DA_ShimmerscaleEssence": "獲得一把賭徒之刀。6場玩家戰鬥後，獲得1件權貴之甲。",
+    "DA_ShoppingSpree": "升級時，獲得等同於等級數字+1的商店刷新次數。獲得7金錢。",
+    "DA_SilverDestiny": "獲得1件隨機銀級增幅裝置與2金錢。",
+    "DA_SilverDestinyPlus": "獲得1件隨機銀級增幅裝置與4金錢。",
+    "DA_SilverDestinyPlusPlus": "獲得1件隨機銀級增幅裝置與7金錢。",
+    "DA_SilverSpoon": "獲得10經驗值。",
+    "DA_Slammin": "獲得3金錢。每場玩家戰鬥結束後，若備戰區沒有任何道具(消耗品除外)，獲得2經驗值。",
+    "DA_SlamminPlus": "立即獲得4金錢和10經驗值。每場玩家戰鬥結束後，若備戰區沒有任何道具(消耗品除外)，獲得2經驗值。",
+    "DA_SliceOfLife": "每個階段兩次，隨機獲得1位英雄，其費用將隨每個階段提升。此效果在獲得1位5費英雄時結束。",
+    "DA_SlightlyMagicRoll": "擲一顆骰子。根據擲出點數獲得獎勵。\r\n\r\n",
+    "DA_SmallGrabBag": "獲得2個隨機道具組件。",
+    "DA_SoloLeveling": "接下來5場戰鬥，你的隊伍大小為1，但部署之英雄的能力值將大幅提升。每次取得擊殺，獲得1經驗值。接著，獲得2個道具組件。",
+    "DA_SoloPlate": "獲得1件石像鬼磐核。戰鬥開始時，若裝備石像鬼磐核的友軍是該排的唯一單位，獲得17%最大生命。",
+    "DA_SoulAwakening": "戰鬥開始：我方隊伍每秒增加1.5%物攻和魔攻，持續10秒。滿層時會造成10%額外真實傷害。",
+    "DA_SpeedyDoubleKill": "獲得1把鬼索的狂暴之刃。在2名玩家淘汰後，獲得40金錢。\r\n\r\n<Rules>2021《命運》冠軍賽</>",
+    "DA_SpiritOfRedemption": "獲得1件振奮盔甲。每5秒，振奮盔甲會治療1格內的友軍，治療量等同於其已損失生命的8%。",
+    "DA_SpreadingRoots": "獲得1枚隨機徽章。3場戰鬥後，再獲得1枚。",
+    "DA_SpreadingRootsPlus": "獲得2枚隨機徽章及2金錢。",
+    "DA_Staffsmith": "立即獲得1件由巨型魔棒合成的隨機完整道具，並於1回合後再獲得1件。",
+    "DA_StaffSmith1": "獲得1件由巨型魔棒合成的隨機完整道具。",
+    "DA_StarOfTheShow": "獲得1個2星1費非坦克英雄，以及1枚對應其特性的徽章。在階段3-1時，獲得6個該英雄的複製體。",
+    "DA_StatsOnStats": "現在和每經過5回合後，獲得2個提升能力值的消耗品。",
+    "DA_StatsOnStatsII": "現在和每經過5回合後，獲得3個提升能力值的消耗品。",
+    "DA_Steamroll": "贏得玩家戰鬥後，獲得1次免費商店重抽。",
+    "DA_SubmitToThePit": "你和對手的前兩排是衝撞區。友軍位於衝撞區時，每秒獲得2.5%物攻與魔攻。",
+    "DA_SweetTreats": "獲得1個神器鐵砧。我方英雄每裝備1件道具，我方隊伍獲得16生命。",
+    "DA_Swiftstriker19_DeathByAThousandCuts": "經過250與1000次迅捷先鋒普攻後，獲得1個完整道具鐵砧及7金錢。獲得1個希格斯及1個尤娜拉。",
+    "DA_SwordOverflow": "獲得4把暴風之劍。我方暴風之劍給予4%攻速。",
+    "DA_Swordsmith": "立即獲得1件由暴風之劍合成的隨機完整道具，並於1回合後再獲得1件。",
+    "DA_SwordSmith1": "獲得1件由暴風之劍合成的隨機完整道具。",
+    "DA_TacticiansKitchen": "獲得1枚隨機徽章。3回合後，獲得1件棋手披風。",
+    "DA_TankApprentice": "獲得1條巨人腰帶。3場玩家戰鬥後，獲得1件負極斗篷。",
+    "DA_TeamBuilding": "獲得1件初級英雄複製裝置；5場玩家戰鬥後再獲得1件。\r\n\r\n<Rules>此道具可用來複製一個3費以下的英雄。</>",
+    "DA_ThatsThatEspresso": "獲得1把反曲弓。我方隊伍增加10%攻速。進入戰鬥12秒後，提升至30%。",
+    "DA_TheDrop": "戰鬥開始12秒後，我方隊伍回復12%最大生命，且敵軍受到8%最大生命的真實傷害。",
+    "DA_TheDropGold": "戰鬥開始12秒後，我方隊伍回復16%最大生命，且敵軍受到12%最大生命的真實傷害。",
+    "DA_TheGoldenDragon": "獲得1件權貴之甲。持有權貴之甲的英雄會占用 +1個隊伍人口，但會增加600生命與15%續戰力。\r\n\r\n<Rules>權貴之甲會賦予金錢及戰鬥力。</>\r\n<Rules>2022「龍之國度」冠軍賽</>",
+    "DA_TheTower": "獲得1個巨型訓練假人。每4秒，電擊最靠近的3名敵軍，造成5%最大生命的真實傷害。",
+    "DA_TheTraitTree": "獲得3枚隨機徽章及2金錢。",
+    "DA_TheTraitTreePlus": "獲得3枚隨機徽章、1台重鑄器，以及4金錢。",
+    "DA_ThreeFourTime": "獲得3金錢、3玩家生命和3次重抽，並在4回合後隨機獲得1名3費英雄。",
+    "DA_ThreeStepsAhead": "接下來3次在玩家戰鬥中落敗時，獲得1位5費英雄與2個組件\r\n\r\n<rules>2026「星穹神話」Tactician's Crown</>",
+    "DA_TimeSkip": "在接下來3個回合中關閉你的商店。接著獲得32經驗值。",
+    "DA_TonsOfStatsI": "我方隊伍獲得44生命、4%物攻、4%魔攻、4物防、4魔防、4%攻速及4魔力。",
+    "DA_TonsOfStatsII": "我方隊伍獲得88生命、8%物攻、8%魔攻、8物防、8魔防、8%攻速及8魔力。",
+    "DA_TradeSector": "每個回合獲得一次商店刷新。獲得2金錢。",
+    "DA_TradeSectorPlus": "每個回合獲得一次商店刷新。獲得8金錢。",
+    "DA_TraitLadder": "獲得1枚隨機徽章。在一場玩家戰鬥中部署2項非唯一特性後，獲得獎勵。然後提高所需特性數量和獎勵規模。",
+    "DA_TrueDamage19_PainIntoPassion": "在A面，每收集30閃光，True Damage英雄增加1%攻速和10生命。在B面，輸掉戰鬥會獲得3金錢。\r\n\r\n獲得1個凱能、1個姬亞娜及1個姍娜。",
+    "DA_TwinGuardians": "若第一排剛好有2名友軍，賦予他們100生命、35物防與35魔防。",
+    "DA_UpwardMobility": "購買經驗值費用減1。每次升級時，獲得2生命和2次商店重抽。",
+    "DA_URF": "獲得1把鍋鏟。鍋鏟和平底鍋道具增加20%攻速和3魔力回復。",
+    "DA_UrfsGrabBag": "獲得1把鍋鏟、3個隨機組件，以及5金錢。",
+    "DA_VerticalityI": "每有1名擁有相同特性的友軍，英雄就會增加1%物攻、1%魔攻、1.5物防和1.5魔防。",
+    "DA_VerticalityII": "每有1名擁有相同特性的友軍，英雄就會增加2%物攻、2%魔攻、2物防和2魔防。",
+    "DA_VerticalityIII": "每有1名擁有相同特性的友軍，英雄就會增加3.5%物攻、3.5%魔攻、3物防和3魔防。",
+    "DA_VIPAccess": "獲得一件隨機金級增幅裝置，但會失去5金錢。",
+    "DA_VIPAccessII": "獲得一件隨機稜鏡增幅裝置，但會損失8金錢。",
+    "DA_VIPAccessIIPlus": "獲得一件隨機稜鏡增幅裝置，但損失12金錢。",
+    "DA_VIPAccessPlus": "獲得一件隨機金色增幅裝置，但會失去8金錢。",
+    "DA_VIPAccessPlusPlus": "獲得一件隨機金級增幅裝置，但會失去14金錢。",
+    "DA_WandOverflow": "獲得4支巨型魔棒。我方巨型魔棒給予5%攻速。",
+    "DA_Warpath": "獲得1位2星2費英雄。造成80玩家傷害後，獲得高費英雄和道具的寶箱。",
+    "DA_WeStickTogether": "獲得一枚隨機特性徽章和一個完整道具鐵砧。擁有該特性的友軍獲得25%攻速。\r\n \r\n\r\n<Rules>2025「追尋奧術」Tactician's Crown</>",
+    "DA_WorldTour": "每7場玩家戰鬥後，獲得1個完整道具鐵砧。",
+    "DA_WorththeWait": "獲得1名隨機1費英雄。回合開始時再獲得1個其複製體，持續到這場遊戲結束。",
+    "DA_WorththeWaitII": "獲得隨機2費英雄的2個複製體。回合開始時再獲得1個其複製體，持續到這場遊戲結束。",
+    "DA_WovenMagic": "獲得1個隨機道具組件。我方英雄每消耗2200魔力，額外獲得1個組件(上限：0/3)。",
+    "DA_YoungAndWildAndFree": "我方可在每個聯合徵召回合自由移動。獲得5金錢。",
+    "DA_ZekesHeraldAugment": "獲得1支錫柯的號角，此道具會賦予裝備者和同一排2格內的友軍33%攻速。",
+    "DA_ZZRotAugment": "獲得一道虛空之門，能召喚1隻巨型虛空蟲。"
+  }
+}

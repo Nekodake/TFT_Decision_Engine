@@ -100,9 +100,21 @@ QComboBox QAbstractItemView {{
     border: 1px solid {GOLD_HEX};
     border-radius: 8px;
     color: {FG_HEX};
-    selection-background-color: rgba(229, 197, 122, 0.22);
+    selection-background-color: #2E2A1E;
     selection-color: {GOLD_BRIGHT_HEX};
     padding: 4px;
+    outline: 0px;
+}}
+QComboBox QAbstractItemView::item {{
+    background-color: {SURFACE_HEX};
+    color: {FG_HEX};
+    min-height: 24px;
+    padding: 4px 8px;
+}}
+QComboBox QAbstractItemView::item:hover,
+QComboBox QAbstractItemView::item:selected {{
+    background-color: #2E2A1E;
+    color: {GOLD_BRIGHT_HEX};
 }}
 
 QPushButton {{
