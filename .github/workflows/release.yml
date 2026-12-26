@@ -112,7 +112,7 @@ jobs:
           git commit -m "chore(cdn): publish $patchTag incremental patch"
           git tag -f $patchTag
           git remote add origin "https://x-access-token:${env:GH_TOKEN}@github.com/${{ github.repository }}.git"
-          git push --force origin "refs/tags/$patchTag:refs/tags/$patchTag"
+          git push --force origin $patchTag
           if ($LASTEXITCODE -ne 0) { throw "Failed to push orphan patch tag $patchTag" }
           Pop-Location
           Remove-Item -Recurse -Force $tmpRepo -ErrorAction SilentlyContinue
