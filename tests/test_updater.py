@@ -435,6 +435,124 @@ class UpdaterTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_github_release_body_runtime_hash_selects_patch_even_when_cdn_stale(self):
+        rhash = "f6e472ed31d59067"
+        gh_sha = "1" * 64
+        patch_sha = "2" * 64
+        gh_payload = {
+            "tag_name": "v1.4.4",
+            "name": "TDE v1.4.4",
+            "body": "1. 修复增量更新回退完整包\n\n<!-- tde-runtime-hash: f6e472ed31d59067 -->",
+            "html_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.4",
+            "assets": [
+                {
+                    "name": "TDE_Win64_Portable.zip",
+                    "size": 152000000,
+                    "digest": f"sha256:{gh_sha}",
+                    "browser_download_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.4/TDE_Win64_Portable.zip",
+                },
+                {
+                    "name": "TDE_Patch.zip",
+                    "size": 9100000,
+                    "digest": f"sha256:{patch_sha}",
+                    "browser_download_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.4/TDE_Patch.zip",
+                },
+            ],
+        }
+        stale_cdn = {
+            "version": "1.4.3",
+            "tag": "v1.4.3",
+            "size": 152000000,
+            "sha256": "9" * 64,
+            "download_urls": ["https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.3/TDE_Win64_Portable.zip"],
+            "patch": {
+                "filename": "TDE_Patch.zip",
+                "runtime_hash": rhash,
+                "size": 9000000,
+                "sha256": "8" * 64,
+                "download_urls": ["https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.3/TDE_Patch.zip"],
+            },
+        }
+
+        def fake_get(url, timeout=4.0):
+            if "api.github.com" in url:
+                return gh_payload
+            return stale_cdn
+
+        with patch("tft_assistant.updater._http_get_json", side_effect=fake_get):
+            info = fetch_latest_release_info(current_version="1.4.3")
+        self.assertIsNotNone(info)
+        self.assertEqual(info["tag"], "v1.4.4")
+        self.assertEqual(info["patch"]["runtime_hash"], rhash)
+        self.assertEqual(info["patch"]["sha256"], patch_sha)
+        # HTML comment marker must be stripped from visible release notes
+        self.assertNotIn("tde-runtime-hash", info["notes"])
+
+        with patch("tft_assistant.updater.compute_runtime_fingerprint", return_value=rhash):
+            plan = select_download_plan(info, Path("C:/fake_tde"))
+        self.assertTrue(plan["patch_mode"])
+        self.assertEqual(plan["kind"], "patch")
+        self.assertEqual(plan["info"]["sha256"], patch_sha)
+
+    def test_immutable_release_manifest_asset_hydrates_runtime_hash_and_pan_url(self):
+        rhash = "abcdef0123456789"
+        patch_sha = "3" * 64
+        gh_payload = {
+            "tag_name": "v1.4.4",
+            "name": "TDE v1.4.4",
+            "body": "1. 常规更新",
+            "html_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.4",
+            "assets": [
+                {
+                    "name": "TDE_Win64_Portable.zip",
+                    "size": 152000000,
+                    "digest": "sha256:" + ("4" * 64),
+                    "browser_download_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.4/TDE_Win64_Portable.zip",
+                },
+                {
+                    "name": "TDE_Patch.zip",
+                    "size": 9100000,
+                    "digest": f"sha256:{patch_sha}",
+                    "browser_download_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.4/TDE_Patch.zip",
+                },
+                {
+                    "name": "release_manifest.json",
+                    "size": 950,
+                    "browser_download_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.4/release_manifest.json",
+                },
+            ],
+        }
+        rel_manifest = {
+            "version": "1.4.4",
+            "tag": "v1.4.4",
+            "size": 152000000,
+            "sha256": "4" * 64,
+            "pan_url": "https://pan.quark.cn/s/fresh",
+            "download_urls": ["https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.4/TDE_Win64_Portable.zip"],
+            "patch": {
+                "filename": "TDE_Patch.zip",
+                "runtime_hash": rhash,
+                "size": 9100000,
+                "sha256": "0" * 64,  # even if stale, GitHub asset digest must win!
+                "download_urls": ["https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.4/TDE_Patch.zip"],
+            },
+        }
+
+        def fake_get(url, timeout=4.0):
+            if "api.github.com" in url:
+                return gh_payload
+            if url.endswith("release_manifest.json"):
+                return rel_manifest
+            return None
+
+        with patch("tft_assistant.updater._http_get_json", side_effect=fake_get):
+            info = fetch_latest_release_info(current_version="1.4.3")
+        self.assertIsNotNone(info)
+        self.assertEqual(info["pan_url"], "https://pan.quark.cn/s/fresh")
+        self.assertEqual(info["patch"]["runtime_hash"], rhash)
+        # Authoritative GitHub Release asset digest must NOT be overwritten
+        self.assertEqual(info["patch"]["sha256"], patch_sha)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -100,20 +100,44 @@ jobs:
 
           $assetsToUpload = @("dist/TDE_Win64_Portable.zip")
           if (Test-Path "dist/TDE_Patch.zip") { $assetsToUpload += "dist/TDE_Patch.zip" }
+          if (Test-Path "dist/release_manifest.json") { $assetsToUpload += "dist/release_manifest.json" }
+
+          $runtimeHash = ""
+          if (Test-Path "dist/release_manifest.json") {
+            $mObj = Get-Content "dist/release_manifest.json" -Raw | ConvertFrom-Json
+            $runtimeHash = [string]$mObj.patch.runtime_hash
+          }
 
           if ($exists) {
             $rel = $relJson | ConvertFrom-Json
             foreach ($asset in $rel.assets) {
-              if ($asset.name -eq "TDE_Win64_Portable.zip" -or $asset.name -eq "TDE_Patch.zip") {
+              if ($asset.name -eq "TDE_Win64_Portable.zip" -or $asset.name -eq "TDE_Patch.zip" -or $asset.name -eq "release_manifest.json") {
                 Write-Host "Removing existing asset id=$($asset.id) name=$($asset.name) state=$($asset.state)"
                 gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$($asset.id)" | Out-Null
               }
             }
             gh release upload $tag @assetsToUpload --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
+            if ($runtimeHash) {
+              $curBody = [string]$rel.body
+              $marker = "<!-- tde-runtime-hash: $runtimeHash -->"
+              if ($curBody -notmatch "tde-runtime-hash") {
+                $newBody = ($curBody.TrimEnd() + "`n`n" + $marker).Trim()
+                $tmpBody = Join-Path $env:TEMP "release_body.md"
+                Set-Content -Path $tmpBody -Value $newBody -Encoding UTF8
+                gh release edit $tag --notes-file $tmpBody | Out-Null
+              }
+            }
           } else {
             gh release create $tag @assetsToUpload --title "云顶决策助手 TDE $tag 正式便携版（S19 棱彩音乐盛典）" --generate-notes --latest
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+            if ($runtimeHash) {
+              $created = gh api "repos/${{ github.repository }}/releases/tags/$tag" | ConvertFrom-Json
+              $newBody = ([string]$created.body).TrimEnd() + "`n`n<!-- tde-runtime-hash: $runtimeHash -->"
+              $tmpBody = Join-Path $env:TEMP "release_body.md"
+              Set-Content -Path $tmpBody -Value $newBody -Encoding UTF8
+              gh release edit $tag --notes-file $tmpBody | Out-Null
+            }
           }
 
       - name: Commit updated latest_release.json (exact SHA-256 & size) to main
@@ -131,6 +155,12 @@ jobs:
             git add latest_release.json
             git commit -m "chore(release): sync latest_release.json SHA-256 for built portable zip [skip ci]"
             git push origin main
+            try {
+              Invoke-RestMethod -Uri "https://purge.jsdelivr.net/gh/${{ github.repository }}@main/latest_release.json" -TimeoutSec 10 | Out-Null
+              Write-Host "Purged jsDelivr cache for latest_release.json."
+            } catch {
+              Write-Host "jsDelivr cache purge skipped: $_"
+            }
           } else {
             Write-Host "latest_release.json unchanged."
           }

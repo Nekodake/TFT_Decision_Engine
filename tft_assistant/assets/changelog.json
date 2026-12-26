@@ -1,5 +1,15 @@
 [
   {
+    "version": "1.4.4",
+    "date": "2026-12-25",
+    "title": "彻底修复增量更新误回退 152 MB 完整包（直读 Release 指纹 + 不可变清单 + 自动清 CDN 缓存）",
+    "items": [
+      "彻底解决新版本发布后因 jsDelivr @main 缓存滞后导致增量包 runtime_hash 缺失或 SHA-256 错配、进而被迫回退重下 152 MB 完整便携包的问题。",
+      "更新器新增从 GitHub Release 正文隐形指纹标记与随版上传的不可变附件 release_manifest.json 直接解析 runtime_hash，并优先保护 GitHub Release API 权威 asset SHA-256。",
+      "国内更新清单镜像优先采用零缓存代理直读 raw.githubusercontent.com，并在 CI 发版后自动刷新 jsDelivr 全球节点缓存，确保老版本与新版本均可稳定秒走 ~9 MB 增量补丁。"
+    ]
+  },
+  {
     "version": "1.4.3",
     "date": "2026-12-25",
     "title": "锻造器 87ms 秒弹 + 潘朵拉段位防错升与不催合过渡 + 海克斯重随快扫与穿戴散件即时核销",

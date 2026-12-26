@@ -161,7 +161,22 @@ def main() -> int:
         tag = f"v{APP_VERSION}"
         pan_url = args.pan_url if args.pan_url is not None else str(existing.get("pan_url") or "")
         baidu_url = str(existing.get("baidu_url") or "")
-        notes = args.notes if args.notes is not None else str(existing.get("notes") or "")
+        notes = args.notes
+        if notes is None:
+            changelog_file = ROOT / "tft_assistant" / "assets" / "changelog.json"
+            if changelog_file.is_file():
+                try:
+                    entries = json.loads(changelog_file.read_text(encoding="utf-8"))
+                    for entry in entries if isinstance(entries, list) else []:
+                        if isinstance(entry, dict) and str(entry.get("version") or "").strip() == APP_VERSION:
+                            items = entry.get("items") or []
+                            if items:
+                                notes = "\n".join(f"{i}. {item}" for i, item in enumerate(items, 1))
+                            break
+                except Exception:
+                    pass
+        if not notes:
+            notes = str(existing.get("notes") or "")
         manifest = {
             "version": APP_VERSION,
             "tag": tag,
@@ -186,8 +201,11 @@ def main() -> int:
             },
             "notes": notes,
         }
-        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(f"      Manifest updated -> {manifest_path}")
+        manifest_json = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+        manifest_path.write_text(manifest_json, encoding="utf-8")
+        release_manifest_asset = dist_dir / "release_manifest.json"
+        release_manifest_asset.write_text(manifest_json, encoding="utf-8")
+        print(f"      Manifest updated -> {manifest_path} & {release_manifest_asset}")
     return 0
 
 

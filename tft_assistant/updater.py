@@ -20,12 +20,21 @@ from . import APP_VERSION, GITHUB_REPO, LATEST_RELEASE_API, RELEASES_URL, is_new
 
 PORTABLE_ASSET_NAME = "TDE_Win64_Portable.zip"
 PATCH_ASSET_NAME = "TDE_Patch.zip"
+RELEASE_MANIFEST_ASSET_NAME = "release_manifest.json"
+RUNTIME_HASH_BODY_RE = re.compile(r"tde-runtime-hash\s*[:=]\s*([0-9a-fA-F]{16})", re.IGNORECASE)
+PATCH_FILENAME_HASH_RE = re.compile(r"tde_patch_([0-9a-fA-F]{16})\.zip$", re.IGNORECASE)
 
-# Mainland China accessible manifest mirrors (jsDelivr fastly/cdn + GitHub raw fallback)
+RAW_MANIFEST_URL = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/latest_release.json"
+
+# Mainland China accessible manifest mirrors:
+# Prioritize zero-cache raw proxies first so newly published tags never inherit
+# jsDelivr @main's 12h stale cache, then fall back to jsDelivr CDN and direct raw.
 MANIFEST_URLS = (
+    f"https://gh-proxy.com/{RAW_MANIFEST_URL}",
+    f"https://ghfast.top/{RAW_MANIFEST_URL}",
     f"https://fastly.jsdelivr.net/gh/{GITHUB_REPO}@main/latest_release.json",
     f"https://cdn.jsdelivr.net/gh/{GITHUB_REPO}@main/latest_release.json",
-    f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/latest_release.json",
+    RAW_MANIFEST_URL,
 )
 
 # Acceleration proxies for github.com release assets (ALWAYS verified via SHA-256 + zip integrity!)
@@ -112,18 +121,29 @@ def _http_get_json(url: str, timeout: float = 4.0) -> dict | None:
         return None
 
 
+def _extract_runtime_hash_from_text(text: str) -> str:
+    m = RUNTIME_HASH_BODY_RE.search(str(text or ""))
+    return m.group(1).lower() if m else ""
+
+
 def _parse_github_release(payload: dict) -> dict | None:
     tag = str(payload.get("tag_name") or "").strip()
     if not tag:
         return None
+    body_text = str(payload.get("body") or "")
+    body_rhash = _extract_runtime_hash_from_text(body_text)
     assets = payload.get("assets") if isinstance(payload.get("assets"), list) else []
     target_asset = None
     patch_asset = None
+    manifest_asset_url = ""
     for asset in assets:
         if not isinstance(asset, dict):
             continue
         aname = str(asset.get("name") or "")
         low = aname.lower()
+        if low == RELEASE_MANIFEST_ASSET_NAME.lower():
+            manifest_asset_url = str(asset.get("browser_download_url") or "").strip()
+            continue
         if low == PATCH_ASSET_NAME.lower() or ("patch" in low and low.endswith(".zip")):
             patch_asset = asset
             continue
@@ -152,10 +172,13 @@ def _parse_github_release(payload: dict) -> dict | None:
 
     download_urls, size, sha256 = _extract_asset(target_asset)
     patch_urls, patch_size, patch_sha = _extract_asset(patch_asset)
+    patch_fname = str((patch_asset or {}).get("name") or PATCH_ASSET_NAME)
+    fname_m = PATCH_FILENAME_HASH_RE.search(patch_fname)
+    patch_rhash = body_rhash or (fname_m.group(1).lower() if fname_m else "")
     patch_info = (
         {
-            "filename": str(patch_asset.get("name") or PATCH_ASSET_NAME),
-            "runtime_hash": "",
+            "filename": patch_fname,
+            "runtime_hash": patch_rhash,
             "size": patch_size,
             "sha256": patch_sha,
             "download_urls": patch_urls,
@@ -163,17 +186,19 @@ def _parse_github_release(payload: dict) -> dict | None:
         if patch_urls else None
     )
 
+    clean_notes = re.sub(r"\s*<!--\s*tde-runtime-hash\s*[:=]\s*[0-9a-fA-F]{16}\s*-->\s*", "\n", body_text).strip()
     return {
         "tag": tag,
         "version": tag.lstrip("vV"),
         "name": str(payload.get("name") or tag).strip(),
-        "notes": str(payload.get("body") or "").strip(),
+        "notes": clean_notes,
         "url": str(payload.get("html_url") or RELEASES_URL).strip(),
         "pan_url": "",
         "download_urls": download_urls,
         "size": size,
         "sha256": sha256,
         "patch": patch_info,
+        "release_manifest_url": manifest_asset_url,
         "source": "github",
     }
 
@@ -260,7 +285,8 @@ def fetch_latest_release_info(
             gh_info = _parse_github_release(gh_raw)
 
     man_info = None
-    # Always query CDN manifest when GitHub API fails OR to enrich sha256/pan_url/patch runtime_hash/mirrors
+    # Always query immutable release_manifest.json asset or CDN manifests when GitHub API fails
+    # OR to enrich sha256/pan_url/patch runtime_hash/mirrors.
     gh_patch = (gh_info or {}).get("patch") if isinstance(gh_info, dict) else None
     need_manifest = (
         gh_info is None
@@ -268,9 +294,20 @@ def fetch_latest_release_info(
         or not gh_info.get("pan_url")
         or not (isinstance(gh_patch, dict) and gh_patch.get("runtime_hash"))
     )
-    if need_manifest and manifest_urls:
+    if need_manifest:
+        query_urls: list[str] = []
+        rel_man = str((gh_info or {}).get("release_manifest_url") or "").strip()
+        if rel_man:
+            # Immutable asset attached directly to this GitHub Release: zero CDN staleness!
+            query_urls.append(rel_man)
+            for _, prefix in GITHUB_PROXY_PREFIXES[:2]:
+                query_urls.append(f"{prefix}{rel_man}")
+        for murl in (manifest_urls or ()):
+            if murl not in query_urls:
+                query_urls.append(murl)
+
         best_man = None
-        for murl in manifest_urls:
+        for murl in query_urls:
             mraw = _http_get_json(murl, timeout=min(timeout, 3.5))
             if not mraw:
                 continue
