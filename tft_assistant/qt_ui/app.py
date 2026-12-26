@@ -15,16 +15,17 @@ import traceback
 from PIL import Image
 import numpy as np
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QCursor, QDesktopServices
+from PySide6.QtGui import QAction, QCursor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout,
-    QProgressBar, QVBoxLayout, QWidget,
+    QMenu, QProgressBar, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 from .localized import QComboBox, QLabel, QMainWindow, QPushButton, refresh_all_qt_i18n
 from ..i18n import get_language, is_traditional, set_language
 
 from .. import APP_VERSION, RELEASES_URL, capture, check_latest_release, diagnostics as debug
 from ..augment_pillar import augment_icon_directory, fetch_augment_icons
+from ..autostart import is_autostart_enabled, set_autostart_enabled, sync_autostart_entry
 from ..board_directions import BoardScanStabilizer, DirectionStabilizer, recommend_directions
 from ..board_scanner import FastBoardScanner
 from ..calibration import load_calibration
@@ -182,6 +183,14 @@ class QtApp(QMainWindow):
         self.shop_sound_enabled = prefs["shop_sound"]
         self.recording_mode = bool(prefs.get("recording_mode", False))
         self.overlay_compat_mode = bool(prefs.get("overlay_compat_mode", False))
+        self.minimize_to_tray = bool(prefs.get("minimize_to_tray", False))
+        self.launch_at_startup = bool(prefs.get("launch_at_startup", False) or is_autostart_enabled())
+        self.overlay_prefs["launch_at_startup"] = self.launch_at_startup
+        if self.launch_at_startup:
+            sync_autostart_entry(True, minimized=True)
+        self._force_quit = False
+        self._tray_hint_shown = False
+        self._tray_icon = None
         set_overlay_allow_capture(self.recording_mode)
         self.overlay_enabled = True
         self.overlay_manual_show = False
@@ -862,15 +871,98 @@ class QtApp(QMainWindow):
         if key == "overlay_compat_mode":
             self.set_overlay_compat_mode(val)
             return
+        if key == "launch_at_startup":
+            self.set_launch_at_startup(val)
+            return
+        if key == "minimize_to_tray":
+            self.set_minimize_to_tray(val)
+            return
         self.overlay_prefs[key] = val
         self._last_shop_fingerprint = None
         self._persist_overlay_flags()
         self.update_overlay()
         debug.record("prefs.toggled", key=key, enabled=val)
 
+    def set_launch_at_startup(self, enabled):
+        val = bool(enabled)
+        ok = set_autostart_enabled(val, minimized=True)
+        if not ok and sys.platform == "win32":
+            self.set_status("未能写入 Windows 开机自启动项（请检查安全软件拦截）。")
+            return
+        self.launch_at_startup = val
+        self.overlay_prefs["launch_at_startup"] = val
+        self._persist_overlay_flags()
+        if val:
+            self._init_system_tray()
+            self.set_status("已开启「开机自动启动」：下次开机将静默启动至右下角系统托盘。")
+        else:
+            self.set_status("已关闭「开机自动启动」。")
+        debug.record("prefs.autostart_changed", enabled=val)
+
+    def set_minimize_to_tray(self, enabled):
+        val = bool(enabled)
+        self.minimize_to_tray = val
+        self.overlay_prefs["minimize_to_tray"] = val
+        self._persist_overlay_flags()
+        if val:
+            self._init_system_tray()
+            self.set_status("已开启「关闭最小化到系统托盘」：点击右上角关闭将隐藏至右下角托盘，右键托盘可彻底退出。")
+        else:
+            self.set_status("已关闭「最小化到系统托盘」：点击关闭按钮将直接退出程序。")
+        debug.record("prefs.minimize_to_tray_changed", enabled=val)
+
+    def _init_system_tray(self):
+        if self._tray_icon is not None:
+            if not self._tray_icon.isVisible():
+                self._tray_icon.show()
+            return
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(app_icon(), self)
+        tray.setToolTip(f"云顶决策助手 · TDE v{APP_VERSION}")
+        menu = QMenu(self)
+        act_show = QAction("打开主窗口", self)
+        act_show.triggered.connect(self.restore_from_tray)
+        menu.addAction(act_show)
+
+        act_ov = QAction("显示 / 隐藏游戏内悬浮窗", self)
+        act_ov.triggered.connect(self.toggle_overlay_manual)
+        menu.addAction(act_ov)
+
+        act_rank = QAction("立即更新今日榜单", self)
+        act_rank.triggered.connect(lambda: self.update_comp_rankings(manual=True))
+        menu.addAction(act_rank)
+
+        act_upd = QAction("检查软件更新", self)
+        act_upd.triggered.connect(lambda: (self.restore_from_tray(), self.show_update_dialog()))
+        menu.addAction(act_upd)
+
+        menu.addSeparator()
+        act_quit = QAction("彻底退出 TDE", self)
+        act_quit.triggered.connect(self.force_quit)
+        menu.addAction(act_quit)
+
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        tray.show()
+        self._tray_icon = tray
+
+    def _on_tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.restore_from_tray()
+
+    def restore_from_tray(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def force_quit(self):
+        self._force_quit = True
+        self.close()
+
     def reset_overlay_prefs(self):
         for k, v in DEFAULT_OVERLAY_PREFS.items():
-            if k in ("x", "y", "opacity", "collapsed", "welcome_seen"):
+            if k in ("x", "y", "opacity", "collapsed", "welcome_seen", "launch_at_startup", "minimize_to_tray"):
                 continue
             self.overlay_prefs[k] = v
         self.shop_highlight_enabled = bool(DEFAULT_OVERLAY_PREFS["shop_highlight"])
@@ -2770,7 +2862,7 @@ class QtApp(QMainWindow):
         from ..updater import is_frozen_portable, launch_updater_script
         debug.record("release.apply_update", script=str(script_path))
         launch_updater_script(script_path)
-        self.close()
+        self.force_quit()
         app_inst = QApplication.instance()
         if app_inst is not None:
             QTimer.singleShot(120, app_inst.quit)
@@ -2832,7 +2924,9 @@ class QtApp(QMainWindow):
             self.set_catalog(result.catalog)
             self.set_update_status(self.comp_updater.describe(self.ranking_catalog) + f" · 已自动升级至 {result.catalog.patch}")
             return
-        self.set_update_status(self.comp_updater.describe(self.ranking_catalog) + " · 已更新至最新公开榜单")
+        sync_src = (result.catalog.pack or {}).get("rankings_sync_source")
+        done_msg = " · 已通过国内高速镜像更新至最新榜单" if sync_src == "mirror" else " · 已更新至最新公开榜单"
+        self.set_update_status(self.comp_updater.describe(self.ranking_catalog) + done_msg)
         self.quick_lookup.offer_catalog(result.catalog)
         self.quick_lookup_overlay.offer_catalog(result.catalog)
 
@@ -3253,6 +3347,27 @@ class QtApp(QMainWindow):
         self.set_status("已开始新对局，已清空上次盘面、海克斯记录、同行排除、复盘时间线与目标阵容。")
 
     def closeEvent(self, event):
+        if (
+            self.minimize_to_tray
+            and not self._force_quit
+            and not self.closed
+            and os.environ.get("QT_QPA_PLATFORM") != "offscreen"
+        ):
+            self._init_system_tray()
+            if self._tray_icon is not None and self._tray_icon.isVisible():
+                event.ignore()
+                self.hide()
+                if not self._tray_hint_shown:
+                    self._tray_hint_shown = True
+                    self._tray_icon.showMessage(
+                        "云顶决策助手 · TDE",
+                        "已最小化到系统托盘继续后台运行，点击托盘图标可随时恢复，右键可彻底退出。",
+                        QSystemTrayIcon.MessageIcon.Information,
+                        2800,
+                    )
+                debug.record("app.minimized_to_tray")
+                return
+
         self.closed = True
         self._drain_timer.stop()
         self._auto_timer.stop()
@@ -3260,6 +3375,10 @@ class QtApp(QMainWindow):
         self._aug_cursor_timer.stop()
         self._update_timer.stop()
         self.capture_generation += 1
+        if self._tray_icon is not None:
+            self._tray_icon.hide()
+            self._tray_icon.deleteLater()
+            self._tray_icon = None
         if self.hotkey is not None:
             self.hotkey.close()
         if self.overlay:
@@ -3276,7 +3395,7 @@ class QtApp(QMainWindow):
         QApplication.quit()
 
 
-def main(resume=None, auto_capture=False):
+def main(resume=None, auto_capture=False, start_minimized=False):
     guard = SingleInstanceGuard()
     if not guard.acquire():
         activate_existing_window("云顶决策助手")
@@ -3296,7 +3415,12 @@ def main(resume=None, auto_capture=False):
     app.setWindowIcon(app_icon())
     app.setStyleSheet(APP_QSS)
     window = QtApp(resume=resume, auto_capture=auto_capture)
-    window.show()
+    if window.minimize_to_tray or window.launch_at_startup or start_minimized:
+        window._init_system_tray()
+    if start_minimized and window._tray_icon is not None and window._tray_icon.isVisible():
+        window.hide()
+    else:
+        window.show()
     try:
         app.exec()
     finally:

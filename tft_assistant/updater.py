@@ -30,8 +30,9 @@ RAW_MANIFEST_URL = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/latest
 # Prioritize zero-cache raw proxies first so newly published tags never inherit
 # jsDelivr @main's 12h stale cache, then fall back to jsDelivr CDN and direct raw.
 MANIFEST_URLS = (
-    f"https://gh-proxy.com/{RAW_MANIFEST_URL}",
+    f"https://edgeone.gh-proxy.com/{RAW_MANIFEST_URL}",
     f"https://gh-proxy.org/{RAW_MANIFEST_URL}",
+    f"https://gh-proxy.com/{RAW_MANIFEST_URL}",
     f"https://fastly.jsdelivr.net/gh/{GITHUB_REPO}@main/latest_release.json",
     f"https://testingcf.jsdelivr.net/gh/{GITHUB_REPO}@main/latest_release.json",
     f"https://gcore.jsdelivr.net/gh/{GITHUB_REPO}@main/latest_release.json",
@@ -41,19 +42,21 @@ MANIFEST_URLS = (
 
 # Acceleration proxies for github.com release assets (ALWAYS verified via SHA-256 + zip integrity!)
 GITHUB_PROXY_PREFIXES = (
-    ("国内加速节点 1", "https://gh-proxy.com/"),
+    ("国内加速节点 1 (EdgeOne)", "https://edgeone.gh-proxy.com/"),
     ("国内加速节点 2", "https://gh-proxy.org/"),
-    ("国内加速节点 3", "https://hk.gh-proxy.com/"),
-    ("国内加速节点 4", "https://ghproxy.net/"),
+    ("国内加速节点 3", "https://gh-proxy.com/"),
+    ("国内加速节点 4 (香港)", "https://hk.gh-proxy.com/"),
 )
 
 # Subdirectories inside <install_dir>/data that hold user-authored state and must NEVER be overwritten.
 PRESERVED_DATA_DIRS = ("config", "logs", "recaps")
 
 CHUNK_SIZE = 64 * 1024
+PARALLEL_WORKERS = 4
+PARALLEL_MIN_BYTES = 2 * 1024 * 1024      # Enable 4-thread Range chunks for files >= 2 MB
 DEFAULT_MIN_ZIP_BYTES = 10 * 1024 * 1024  # 10 MB guard against HTML error pages for full portable zip
 DEFAULT_MIN_PATCH_BYTES = 512 * 1024      # 512 KB guard for incremental patch zip
-DEFAULT_MIN_SPEED_BPS = 60 * 1024         # 60 KB/s low-speed failover threshold when backup mirrors remain
+DEFAULT_MIN_SPEED_BPS = 100 * 1024        # 100 KB/s low-speed failover threshold when backup mirrors remain
 RUNTIME_BINARY_EXTS = frozenset({".dll", ".pyd", ".onnx", ".so"})
 
 
@@ -196,6 +199,7 @@ def _parse_github_release(payload: dict) -> dict | None:
         "notes": clean_notes,
         "url": str(payload.get("html_url") or RELEASES_URL).strip(),
         "pan_url": "",
+        "baidu_url": "",
         "download_urls": download_urls,
         "size": size,
         "sha256": sha256,
@@ -259,6 +263,7 @@ def _parse_manifest_payload(payload: dict) -> dict | None:
         "notes": str(payload.get("notes") or "").strip(),
         "url": str(payload.get("release_url") or RELEASES_URL).strip(),
         "pan_url": str(payload.get("pan_url") or "").strip(),
+        "baidu_url": str(payload.get("baidu_url") or "").strip(),
         "download_urls": download_urls,
         "size": size,
         "sha256": sha,
@@ -335,6 +340,8 @@ def fetch_latest_release_info(
                     chosen["sha256"] = man_info["sha256"]
                 if not chosen.get("pan_url") and man_info.get("pan_url"):
                     chosen["pan_url"] = man_info["pan_url"]
+                if not chosen.get("baidu_url") and man_info.get("baidu_url"):
+                    chosen["baidu_url"] = man_info["baidu_url"]
                 if not chosen.get("notes") and man_info.get("notes"):
                     chosen["notes"] = man_info["notes"]
                 for extra_u in man_info.get("download_urls") or []:
@@ -451,8 +458,8 @@ def _probe_download_candidate(
     *,
     timeout: float = 2.6,
     probe_bytes: int = 65536,
-) -> tuple[bool, float, str, str]:
-    """Probe a candidate URL with a tiny ranged GET (64 KB) to measure live throughput & reachability."""
+) -> tuple[bool, float, str, str, bool, int]:
+    """Probe a candidate URL with a tiny ranged GET (64 KB) to measure throughput, Range support & total size."""
     t0 = time.monotonic()
     try:
         req = urllib.request.Request(
@@ -465,17 +472,24 @@ def _probe_download_candidate(
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             status = getattr(resp, "status", 200) or 200
             if status >= 400:
-                return False, 0.0, label, url
+                return False, 0.0, label, url, False, 0
             ctype = str(resp.headers.get("Content-Type") or "").lower()
             if "text/html" in ctype:
-                return False, 0.0, label, url
+                return False, 0.0, label, url, False, 0
             data = resp.read(probe_bytes)
             if not data or data[:2] != b"PK":
-                return False, 0.0, label, url
+                return False, 0.0, label, url, False, 0
+            supports_range = (status == 206)
+            total_size = 0
+            crange = str(resp.headers.get("Content-Range") or "")
+            if "/" in crange:
+                tail = crange.rsplit("/", 1)[-1].strip()
+                if tail.isdigit():
+                    total_size = int(tail)
             elapsed = max(0.02, time.monotonic() - t0)
-            return True, len(data) / elapsed, label, url
+            return True, len(data) / elapsed, label, url, supports_range, total_size
     except Exception:
-        return False, 0.0, label, url
+        return False, 0.0, label, url, False, 0
 
 
 def rank_download_candidates(
@@ -497,7 +511,7 @@ def rank_download_candidates(
         for fut in as_completed(fut_map):
             idx, lbl, u = fut_map[fut]
             try:
-                ok, bps, _, _ = fut.result()
+                ok, bps, _, _, _, _ = fut.result()
             except Exception:
                 ok, bps = False, 0.0
             if ok:
@@ -507,6 +521,117 @@ def rank_download_candidates(
     fast.sort(key=lambda row: (-row[0], row[1]))
     rest.sort(key=lambda row: row[0])
     return [(lbl, u) for _, _, lbl, u in fast] + [(lbl, u) for _, lbl, u in rest]
+
+
+def _download_parallel_chunks(
+    label: str,
+    url: str,
+    part_path: Path,
+    total_size: int,
+    *,
+    workers: int = PARALLEL_WORKERS,
+    timeout: float = 7.0,
+    progress_cb=None,
+    cancel_event=None,
+) -> tuple[int, str]:
+    """Download a 206-capable URL in parallel HTTP Range chunks, then assemble & compute SHA-256."""
+    import threading as _threading
+
+    workers = max(2, min(workers, 6))
+    part_size = (total_size + workers - 1) // workers
+    ranges = []
+    for i in range(workers):
+        start = i * part_size
+        if start >= total_size:
+            break
+        end = min(total_size - 1, start + part_size - 1)
+        ranges.append((i, start, end))
+
+    chunk_files = [part_path.with_name(f"{part_path.name}.c{i}") for i, _, _ in ranges]
+    lock = _threading.Lock()
+    state = {"downloaded": 0, "last_emit": 0.0}
+    t0 = time.monotonic()
+
+    def _fetch_range(idx: int, start: int, end: int) -> None:
+        expected_len = end - start + 1
+        cpath = chunk_files[idx]
+        got = 0
+        for attempt in range(2):
+            if cancel_event is not None and cancel_event.is_set():
+                raise UpdateCancelledError("已取消下载")
+            cur_start = start + got
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": f"TDE/{APP_VERSION}",
+                    "Range": f"bytes={cur_start}-{end}",
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    status = int(getattr(resp, "status", 200) or 200)
+                    if status != 206:
+                        raise UpdateError("镜像不支持并发分片 (非 206)")
+                    mode = "ab" if got > 0 else "wb"
+                    with cpath.open(mode) as out:
+                        while True:
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise UpdateCancelledError("已取消下载")
+                            buf = resp.read(CHUNK_SIZE)
+                            if not buf:
+                                break
+                            remaining = expected_len - got
+                            if len(buf) > remaining:
+                                buf = buf[:remaining]
+                            out.write(buf)
+                            got += len(buf)
+                            with lock:
+                                state["downloaded"] += len(buf)
+                                now_t = time.monotonic()
+                                if progress_cb and (now_t - state["last_emit"] >= 0.12 or state["downloaded"] >= total_size):
+                                    spd = state["downloaded"] / max(0.05, now_t - t0)
+                                    progress_cb(state["downloaded"], total_size, spd, f"正在并发加速从 {label} 下载...")
+                                    state["last_emit"] = now_t
+                            if got >= expected_len:
+                                break
+                if got >= expected_len:
+                    return
+            except UpdateCancelledError:
+                raise
+            except Exception:
+                if attempt >= 1 or got == 0:
+                    raise
+                time.sleep(0.35)
+        if got < expected_len:
+            raise UpdateError(f"分片 {idx} 不完整 ({got}/{expected_len})")
+
+    try:
+        with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
+            futs = [pool.submit(_fetch_range, i, s, e) for i, s, e in ranges]
+            for fut in futs:
+                fut.result()
+
+        # Assemble chunks sequentially into part_path while hashing SHA-256
+        hasher = hashlib.sha256()
+        written = 0
+        with part_path.open("wb") as out:
+            for cpath in chunk_files:
+                with cpath.open("rb") as src:
+                    while True:
+                        buf = src.read(CHUNK_SIZE)
+                        if not buf:
+                            break
+                        out.write(buf)
+                        hasher.update(buf)
+                        written += len(buf)
+        return written, hasher.hexdigest().lower()
+    finally:
+        for cpath in chunk_files:
+            try:
+                if cpath.exists():
+                    cpath.unlink()
+            except OSError:
+                pass
 
 
 def _check_zip_common(zip_path: Path) -> set[str]:
@@ -573,25 +698,48 @@ def download_release_zip(
     *,
     progress_cb=None,
     cancel_event=None,
-    timeout: float = 12.0,
+    timeout: float = 7.0,
     min_bytes: int = DEFAULT_MIN_ZIP_BYTES,
     patch_mode: bool = False,
     race: bool = True,
     min_speed_bps: float = DEFAULT_MIN_SPEED_BPS,
-    slow_check_after: float = 5.0,
-    max_resume_retries: int = 3,
+    slow_check_after: float = 4.0,
+    max_resume_retries: int = 2,
+    parallel_chunks: bool = True,
 ) -> dict:
-    """Download & verify portable or patch zip with concurrent node racing, HTTP Range resume & low-speed failover."""
+    """Download & verify portable or patch zip with concurrent node racing, 4-thread Range chunks & fast failover."""
     candidates = build_download_candidates(info)
     if not candidates:
         raise UpdateError("该版本未提供可直接下载的更新包地址")
 
     expected_sha = str(info.get("sha256") or "").strip().lower()
     expected_size = int(info.get("size") or 0)
+    range_sizes: dict[str, int] = {}
     if race and len(candidates) >= 2:
         if progress_cb:
             progress_cb(0, expected_size, 0.0, "正在并发测速选择最快下载节点...")
-        candidates = rank_download_candidates(candidates)
+        probed_fast: list[tuple[float, int, str, str]] = []
+        probed_rest: list[tuple[int, str, str]] = []
+        with ThreadPoolExecutor(max_workers=min(10, len(candidates))) as pool:
+            fut_map = {
+                pool.submit(_probe_download_candidate, lbl, u, timeout=2.6, probe_bytes=65536): (idx, lbl, u)
+                for idx, (lbl, u) in enumerate(candidates)
+            }
+            for fut in as_completed(fut_map):
+                idx, lbl, u = fut_map[fut]
+                try:
+                    ok, bps, _, _, sup_range, tot_sz = fut.result()
+                except Exception:
+                    ok, bps, sup_range, tot_sz = False, 0.0, False, 0
+                if ok:
+                    probed_fast.append((bps, idx, lbl, u))
+                    if sup_range and (tot_sz > 0 or expected_size > 0):
+                        range_sizes[u] = tot_sz or expected_size
+                else:
+                    probed_rest.append((idx, lbl, u))
+        probed_fast.sort(key=lambda row: (-row[0], row[1]))
+        probed_rest.sort(key=lambda row: row[0])
+        candidates = [(lbl, u) for _, _, lbl, u in probed_fast] + [(lbl, u) for _, lbl, u in probed_rest]
 
     dest_zip.parent.mkdir(parents=True, exist_ok=True)
     part_path = dest_zip.with_name(dest_zip.name + ".part")
@@ -605,98 +753,121 @@ def download_release_zip(
         if progress_cb:
             progress_cb(0, expected_size, 0.0, f"正在连接 {label}...")
         try:
-            hasher = hashlib.sha256()
             downloaded = 0
             total = expected_size
-            t0 = time.monotonic()
-            last_emit = 0.0
-            resume_tries = 0
+            actual_sha = ""
             if part_path.exists():
                 try:
                     part_path.unlink()
                 except OSError:
                     pass
 
-            while True:
-                if cancel_event is not None and cancel_event.is_set():
-                    raise UpdateCancelledError("已取消下载")
-                headers = {"User-Agent": f"TDE/{APP_VERSION}"}
-                if downloaded > 0:
-                    headers["Range"] = f"bytes={downloaded}-"
-                req = urllib.request.Request(url, headers=headers)
+            # Fast path: 4-thread parallel HTTP Range download on verified 206-capable mirrors!
+            known_range_total = range_sizes.get(url, 0)
+            used_parallel = False
+            if parallel_chunks and known_range_total >= PARALLEL_MIN_BYTES:
                 try:
-                    with urllib.request.urlopen(req, timeout=timeout) as resp:
-                        status = int(getattr(resp, "status", 200) or 200)
-                        ctype = str(resp.headers.get("Content-Type") or "").lower()
-                        if "text/html" in ctype:
-                            raise UpdateError("节点返回了网页而非压缩包")
-                        hdr_len = resp.headers.get("Content-Length")
-                        if downloaded > 0 and status == 206:
-                            mode = "ab"
-                            if hdr_len and hdr_len.isdigit():
-                                total = downloaded + int(hdr_len)
-                        else:
-                            # Fresh start (either initial request or mirror ignored Range header)
-                            mode = "wb"
-                            downloaded = 0
-                            hasher = hashlib.sha256()
-                            if hdr_len and hdr_len.isdigit():
-                                total = int(hdr_len)
+                    downloaded, actual_sha = _download_parallel_chunks(
+                        label, url, part_path, known_range_total,
+                        workers=PARALLEL_WORKERS, timeout=timeout,
+                        progress_cb=progress_cb, cancel_event=cancel_event,
+                    )
+                    total = known_range_total
+                    used_parallel = True
+                except UpdateCancelledError:
+                    raise
+                except Exception:
+                    used_parallel = False
+                    downloaded = 0
+                    actual_sha = ""
+                    if part_path.exists():
+                        try:
+                            part_path.unlink()
+                        except OSError:
+                            pass
 
-                        with part_path.open(mode) as out:
-                            while True:
-                                if cancel_event is not None and cancel_event.is_set():
-                                    raise UpdateCancelledError("已取消下载")
-                                chunk = resp.read(CHUNK_SIZE)
-                                if not chunk:
-                                    break
-                                out.write(chunk)
-                                hasher.update(chunk)
-                                downloaded += len(chunk)
-                                now_t = time.monotonic()
-                                elapsed = max(0.05, now_t - t0)
-                                avg_spd = downloaded / elapsed
-                                # Low-speed failover: abandon sluggish mirrors only when backup nodes remain.
-                                if (
-                                    has_fallback
-                                    and min_speed_bps > 0
-                                    and elapsed >= slow_check_after
-                                    and avg_spd < min_speed_bps
-                                    and (not total or downloaded < total * 0.75)
-                                ):
-                                    kb_s = avg_spd / 1024.0
-                                    if progress_cb:
-                                        progress_cb(0, expected_size, 0.0, f"{label} 较慢（{kb_s:.0f} KB/s），自动切换下一个节点...")
-                                    raise UpdateError(f"下载过慢（{kb_s:.0f} KB/s）")
-                                if progress_cb and (now_t - last_emit >= 0.12 or (total and downloaded >= total)):
-                                    progress_cb(downloaded, total, avg_spd, f"正在从 {label} 下载...")
-                                    last_emit = now_t
+            if not used_parallel:
+                hasher = hashlib.sha256()
+                t0 = time.monotonic()
+                last_emit = 0.0
+                resume_tries = 0
+                while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise UpdateCancelledError("已取消下载")
+                    headers = {"User-Agent": f"TDE/{APP_VERSION}"}
+                    if downloaded > 0:
+                        headers["Range"] = f"bytes={downloaded}-"
+                    req = urllib.request.Request(url, headers=headers)
+                    try:
+                        with urllib.request.urlopen(req, timeout=timeout) as resp:
+                            status = int(getattr(resp, "status", 200) or 200)
+                            ctype = str(resp.headers.get("Content-Type") or "").lower()
+                            if "text/html" in ctype:
+                                raise UpdateError("节点返回了网页而非压缩包")
+                            hdr_len = resp.headers.get("Content-Length")
+                            if downloaded > 0 and status == 206:
+                                mode = "ab"
+                                if hdr_len and hdr_len.isdigit():
+                                    total = downloaded + int(hdr_len)
+                            else:
+                                mode = "wb"
+                                downloaded = 0
+                                hasher = hashlib.sha256()
+                                if hdr_len and hdr_len.isdigit():
+                                    total = int(hdr_len)
 
-                    # Check if proxy closed stream prematurely before full Content-Length -> resume via Range!
-                    if total > 0 and downloaded < total:
-                        if resume_tries < max_resume_retries and downloaded > 0:
+                            with part_path.open(mode) as out:
+                                while True:
+                                    if cancel_event is not None and cancel_event.is_set():
+                                        raise UpdateCancelledError("已取消下载")
+                                    chunk = resp.read(CHUNK_SIZE)
+                                    if not chunk:
+                                        break
+                                    out.write(chunk)
+                                    hasher.update(chunk)
+                                    downloaded += len(chunk)
+                                    now_t = time.monotonic()
+                                    elapsed = max(0.05, now_t - t0)
+                                    avg_spd = downloaded / elapsed
+                                    if (
+                                        has_fallback
+                                        and min_speed_bps > 0
+                                        and elapsed >= slow_check_after
+                                        and avg_spd < min_speed_bps
+                                        and (not total or downloaded < total * 0.75)
+                                    ):
+                                        kb_s = avg_spd / 1024.0
+                                        if progress_cb:
+                                            progress_cb(0, expected_size, 0.0, f"{label} 较慢（{kb_s:.0f} KB/s），自动切换下一个节点...")
+                                        raise UpdateError(f"下载过慢（{kb_s:.0f} KB/s）")
+                                    if progress_cb and (now_t - last_emit >= 0.12 or (total and downloaded >= total)):
+                                        progress_cb(downloaded, total, avg_spd, f"正在从 {label} 下载...")
+                                        last_emit = now_t
+
+                        if total > 0 and downloaded < total:
+                            if resume_tries < max_resume_retries and downloaded > 0:
+                                resume_tries += 1
+                                if progress_cb:
+                                    progress_cb(downloaded, total, 0.0, f"{label} 中断，正在断点续传（第 {resume_tries} 次）...")
+                                time.sleep(0.4)
+                                continue
+                            raise UpdateError(f"下载未完整（{downloaded}/{total} 字节）")
+                        break
+                    except (UpdateCancelledError, UpdateError):
+                        raise
+                    except Exception as stream_exc:
+                        if downloaded > 0 and resume_tries < max_resume_retries:
                             resume_tries += 1
                             if progress_cb:
-                                progress_cb(downloaded, total, 0.0, f"{label} 中断，正在断点续传（第 {resume_tries} 次）...")
+                                progress_cb(downloaded, total, 0.0, f"{label} 连接波动，断点续传中（第 {resume_tries} 次）...")
                             time.sleep(0.5)
                             continue
-                        raise UpdateError(f"下载未完整（{downloaded}/{total} 字节）")
-                    break
-                except (UpdateCancelledError, UpdateError):
-                    raise
-                except Exception as stream_exc:
-                    if downloaded > 0 and resume_tries < max_resume_retries:
-                        resume_tries += 1
-                        if progress_cb:
-                            progress_cb(downloaded, total, 0.0, f"{label} 连接波动，断点续传中（第 {resume_tries} 次）...")
-                        time.sleep(0.6)
-                        continue
-                    raise stream_exc
+                        raise stream_exc
+                actual_sha = hasher.hexdigest().lower()
 
             if downloaded < min_bytes:
                 raise UpdateError(f"下载体积过小（{downloaded} 字节），疑似无效响应")
 
-            actual_sha = hasher.hexdigest().lower()
             if expected_sha and actual_sha != expected_sha:
                 raise UpdateError("SHA-256 校验不一致，已拒绝该镜像包")
 

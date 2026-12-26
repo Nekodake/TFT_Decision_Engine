@@ -1,0 +1,49 @@
+name: Daily S19 Rankings CDN Sync
+
+on:
+  schedule:
+    # Runs daily at 00:10 Beijing Time (16:10 UTC)
+    - cron: "10 16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-rankings-cdn:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch latest TFT Academy & MetaTFT S19 rankings and pack gzipped snapshot
+        run: |
+          python scripts/build_rankings_snapshot.py --output dist/rankings_s19.json.gz
+
+      - name: Publish rankings_s19.json.gz to orphan CDN tag (rankings-s19)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TMP_REPO="/tmp/tde_rankings_cdn"
+          rm -rf "$TMP_REPO"
+          mkdir -p "$TMP_REPO"
+          cp dist/rankings_s19.json.gz "$TMP_REPO/rankings_s19.json.gz"
+          cd "$TMP_REPO"
+          git init -b rankings-cdn
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rankings_s19.json.gz
+          git commit -m "chore(rankings): daily S19 rankings CDN snapshot"
+          git tag -f rankings-s19
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git push --force origin rankings-s19
+          # Purge jsDelivr edge cache so players immediately get today's snapshot
+          for host in fastly.jsdelivr.net cdn.jsdelivr.net; do
+            curl -fsS --max-time 10 "https://purge.jsdelivr.net/gh/${{ github.repository }}@rankings-s19/rankings_s19.json.gz" || true
+            curl -fsSI --max-time 10 "https://${host}/gh/${{ github.repository }}@rankings-s19/rankings_s19.json.gz" || true
+          done

@@ -46,6 +46,8 @@ DEFAULT_OVERLAY_PREFS = {
     "show_pacing_hint": True,
     "recording_mode": False,
     "overlay_compat_mode": False,
+    "launch_at_startup": False,
+    "minimize_to_tray": False,
     "welcome_seen": False,
 }
 _BOOL_PREF_KEYS = (
@@ -68,6 +70,8 @@ _BOOL_PREF_KEYS = (
     "show_pacing_hint",
     "recording_mode",
     "overlay_compat_mode",
+    "launch_at_startup",
+    "minimize_to_tray",
     "welcome_seen",
 )
 

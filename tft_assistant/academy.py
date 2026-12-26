@@ -34,10 +34,9 @@ class PatchMismatchError(ValueError):
 
 
 def same_patch(left, right):
-    # A letter hotfix remains attached to its base patch, and is shown separately.
+    # Any letter hotfixes sharing the same major.minor (e.g. 19.2, 19.2a, 19.2b) remain compatible.
     a, b = re.fullmatch(r"(\d+\.\d+)[a-z]?", left or ""), re.fullmatch(r"(\d+\.\d+)[a-z]?", right or "")
-    return bool(a and b and a[1] == b[1] and
-                (not left[-1].isalpha() or not right[-1].isalpha() or left == right))
+    return bool(a and b and a[1] == b[1])
 
 
 def newer_same_season_patch(source_patch, local_patch, season):
@@ -99,7 +98,7 @@ def fetch(catalog):
 
     def page():
         request = Request(urls["comps"], headers={**HTTP_HEADERS, "Accept": "text/html"})
-        with urlopen(request, timeout=25) as response:
+        with urlopen(request, timeout=12) as response:
             return parse_page(response.read(8_000_001).decode("utf-8"))
 
     with ThreadPoolExecutor(max_workers=4) as executor:

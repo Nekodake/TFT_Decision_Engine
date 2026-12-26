@@ -81,7 +81,8 @@ def activate_existing_window(title_prefix: str = "云顶决策助手") -> bool:
         if not found_hwnd:
             return False
 
-        # Restore if minimized or hidden, then raise to foreground.
+        # Unhide if minimized to tray (SW_SHOW=5), then restore & raise to foreground.
+        user.ShowWindow(found_hwnd, 5)  # SW_SHOW
         user.ShowWindow(found_hwnd, 9)  # SW_RESTORE
         fg = user.GetForegroundWindow()
         cur_tid = kernel.GetCurrentThreadId()

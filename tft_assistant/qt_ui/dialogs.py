@@ -698,6 +698,19 @@ class QtSettingsDialog(QDialog):
         compat_row.addWidget(compat_hint, 1)
         ol.addLayout(compat_row)
 
+        tray_row = QHBoxLayout()
+        tray_row.setSpacing(14)
+        self.autostart_toggle = PillToggle("开机自动启动（静默进托盘）")
+        self.autostart_toggle.setChecked(bool(getattr(app_ref, "launch_at_startup", False)))
+        self.autostart_toggle.toggled.connect(lambda c: app_ref.set_overlay_pref("launch_at_startup", c))
+        tray_row.addWidget(self.autostart_toggle)
+        self.tray_close_toggle = PillToggle("关闭主窗口时最小化到系统托盘")
+        self.tray_close_toggle.setChecked(bool(getattr(app_ref, "minimize_to_tray", False)))
+        self.tray_close_toggle.toggled.connect(lambda c: app_ref.set_overlay_pref("minimize_to_tray", c))
+        tray_row.addWidget(self.tray_close_toggle)
+        tray_row.addStretch(1)
+        ol.addLayout(tray_row)
+
         sort_row = QHBoxLayout()
         sort_row.setSpacing(10)
         sort_lbl = QLabel("阵容推荐排序偏好")
@@ -2021,6 +2034,12 @@ class QtUpdateDialog(QDialog):
         self.open_page_btn.clicked.connect(self._open_fallback_page)
         foot.addWidget(self.open_page_btn)
 
+        self.baidu_btn = QPushButton("百度网盘")
+        self.baidu_btn.setProperty("variant", "ghost")
+        self.baidu_btn.clicked.connect(self._open_baidu_page)
+        self.baidu_btn.hide()
+        foot.addWidget(self.baidu_btn)
+
         self.recheck_btn = QPushButton("重新检查")
         self.recheck_btn.setProperty("variant", "ghost")
         self.recheck_btn.clicked.connect(self._start_check)
@@ -2102,9 +2121,10 @@ class QtUpdateDialog(QDialog):
         else:
             size_txt = ""
         if info.get("pan_url"):
-            self.open_page_btn.setText("打开网盘 / 发布页")
+            self.open_page_btn.setText("夸克网盘秒下")
         else:
             self.open_page_btn.setText("浏览器打开下载页")
+        self.baidu_btn.setVisible(bool(info.get("baidu_url")))
 
         if is_newer:
             self.title_label.setText(f"发现新版本 {tag}")
@@ -2274,6 +2294,11 @@ class QtUpdateDialog(QDialog):
         if self._release_info:
             url = str(self._release_info.get("pan_url") or self._release_info.get("url") or "").strip()
         QDesktopServices.openUrl(QUrl(url or RELEASES_URL))
+
+    def _open_baidu_page(self):
+        url = str((self._release_info or {}).get("baidu_url") or "").strip()
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
 
     def _handle_cancel(self):
         if self._busy:

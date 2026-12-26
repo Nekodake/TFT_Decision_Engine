@@ -128,6 +128,31 @@ jobs:
             }
           }
 
+      - name: Publish S19 rankings CDN snapshot (rankings-s19) for China fast mirror
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/build_rankings_snapshot.py --no-fetch --output dist/rankings_s19.json.gz
+          $tmpRank = Join-Path $env:TEMP "tde_rankings_cdn"
+          if (Test-Path $tmpRank) { Remove-Item -Recurse -Force $tmpRank }
+          New-Item -ItemType Directory -Path $tmpRank | Out-Null
+          Copy-Item "dist/rankings_s19.json.gz" (Join-Path $tmpRank "rankings_s19.json.gz") -Force
+          Push-Location $tmpRank
+          git init -b rankings-cdn
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rankings_s19.json.gz
+          git commit -m "chore(rankings): publish S19 rankings CDN snapshot"
+          git tag -f rankings-s19
+          git remote add origin "https://x-access-token:${env:GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git push --force origin rankings-s19
+          Pop-Location
+          Remove-Item -Recurse -Force $tmpRank -ErrorAction SilentlyContinue
+          try {
+            Invoke-RestMethod -Uri "https://purge.jsdelivr.net/gh/${{ github.repository }}@rankings-s19/rankings_s19.json.gz" -TimeoutSec 10 | Out-Null
+          } catch {}
+
       - name: Upload TDE_Win64_Portable.zip & TDE_Patch.zip to GitHub Release
         shell: pwsh
         env:

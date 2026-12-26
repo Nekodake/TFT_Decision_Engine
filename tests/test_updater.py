@@ -579,6 +579,113 @@ class UpdaterTests(unittest.TestCase):
         all_urls = " ".join(u for _, u in cands)
         self.assertNotIn("ghfast.top", all_urls)
         self.assertNotIn("gh.ddlc.top", all_urls)
+        self.assertNotIn("ghproxy.net", all_urls)
+        self.assertIn("edgeone.gh-proxy.com", all_urls)
+
+    def test_parallel_range_download_and_v147_features(self):
+        from tft_assistant.academy import same_patch
+        from tft_assistant.autostart import build_autostart_command
+        from tft_assistant.data import DataStore, rankings_mirror_urls
+        from tft_assistant.overlay_model import load_overlay_prefs, save_overlay_prefs
+
+        # 1. Letter hotfix patches within the same base patch must be compatible (19.2a -> 19.2b)
+        self.assertTrue(same_patch("19.2b", "19.2a"))
+        self.assertTrue(same_patch("19.2b", "19.2"))
+        self.assertFalse(same_patch("19.3", "19.2"))
+
+        # 2. Rankings CDN mirror URLs include EdgeOne + jsDelivr + gh-proxy
+        murls = rankings_mirror_urls(19)
+        self.assertTrue(any("edgeone.gh-proxy.com" in u for u in murls))
+        self.assertTrue(any("fastly.jsdelivr.net" in u and "rankings-s19" in u for u in murls))
+
+        # 3. Autostart command includes --minimized & overlay prefs persist tray/startup toggles
+        cmd = build_autostart_command(minimized=True)
+        self.assertIn("--minimized", cmd)
+        with tempfile.TemporaryDirectory() as td:
+            pref_path = Path(td) / "overlay.json"
+            save_overlay_prefs({"launch_at_startup": True, "minimize_to_tray": True}, path=pref_path)
+            loaded = load_overlay_prefs(path=pref_path)
+            self.assertTrue(loaded["launch_at_startup"])
+            self.assertTrue(loaded["minimize_to_tray"])
+
+        # 4. DataStore.refresh_comps automatically falls back to CDN rankings mirror when direct fetch fails
+        with tempfile.TemporaryDirectory() as td:
+            store = DataStore(Path(td))
+            base_cat = DataStore().load()
+            store._publish(base_cat.pack)
+            local_cat = store.load()
+            fake_mirror = {
+                "season": local_cat.season,
+                "patch": "19.2b",
+                "academy": {
+                    **(local_cat.pack.get("academy") or {}),
+                    "source_patch": "19.2b",
+                    "updated_at": "2026-12-26T00:00:00+00:00",
+                },
+                "comps": local_cat.pack.get("comps") or [],
+                "recipes": local_cat.pack.get("recipes") or {},
+                "_mirror_url": "https://edgeone.gh-proxy.com/mock/rankings_s19.json.gz",
+            }
+            with patch("tft_assistant.academy.fetch", side_effect=OSError("simulated China TLS reset")):
+                with patch("tft_assistant.data.fetch_rankings_mirror", return_value=fake_mirror):
+                    refreshed = store.refresh_comps(local_cat)
+            self.assertEqual(refreshed.patch, "19.2b")
+            self.assertEqual(refreshed.pack.get("rankings_sync_source"), "mirror")
+
+        # 5. Parallel 4-thread Range chunk downloader assembles identical zip & SHA-256
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pkg = root / "big_patch.zip"
+            with zipfile.ZipFile(pkg, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("TDE/TDE.exe", b"P" * (2 * 1024 * 1024 + 12345))
+            good_bytes = pkg.read_bytes()
+            good_sha = compute_file_sha256(pkg)
+
+            class RangeHandler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    rng = self.headers.get("Range")
+                    if rng and rng.startswith("bytes="):
+                        s, e = rng[6:].split("-", 1)
+                        start = int(s)
+                        end = int(e) if e else len(good_bytes) - 1
+                        end = min(end, len(good_bytes) - 1)
+                        body = good_bytes[start:end + 1]
+                        self.send_response(206)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{len(good_bytes)}")
+                        self.end_headers()
+                        self.wfile.write(body)
+                    else:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Length", str(len(good_bytes)))
+                        self.end_headers()
+                        self.wfile.write(good_bytes)
+
+                def log_message(self, format, *args):
+                    pass
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                port = srv.server_address[1]
+                info = {
+                    "size": len(good_bytes),
+                    "sha256": good_sha,
+                    "download_urls": [
+                        f"http://127.0.0.1:{port}/patch1.zip",
+                        f"http://127.0.0.1:{port}/patch2.zip",
+                    ],
+                }
+                dest = root / "parallel_out.zip"
+                res = download_release_zip(info, dest, min_bytes=1024, patch_mode=True, race=True)
+                self.assertEqual(res["sha256"], good_sha)
+                self.assertEqual(dest.read_bytes(), good_bytes)
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":

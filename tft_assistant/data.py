@@ -2,6 +2,7 @@ import concurrent.futures
 from copy import deepcopy
 from datetime import datetime, timezone
 from contextvars import copy_context
+import gzip
 import json
 import re
 import sys
@@ -11,6 +12,7 @@ import uuid
 from urllib.parse import urlparse
 from pathlib import Path
 
+from . import GITHUB_REPO
 from .models import now
 from . import diagnostics as debug
 
@@ -34,6 +36,54 @@ SOURCES = {
     "unit_items": "https://api-hc.metatft.com/tft-comps-api/unit_items_processed",
     "tiers": "https://api-hc.metatft.com/tft-stat-api/augments_tiers",
 }
+
+
+def rankings_mirror_urls(season: int) -> tuple[str, ...]:
+    """Return China-accessible multi-CDN mirror URLs for daily gzipped rankings snapshots."""
+    tag = f"rankings-s{int(season)}"
+    fname = f"rankings_s{int(season)}.json.gz"
+    raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/{fname}"
+    return (
+        f"https://edgeone.gh-proxy.com/{raw_url}",
+        f"https://gh-proxy.org/{raw_url}",
+        f"https://gh-proxy.com/{raw_url}",
+        f"https://fastly.jsdelivr.net/gh/{GITHUB_REPO}@{tag}/{fname}",
+        f"https://gcore.jsdelivr.net/gh/{GITHUB_REPO}@{tag}/{fname}",
+        f"https://testingcf.jsdelivr.net/gh/{GITHUB_REPO}@{tag}/{fname}",
+        raw_url,
+    )
+
+
+def fetch_rankings_mirror(season: int, timeout: float = 6.0) -> dict | None:
+    """Concurrently race China CDN mirrors for the daily S19 rankings snapshot."""
+    urls = rankings_mirror_urls(season)
+
+    def _get(url: str) -> dict | None:
+        try:
+            req = urllib.request.Request(url, headers={**HTTP_HEADERS, "Accept": "*/*"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if getattr(resp, "status", 200) >= 400:
+                    return None
+                raw = resp.read(16 * 1024 * 1024)
+            if not raw:
+                return None
+            if raw[:2] == b"\x1f\x8b":
+                raw = gzip.decompress(raw)
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict) and int(data.get("season") or 0) == int(season) and isinstance(data.get("academy"), dict):
+                data["_mirror_url"] = url
+                return data
+        except Exception:
+            return None
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(7, len(urls))) as pool:
+        futs = [pool.submit(_get, u) for u in urls]
+        for fut in concurrent.futures.as_completed(futs):
+            res = fut.result()
+            if res is not None:
+                return res
+    return None
 
 
 def atomic_json(path: Path, value: dict) -> None:
@@ -250,11 +300,14 @@ class DataStore:
                     return self._sync(season, patch, version, auto_patch=True)
                 raise
 
-    def refresh_comps(self, catalog: Catalog) -> Catalog:
-        """Refresh public rankings without downloading static assets or calling models."""
+    def refresh_comps(self, catalog: Catalog, *, allow_mirror: bool = True) -> Catalog:
+        """Refresh public rankings (live TFT Academy/MetaTFT with automatic China CDN mirror fallback)."""
         from .academy import PatchMismatchError, fetch as fetch_academy, newer_same_season_patch
         with self._sync_lock:
             keys = ("comps", "stats", "unit_items")
+            direct_error: Exception | None = None
+            academy = None
+            refreshed, errors = {}, {}
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
                 futures = {key: executor.submit(copy_context().run, get_json, SOURCES[key]) for key in keys}
                 academy_future = executor.submit(copy_context().run, fetch_academy, catalog)
@@ -262,23 +315,55 @@ class DataStore:
                     academy = academy_future.result()
                 except PatchMismatchError as error:
                     target_patch = newer_same_season_patch(error.source_patch, catalog.patch, catalog.season)
-                    if not target_patch:
-                        raise
-                    debug.record("data.patch_upgrading", season=catalog.season,
-                                 old_patch=catalog.patch, new_patch=target_patch, source_patch=error.source_patch)
-                    target_version = latest_ddragon_version(catalog.version)
-                    try:
-                        return self._sync(catalog.season, target_patch, target_version)
-                    except Exception:
-                        if target_version != catalog.version:
-                            return self._sync(catalog.season, target_patch, catalog.version)
-                        raise
-                refreshed, errors = {}, {}
-                for key, future in futures.items():
-                    try:
-                        refreshed[key] = future.result()
-                    except Exception as error:
-                        errors[key] = error
+                    if target_patch:
+                        debug.record("data.patch_upgrading", season=catalog.season,
+                                     old_patch=catalog.patch, new_patch=target_patch, source_patch=error.source_patch)
+                        target_version = latest_ddragon_version(catalog.version)
+                        try:
+                            return self._sync(catalog.season, target_patch, target_version)
+                        except Exception:
+                            if target_version != catalog.version:
+                                return self._sync(catalog.season, target_patch, catalog.version)
+                            direct_error = error
+                    else:
+                        direct_error = error
+                except Exception as error:
+                    direct_error = error
+
+                if direct_error is None:
+                    for key, future in futures.items():
+                        try:
+                            refreshed[key] = future.result()
+                        except Exception as error:
+                            errors[key] = error
+
+            # Automatic Mainland China CDN snapshot fallback whenever direct TFT Academy fails!
+            if direct_error is not None:
+                if allow_mirror:
+                    mirror = fetch_rankings_mirror(catalog.season)
+                    if mirror and isinstance(mirror.get("academy"), dict):
+                        pack = deepcopy(catalog.pack)
+                        pack["academy"] = deepcopy(mirror["academy"])
+                        if mirror.get("patch"):
+                            pack["patch"] = str(mirror["patch"])
+                        if mirror.get("recipes"):
+                            pack["recipes"] = deepcopy(mirror["recipes"])
+                            pack["recipe_source"] = mirror.get("recipe_source") or "TFT Academy"
+                        if isinstance(mirror.get("comps"), list) and len(mirror["comps"]) >= 3:
+                            pack["comps"] = deepcopy(mirror["comps"])
+                        if isinstance(mirror.get("statistics_metadata"), dict):
+                            pack["statistics_metadata"] = deepcopy(mirror["statistics_metadata"])
+                        if isinstance(mirror.get("raw"), dict):
+                            pack.setdefault("raw", {}).update(deepcopy(mirror["raw"]))
+                        pack["rankings_sync_source"] = "mirror"
+                        pack.setdefault("warnings", {}).pop("academy", None)
+                        pack.setdefault("warnings", {}).pop("statistics", None)
+                        pack["fetched_at"] = now()
+                        debug.record("data.rankings_mirror_fallback_ok", season=catalog.season,
+                                     mirror_url=mirror.get("_mirror_url"), direct_error=str(direct_error))
+                        return self._publish(pack)
+                raise direct_error
+
             pack = deepcopy(catalog.pack)
             try:
                 if errors:
@@ -296,7 +381,6 @@ class DataStore:
             except Exception as error:
                 if not academy:
                     raise
-                # Failed supplementary statistics cannot overwrite a valid old snapshot.
                 for key in ("raw", "comps", "statistics_metadata"):
                     if key in catalog.pack:
                         pack[key] = deepcopy(catalog.pack[key])
@@ -304,7 +388,7 @@ class DataStore:
                 debug.record("data.statistics_retained", error=str(error))
             if academy:
                 previous = catalog.pack.get("academy", {}).get("updated_at")
-                if previous and (not academy.get("updated_at") or academy["updated_at"] < previous):
+                if previous and academy.get("updated_at") and academy["updated_at"] < previous:
                     raise ValueError("TFT Academy 源更新时间倒退，保留原参考")
                 pack["academy"] = academy
                 if academy.get("recipes"):
@@ -314,6 +398,7 @@ class DataStore:
                 pack.setdefault("sources", {})["academy"] = academy["sources"]
                 pack.setdefault("warnings", {}).pop("academy", None)
                 pack["statistics_scope"] = "阵容、配装及评级以 TFT Academy 为基准；MetaTFT 终局统计单独保留，不混作指南胜率"
+                pack["rankings_sync_source"] = "direct"
             pack["fetched_at"] = now()
             return self._publish(pack)
 

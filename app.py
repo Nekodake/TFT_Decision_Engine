@@ -29,7 +29,7 @@ def _run_smoke_test() -> int:
     qapp.setStyleSheet(APP_QSS)
     win = QtApp(start_hotkeys=False)
     qapp.processEvents()
-    win.close()
+    win.force_quit() if hasattr(win, "force_quit") else win.close()
     qapp.processEvents()
     print(f"TDE_SMOKE_OK season=S{catalog.season} patch={catalog.patch} data={DATA}")
     return 0
@@ -39,10 +39,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--resume", type=Path)
     parser.add_argument("--auto-capture", action="store_true")
+    parser.add_argument("--minimized", action="store_true", help="Start silently minimized to system tray")
     parser.add_argument("--smoke-test", action="store_true")
     args = parser.parse_args()
     configure(DATA / "logs")
     if args.smoke_test:
         raise SystemExit(_run_smoke_test())
     from tft_assistant.ui import main
-    main(resume=args.resume, auto_capture=args.auto_capture)
+    main(resume=args.resume, auto_capture=args.auto_capture, start_minimized=args.minimized)
