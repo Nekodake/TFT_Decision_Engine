@@ -1,28 +1,28 @@
 {
-  "version": "1.4.6",
-  "tag": "v1.4.6",
-  "name": "云顶决策助手 TDE v1.4.6",
+  "version": "1.4.7",
+  "tag": "v1.4.7",
+  "name": "云顶决策助手 TDE v1.4.7",
   "published_at": "2026-12-26",
-  "size": 152321394,
-  "sha256": "ad61e3381c3e17c54d362dea4da18d33e04b35a3d47abd116d84f52359bbdb4c",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.6",
+  "size": 152335686,
+  "sha256": "58062253a5c24f75bea19ffcbfc0f8a87ccf82adfbfb19c1bad0df8f4e602421",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.7",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.6/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.7/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "f6e472ed31d59067",
-    "size": 9119569,
-    "sha256": "f1de9fc752875ff991dfb4142a83af355a9c5a2eec8f28251303f8e0c930efde",
+    "size": 9133206,
+    "sha256": "b459f42e3825731aa67e01ef7e888692411e7d22fd442d9039e579a22c288685",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.6/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.7/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.7/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.7/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.7/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.7/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 增量更新彻底告别公共反代 429 与卡死：发版 CI 自动将 ~8.7 MB 增量补丁同步至独立孤儿标签，由 Fastly / Cloudflare / Gcore / jsDelivr 四线商业全球 CDN 并发测速直连下发（v1.4.4 / v1.4.5 已安装用户点击一键更新即可直接享受秒下，无需重下完整包）；同时清理失效公共代理节点并将低速卡死切换时间从 10 秒缩短至 5 秒。\n2. 悬浮窗拖动全面提速至 120Hz 跟手体验：新增固定详情页极轻量纯位移方法 reposition_for（拖动时零布局重排、零 Win32 抖动），主悬浮窗与右键装备合成气泡统一启用 8ms 高刷鼠标合帧节流与屏幕边界缓存，并在拖动期间暂缓后台卡片重建，松手瞬间精确落位并补刷。\n3. 全面修复台服繁中商店 OCR 与词库匹配（衷心感谢社区贡献者 @Qinruiy 的台服实测与样本报告）：统一过滤全角句点「．」、直角引号「」与顿号「、」，新增「犽凝 / 犽宿」生僻字 OCR 纠错（狂凝/冴凝/牙凝 等）与台服商店双形态「阿卡莉」识别；补齐「「四四」如意」「「三」之軍團」「升級！」「一、二、五！」精确匹配，并对台服重名海克斯「複製」「能力值大補包」接入银/金/彩回合品阶自动消歧。"
+  "notes": "1. 自动更新引擎全面提速并根治卡死 0.0 MB：移除已失效的 ghproxy.net 公共代理节点，切换为腾讯云 EdgeOne（edgeone.gh-proxy.com）等实测国内直连高速节点；新增 4 线程 HTTP Range 分片并发下载（≥ 2 MB 增量包与整包自动并发提速并内置 SHA-256 校验与单线程自动降级），收紧超时与低速秒切阈值（7s 连接超时 / 100 KB/s 慢速切换 / 0 字节失败零重试秒切）；更新弹窗同步升级为「夸克网盘秒下」+「百度网盘」一键直达双按钮。\n2. 新增「开机自动启动（静默进托盘）」与「关闭主窗口时最小化到系统托盘」开关：基于 Windows 当前用户注册表（HKCU\\...\\Run）免管理员权限无 UAC 静默自启，支持右下角托盘图标单击/双击唤起、悬停快捷菜单与彻底退出，同时升级单实例防多开检测以支持直接从托盘唤醒已隐藏的主窗口。\n3. 彻底修复国内直连海外数据源导致的「更新失败」与 S19 小版本热修（如 19.2b / 19.2c）版本校验误拒：放行同主版本号热修补丁并支持单边成功容错；新增 7 线国内 CDN 榜单高速镜像回退（自动拉取约 125 KB 压缩快照 rankings_s19.json.gz），配合 GitHub Actions 每次发版与每日北京时间 00:10 自动同步至独立孤儿标签 rankings-s19，无代理网络也可稳定更新最新阵容榜单。"
 }
