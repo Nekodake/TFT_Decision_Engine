@@ -1,24 +1,28 @@
 {
-  "version": "1.4.5",
-  "tag": "v1.4.5",
-  "name": "云顶决策助手 TDE v1.4.5",
+  "version": "1.4.6",
+  "tag": "v1.4.6",
+  "name": "云顶决策助手 TDE v1.4.6",
   "published_at": "2026-12-26",
-  "size": 152314153,
-  "sha256": "a89d4e0bd9b3f0d0a101e0576e0ad77c4b561757e8801b6c943426e00963b1ae",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.5",
+  "size": 152321394,
+  "sha256": "ad61e3381c3e17c54d362dea4da18d33e04b35a3d47abd116d84f52359bbdb4c",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.6",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.5/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.6/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "f6e472ed31d59067",
-    "size": 9114226,
-    "sha256": "61645a7cddf02d0eff65ac88904d9f154cec02566080a51eb22a6497ab90e2f1",
+    "size": 9119569,
+    "sha256": "f1de9fc752875ff991dfb4142a83af355a9c5a2eec8f28251303f8e0c930efde",
     "download_urls": [
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.5/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.6/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 缓存 Win32 窗口置顶与防截屏亲和性状态（configure_overlay_win32 / show_overlay_noactivate），杜绝 Win10 刷新悬浮窗、详情弹窗或商店高亮时反复剥离重建 WS_EX_LAYERED 分层表面引发的闪烁。\n2. 商店高亮条拆分几何与亮卡槽位更新：D 牌/买牌仅亮卡变化时执行纯轻量重绘，不再重复重置窗口位置与 Win32 样式。\n3. 新增扫描遮挡区智能检测与 280ms 前台失焦防抖：旧版 Win10/驱动不支持防截屏隐藏时，默认右上角悬浮窗全程免隐藏零闪烁；同时免疫输入法候选框、WeGame 悬浮球与 TDE 自家菜单瞬时抢焦引起的闪灭闪现。\n4. 设置页新增「悬浮窗防闪烁兼容模式（实底无透明分层）」一键开关：关闭每像素透明分层渲染并禁用扫描隐藏，彻底兜底部分老显卡驱动 / MPO 多平面叠加导致的持续闪烁（请同时确保游戏画面设置为无边框模式）。"
+  "notes": "1. 增量更新彻底告别公共反代 429 与卡死：发版 CI 自动将 ~8.7 MB 增量补丁同步至独立孤儿标签，由 Fastly / Cloudflare / Gcore / jsDelivr 四线商业全球 CDN 并发测速直连下发（v1.4.4 / v1.4.5 已安装用户点击一键更新即可直接享受秒下，无需重下完整包）；同时清理失效公共代理节点并将低速卡死切换时间从 10 秒缩短至 5 秒。\n2. 悬浮窗拖动全面提速至 120Hz 跟手体验：新增固定详情页极轻量纯位移方法 reposition_for（拖动时零布局重排、零 Win32 抖动），主悬浮窗与右键装备合成气泡统一启用 8ms 高刷鼠标合帧节流与屏幕边界缓存，并在拖动期间暂缓后台卡片重建，松手瞬间精确落位并补刷。\n3. 全面修复台服繁中商店 OCR 与词库匹配（衷心感谢社区贡献者 @Qinruiy 的台服实测与样本报告）：统一过滤全角句点「．」、直角引号「」与顿号「、」，新增「犽凝 / 犽宿」生僻字 OCR 纠错（狂凝/冴凝/牙凝 等）与台服商店双形态「阿卡莉」识别；补齐「「四四」如意」「「三」之軍團」「升級！」「一、二、五！」精确匹配，并对台服重名海克斯「複製」「能力值大補包」接入银/金/彩回合品阶自动消歧。"
 }
