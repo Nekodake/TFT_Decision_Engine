@@ -1,24 +1,24 @@
 {
-  "version": "1.4.4",
-  "tag": "v1.4.4",
-  "name": "云顶决策助手 TDE v1.4.4",
+  "version": "1.4.5",
+  "tag": "v1.4.5",
+  "name": "云顶决策助手 TDE v1.4.5",
   "published_at": "2026-12-26",
-  "size": 152310712,
-  "sha256": "8d8e2669b618381e81582b9a4c3774cad5e15d4a1d874760b59ee789ac062416",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.4",
+  "size": 152314153,
+  "sha256": "a89d4e0bd9b3f0d0a101e0576e0ad77c4b561757e8801b6c943426e00963b1ae",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.5",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.4/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.5/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "f6e472ed31d59067",
-    "size": 9109448,
-    "sha256": "885ef80aef9d815f660eef4831ac1e62d9b8ba206bd44cfe7e5a858aaeb02952",
+    "size": 9114226,
+    "sha256": "61645a7cddf02d0eff65ac88904d9f154cec02566080a51eb22a6497ab90e2f1",
     "download_urls": [
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.4/TDE_Patch.zip"
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.5/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 彻底解决新版本发布后因 jsDelivr @main 缓存滞后导致增量包 runtime_hash 缺失或 SHA-256 错配、进而被迫回退重下 152 MB 完整便携包的问题。\n2. 更新器新增从 GitHub Release 正文隐形指纹标记与随版上传的不可变附件 release_manifest.json 直接解析 runtime_hash，并优先保护 GitHub Release API 权威 asset SHA-256。\n3. 国内更新清单镜像优先采用零缓存代理直读 raw.githubusercontent.com，并在 CI 发版后自动刷新 jsDelivr 全球节点缓存，确保老版本与新版本均可稳定秒走 ~9 MB 增量补丁。"
+  "notes": "1. 缓存 Win32 窗口置顶与防截屏亲和性状态（configure_overlay_win32 / show_overlay_noactivate），杜绝 Win10 刷新悬浮窗、详情弹窗或商店高亮时反复剥离重建 WS_EX_LAYERED 分层表面引发的闪烁。\n2. 商店高亮条拆分几何与亮卡槽位更新：D 牌/买牌仅亮卡变化时执行纯轻量重绘，不再重复重置窗口位置与 Win32 样式。\n3. 新增扫描遮挡区智能检测与 280ms 前台失焦防抖：旧版 Win10/驱动不支持防截屏隐藏时，默认右上角悬浮窗全程免隐藏零闪烁；同时免疫输入法候选框、WeGame 悬浮球与 TDE 自家菜单瞬时抢焦引起的闪灭闪现。\n4. 设置页新增「悬浮窗防闪烁兼容模式（实底无透明分层）」一键开关：关闭每像素透明分层渲染并禁用扫描隐藏，彻底兜底部分老显卡驱动 / MPO 多平面叠加导致的持续闪烁（请同时确保游戏画面设置为无边框模式）。"
 }
