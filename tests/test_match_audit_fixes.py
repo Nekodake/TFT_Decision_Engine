@@ -2492,6 +2492,101 @@ class MatchAuditRegressionTests(unittest.TestCase):
         self.assertEqual(len(hides), 1)
         app.processEvents()
 
+    def test_overlay_drag_coalescing_lightweight_reposition_and_deferred_update(self):
+        import os
+        from unittest.mock import patch
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.qt_ui.overlay import QtAdviceOverlay
+
+        app = QApplication.instance() or QApplication([])
+        ov = QtAdviceOverlay(lambda: None)
+        try:
+            ov.move(100, 100)
+            ov.show()
+            ov.detail_pinned = True
+            ov.detail_popup.visible = True
+            ov.detail_popup.pinned = True
+            ov.detail_popup.resize(404, 300)
+            ov.detail_popup.move(530, 100)
+            app.processEvents()
+
+            header_local = ov.header_widget.geometry().center()
+            press_global = ov.mapToGlobal(header_local)
+            press_ev = QMouseEvent(
+                QEvent.Type.MouseButtonPress,
+                QPointF(header_local),
+                QPointF(press_global),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            ov.mousePressEvent(press_ev)
+            self.assertTrue(ov._dragging)
+
+            # High-polling-rate burst (20 rapid moves inside <1ms) must coalesce moves
+            # AND use lightweight reposition_for (NEVER detail_popup.show_for!)
+            move_calls = []
+            orig_move = ov.move
+            def _tracked_move(*args, **kwargs):
+                move_calls.append(args)
+                return orig_move(*args, **kwargs)
+
+            reposition_calls = []
+            orig_repos = ov.detail_popup.reposition_for
+            def _tracked_repos(*args, **kwargs):
+                reposition_calls.append(1)
+                return orig_repos(*args, **kwargs)
+
+            with patch.object(ov, "move", side_effect=_tracked_move), \
+                 patch.object(ov.detail_popup, "show_for", side_effect=AssertionError("show_for must not run while dragging")), \
+                 patch.object(ov.detail_popup, "reposition_for", side_effect=_tracked_repos):
+                for step in range(1, 21):
+                    g = QPointF(press_global.x() + step * 5, press_global.y() + step * 3)
+                    mv = QMouseEvent(
+                        QEvent.Type.MouseMove,
+                        QPointF(header_local),
+                        g,
+                        Qt.MouseButton.NoButton,
+                        Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.NoModifier,
+                    )
+                    ov.mouseMoveEvent(mv)
+
+                # Must coalesce rapid burst instead of firing 20 synchronous moves
+                self.assertLessEqual(len(move_calls), 3)
+                self.assertGreaterEqual(len(reposition_calls), 1)
+
+                # Background update_structured arriving mid-drag is deferred, not rebuilt mid-drag
+                deferred_payload = {"mode": "idle", "signature": ("drag-deferred",), "items": []}
+                ov.update_structured(deferred_payload, True, self.catalog)
+                self.assertIsNotNone(ov._deferred_structured)
+                self.assertNotEqual(ov.structured_signature, ("drag-deferred",))
+
+                # Mouse release flushes final exact position and replays deferred update
+                rel_g = QPointF(press_global.x() + 100, press_global.y() + 60)
+                rel = QMouseEvent(
+                    QEvent.Type.MouseButtonRelease,
+                    QPointF(header_local),
+                    rel_g,
+                    Qt.MouseButton.LeftButton,
+                    Qt.MouseButton.NoButton,
+                    Qt.KeyboardModifier.NoModifier,
+                )
+                with patch.object(ov, "_save_prefs"):
+                    ov.mouseReleaseEvent(rel)
+
+            self.assertFalse(ov._dragging)
+            self.assertEqual((ov.x(), ov.y()), (200, 160))
+            self.assertIsNone(ov._deferred_structured)
+            self.assertEqual(ov.structured_signature, ("drag-deferred",))
+        finally:
+            ov.close_overlay()
+            ov.deleteLater()
+            app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

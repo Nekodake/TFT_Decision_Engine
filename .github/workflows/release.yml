@@ -83,6 +83,51 @@ jobs:
         run: |
           python scripts/package_release.py --write-manifest
 
+      - name: Publish TDE_Patch.zip to orphan CDN tag (patch-<tag>) for jsDelivr 4-line acceleration
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          if (-not (Test-Path "dist/TDE_Patch.zip")) {
+            Write-Host "No TDE_Patch.zip found; skipping orphan CDN tag push."
+            exit 0
+          }
+          $patchSize = (Get-Item "dist/TDE_Patch.zip").Length
+          if ($patchSize -ge 19MB) {
+            Write-Host "TDE_Patch.zip ($patchSize bytes) >= 19 MB jsDelivr limit; skipping orphan CDN tag push."
+            exit 0
+          }
+          $patchTag = "patch-$tag"
+          $tmpRepo = Join-Path $env:TEMP "tde_patch_cdn_$tag"
+          if (Test-Path $tmpRepo) { Remove-Item -Recurse -Force $tmpRepo }
+          New-Item -ItemType Directory -Path $tmpRepo | Out-Null
+          Copy-Item "dist/TDE_Patch.zip" (Join-Path $tmpRepo "TDE_Patch.zip") -Force
+          Push-Location $tmpRepo
+          git init -b patch-cdn
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add TDE_Patch.zip
+          git commit -m "chore(cdn): publish $patchTag incremental patch"
+          git tag -f $patchTag
+          git remote add origin "https://x-access-token:${env:GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git push --force origin "refs/tags/$patchTag:refs/tags/$patchTag"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push orphan patch tag $patchTag" }
+          Pop-Location
+          Remove-Item -Recurse -Force $tmpRepo -ErrorAction SilentlyContinue
+          Write-Host "Published orphan CDN tag: $patchTag ($patchSize bytes)"
+          # Pre-warm Fastly & jsDelivr edge cache so the very first user gets an instant CDN HIT
+          foreach ($cdnHost in @("fastly.jsdelivr.net", "cdn.jsdelivr.net")) {
+            try {
+              $warmUrl = "https://$cdnHost/gh/${{ github.repository }}@$patchTag/TDE_Patch.zip"
+              Invoke-WebRequest -Method Head -Uri $warmUrl -TimeoutSec 15 | Out-Null
+              Write-Host "Pre-warmed CDN: $warmUrl"
+            } catch {
+              Write-Host "Pre-warm $cdnHost skipped: $_"
+            }
+          }
+
       - name: Upload TDE_Win64_Portable.zip & TDE_Patch.zip to GitHub Release
         shell: pwsh
         env:

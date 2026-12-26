@@ -287,5 +287,104 @@ class AugmentAutoRecommendTests(unittest.TestCase):
             self.assertIsNotNone(comp["best"])
 
 
+class TaiwanOcrAndGlossaryTests(unittest.TestCase):
+    @unittest.skipUnless((DATA / "current.json").exists(), "requires local current S19 data pack")
+    def test_tw_shop_ocr_aliases_and_punctuation(self):
+        from tft_assistant.board_scanner import _resolve_shop_champion
+        catalog = DataStore().load()
+        for variant in ("犽凝", "狂凝", "冴凝", "牙凝"):
+            with self.subTest(variant=variant):
+                self.assertEqual(_resolve_shop_champion(variant, catalog), "DA_Yone19")
+        for variant in ("犽宿", "狂宿", "冴宿", "牙宿"):
+            with self.subTest(variant=variant):
+                self.assertEqual(_resolve_shop_champion(variant, catalog), "DA_Yasuo19")
+        for variant in ("睿娜妲·格萊斯克", "睿娜妲．格萊斯克", "睿娜妲格萊斯克", "睿娜妲·格莱斯克"):
+            with self.subTest(variant=variant):
+                self.assertEqual(_resolve_shop_champion(variant, catalog), "DA_RenataGlasc19")
+        self.assertEqual(_resolve_shop_champion("阿卡莉", catalog), "DA_AkaliKDA19")
+        self.assertEqual(_resolve_shop_champion("阿卡丽", catalog), "DA_AkaliKDA19")
+
+    @unittest.skipUnless((DATA / "current.json").exists(), "requires local current S19 data pack")
+    def test_tw_full_glossary_roundtrip_and_homonym_disambiguation(self):
+        import json
+        from tft_assistant.board_scanner import (
+            _reconcile_augment_round_tiers,
+            _resolve_augment_ocr_detailed,
+            _resolve_shop_champion,
+        )
+        from tft_assistant.data import ASSETS
+
+        catalog = DataStore().load()
+        tw_names = json.loads((ASSETS / "zh_TW.json").read_text(encoding="utf-8"))["names"]
+
+        # 1. Champions (all 94 resolve cleanly via shop resolver; dual-form Akali shares one shop title)
+        for cid, vals in tw_names["champions"].items():
+            if cid not in catalog.entities["champions"]:
+                continue
+            first = vals[0]
+            got = _resolve_shop_champion(first, catalog)
+            if cid in ("DA_AkaliKDA19", "DA_Akali_TrueDamage19"):
+                self.assertIn(got, ("DA_AkaliKDA19", "DA_Akali_TrueDamage19"))
+            else:
+                self.assertEqual(got, cid, f"champion TW roundtrip failed for {cid} ({first})")
+
+        # 2. Items & traits (100% exact roundtrip)
+        for kind in ("items", "traits"):
+            for eid, vals in tw_names[kind].items():
+                if eid not in catalog.entities[kind]:
+                    continue
+                self.assertEqual(catalog.resolve(vals[0], kind), eid, f"{kind} TW roundtrip failed for {eid} ({vals[0]})")
+
+        # 3. Augments (all 346 resolve without returning None; unique TW titles map 1-to-1)
+        by_tw_first: dict[str, set[str]] = {}
+        for aid, vals in tw_names["augments"].items():
+            if aid in catalog.entities["augments"]:
+                by_tw_first.setdefault(vals[0], set()).add(aid)
+
+        for aid, vals in tw_names["augments"].items():
+            if aid not in catalog.entities["augments"]:
+                continue
+            first = vals[0]
+            got, quality = _resolve_augment_ocr_detailed(first, 0.99, catalog)
+            self.assertIsNotNone(got, f"augment TW OCR returned None for {aid} ({first})")
+            self.assertIn(got, by_tw_first[first], f"augment TW OCR mismatch for {aid} ({first}) -> {got}")
+            if len(by_tw_first[first]) == 1:
+                self.assertEqual(got, aid)
+                self.assertGreaterEqual(quality, 2)
+
+        # 4. Simplified CN exclamation mark distinction stays intact
+        self.assertEqual(_resolve_augment_ocr_detailed("成吨的属性", 0.99, catalog)[0], "DA_TonsOfStatsI")
+        self.assertEqual(_resolve_augment_ocr_detailed("成吨的属性！", 0.99, catalog)[0], "DA_TonsOfStatsII")
+
+        # 5. Riot zh_TW exact homonyms disambiguate cleanly via unanimous round tier (Gold vs Prismatic)
+        gold_ids = [aid for aid in catalog.entities["augments"] if aid not in ("DA_Replication", "DA_TonsOfStatsI") and catalog.pack.get("tiers", {}).get(aid) and _resolve_augment_ocr_detailed(catalog.name(aid), 0.99, catalog)[0] == aid]
+        from tft_assistant.board_scanner import _infer_augment_category
+        gold_peers = [a for a in gold_ids if _infer_augment_category(catalog, a) == 2][:2]
+        pris_peers = [a for a in gold_ids if _infer_augment_category(catalog, a) == 3][:2]
+        self.assertEqual(len(gold_peers), 2)
+        self.assertEqual(len(pris_peers), 2)
+
+        for tw_title, gold_expected, pris_expected in (
+            ("複製", "DA_Replication", "DA_Cloning"),
+            ("能力值大補包", "DA_TonsOfStatsI", "DA_TonsOfStatsII"),
+        ):
+            base_id, _ = _resolve_augment_ocr_detailed(tw_title, 0.99, catalog)
+            gold_choices = {
+                1: {"id": base_id, "name": catalog.name(base_id)},
+                2: {"id": gold_peers[0], "name": catalog.name(gold_peers[0])},
+                3: {"id": gold_peers[1], "name": catalog.name(gold_peers[1])},
+            }
+            _reconcile_augment_round_tiers(gold_choices, catalog)
+            self.assertEqual(gold_choices[1]["id"], gold_expected)
+
+            pris_choices = {
+                1: {"id": base_id, "name": catalog.name(base_id)},
+                2: {"id": pris_peers[0], "name": catalog.name(pris_peers[0])},
+                3: {"id": pris_peers[1], "name": catalog.name(pris_peers[1])},
+            }
+            _reconcile_augment_round_tiers(pris_choices, catalog)
+            self.assertEqual(pris_choices[1]["id"], pris_expected)
+
+
 if __name__ == "__main__":
     unittest.main()

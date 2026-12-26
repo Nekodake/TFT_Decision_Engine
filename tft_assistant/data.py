@@ -70,7 +70,7 @@ def get_recipes(season: int) -> list[list[str]]:
 
 
 def normalized(text: str) -> str:
-    return re.sub(r"[\s·•()（）【】\[\]：:，,\-_]", "", text).casefold()
+    return re.sub(r"[\s·•．.。、「」()（）【】\[\]：:，,\-_]", "", text).casefold()
 
 
 def api_alias(identifier: str, season: int) -> str:
@@ -152,6 +152,23 @@ class Catalog:
         if not found:
             found = self._aliases[kind].get(api_alias(text, self.season), set())
         return next(iter(found)) if len(found) == 1 else None
+
+    def resolve_candidates(self, text: str, kind: str) -> list[str]:
+        """Return all exact/alias catalog IDs matching text (preserves homonym groups for disambiguation)."""
+        exact = self.resolve(text, kind)
+        if exact:
+            return [exact]
+        if not text or kind not in self._aliases:
+            return []
+        found = self._aliases[kind].get(normalized(text), set())
+        if not found:
+            from .i18n import to_simplified
+            simp = to_simplified(text)
+            if simp != text:
+                found = self._aliases[kind].get(normalized(simp), set())
+        if not found:
+            found = self._aliases[kind].get(api_alias(text, self.season), set())
+        return sorted(found)
 
     def name(self, identifier: str) -> str:
         if isinstance(identifier, str) and identifier.startswith("SYNTH_GOLD_"):

@@ -31,8 +31,10 @@ RAW_MANIFEST_URL = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/latest
 # jsDelivr @main's 12h stale cache, then fall back to jsDelivr CDN and direct raw.
 MANIFEST_URLS = (
     f"https://gh-proxy.com/{RAW_MANIFEST_URL}",
-    f"https://ghfast.top/{RAW_MANIFEST_URL}",
+    f"https://gh-proxy.org/{RAW_MANIFEST_URL}",
     f"https://fastly.jsdelivr.net/gh/{GITHUB_REPO}@main/latest_release.json",
+    f"https://testingcf.jsdelivr.net/gh/{GITHUB_REPO}@main/latest_release.json",
+    f"https://gcore.jsdelivr.net/gh/{GITHUB_REPO}@main/latest_release.json",
     f"https://cdn.jsdelivr.net/gh/{GITHUB_REPO}@main/latest_release.json",
     RAW_MANIFEST_URL,
 )
@@ -40,9 +42,9 @@ MANIFEST_URLS = (
 # Acceleration proxies for github.com release assets (ALWAYS verified via SHA-256 + zip integrity!)
 GITHUB_PROXY_PREFIXES = (
     ("国内加速节点 1", "https://gh-proxy.com/"),
-    ("国内加速节点 2", "https://ghfast.top/"),
-    ("国内加速节点 3", "https://ghproxy.net/"),
-    ("国内加速节点 4", "https://gh.ddlc.top/"),
+    ("国内加速节点 2", "https://gh-proxy.org/"),
+    ("国内加速节点 3", "https://hk.gh-proxy.com/"),
+    ("国内加速节点 4", "https://ghproxy.net/"),
 )
 
 # Subdirectories inside <install_dir>/data that hold user-authored state and must NEVER be overwritten.
@@ -371,6 +373,19 @@ def fetch_latest_release_info(
     return chosen
 
 
+def _direct_source_label(url: str) -> str:
+    low = url.lower()
+    if "fastly.jsdelivr.net/" in low:
+        return "高速 CDN (Fastly)"
+    if "testingcf.jsdelivr.net/" in low:
+        return "高速 CDN (Cloudflare)"
+    if "gcore.jsdelivr.net/" in low:
+        return "高速 CDN (Gcore)"
+    if "cdn.jsdelivr.net/" in low:
+        return "高速 CDN (jsDelivr)"
+    return "直连高速源"
+
+
 def build_download_candidates(info: dict) -> list[tuple[str, str]]:
     """Build ordered (source_label, url) candidates including China mirror fallbacks."""
     raw_urls = [str(u).strip() for u in (info.get("download_urls") or []) if isinstance(u, str) and u.strip()]
@@ -390,7 +405,7 @@ def build_download_candidates(info: dict) -> list[tuple[str, str]]:
             for plabel, prefix in GITHUB_PROXY_PREFIXES:
                 _add(proxied_gh, plabel, f"{prefix}{u}")
         elif u.startswith(("http://", "https://")):
-            _add(direct_non_gh, "直连高速源", u)
+            _add(direct_non_gh, _direct_source_label(u), u)
 
     return direct_non_gh + direct_gh + proxied_gh
 
@@ -474,7 +489,7 @@ def rank_download_candidates(
         return list(candidates)
     fast: list[tuple[float, int, str, str]] = []
     rest: list[tuple[int, str, str]] = []
-    with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+    with ThreadPoolExecutor(max_workers=min(10, len(candidates))) as pool:
         fut_map = {
             pool.submit(_probe_download_candidate, lbl, u, timeout=probe_timeout, probe_bytes=probe_bytes): (idx, lbl, u)
             for idx, (lbl, u) in enumerate(candidates)
@@ -558,12 +573,12 @@ def download_release_zip(
     *,
     progress_cb=None,
     cancel_event=None,
-    timeout: float = 20.0,
+    timeout: float = 12.0,
     min_bytes: int = DEFAULT_MIN_ZIP_BYTES,
     patch_mode: bool = False,
     race: bool = True,
     min_speed_bps: float = DEFAULT_MIN_SPEED_BPS,
-    slow_check_after: float = 10.0,
+    slow_check_after: float = 5.0,
     max_resume_retries: int = 3,
 ) -> dict:
     """Download & verify portable or patch zip with concurrent node racing, HTTP Range resume & low-speed failover."""

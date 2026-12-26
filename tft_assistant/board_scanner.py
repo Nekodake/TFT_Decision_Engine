@@ -274,6 +274,33 @@ _AUG_OCR_ALIASES: dict[str, str] = {
     "掷骰犭王人": "DA_Renegade19_HighRolling",
 }
 
+# Known RapidOCR character confusions for Traditional Chinese shop names containing rare CJK glyphs
+# absent from RapidOCR's default zh_CN dictionary (e.g. '犽' -> '狂'/'冴'/'牙').
+_SHOP_OCR_ALIASES: dict[str, str] = {
+    "狂凝": "DA_Yone19",
+    "冴凝": "DA_Yone19",
+    "牙凝": "DA_Yone19",
+    "狂宿": "DA_Yasuo19",
+    "冴宿": "DA_Yasuo19",
+    "牙宿": "DA_Yasuo19",
+}
+
+
+def _canonical_homonym_id(candidates: list[str], catalog) -> str:
+    """Choose a stable canonical ID when official Riot zh_TW/zh_CN names collide (e.g. '複製', '盲盒')."""
+    def _sort_key(aid: str) -> tuple[int, int, str]:
+        cat_val = _infer_augment_category(catalog, aid)
+        tier_rank = int(cat_val) if cat_val in (1, 2, 3) else 9
+        return (len(aid), tier_rank, aid)
+    return min(candidates, key=_sort_key)
+
+
+def _compact_aug_exact(text: str) -> str:
+    """Compact an augment title for exact comparison while preserving tier/suffix markers ('！'/'+'/'II'/'III')."""
+    s = str(text or "").strip().translate(_AUG_ROMAN_MAP)
+    s = re.sub(r"[\s·•．.。、「」()（）【】\[\]：:，,\-_丶灬]+", "", s)
+    return s.casefold()
+
 
 def _normalize_mars_text(text: str) -> str:
     """Normalize stylized/Mars-text augment titles (e.g. '丶掷骰犭王人灬' -> '掷骰狂人')."""
@@ -329,24 +356,42 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
             return alias_id, 3
 
     # 1. Exact title match preserving '！'/'+'/'II'/'III' (distinguishes 成吨的属性！ vs 成吨的属性, 星界赐福 III vs 星界赐福)
+    # Checks both official zh_CN primary names and bundled Riot zh_TW names.
+    from .i18n import tw_entity_aliases
+    tw_aug_map = tw_entity_aliases("augments")
     for cand_txt in exact_candidates:
-        compact_cand = re.sub(r"\s+", "", cand_txt).casefold()
-        for key, entry in aug_entities.items():
-            ename = str(entry.get("name") or "").strip().translate(_AUG_ROMAN_MAP)
-            if not ename:
-                continue
-            compact_e = re.sub(r"\s+", "", ename).casefold()
-            if compact_e == compact_cand or re.sub(r"\s+", "", _normalize_mars_text(ename)).casefold() == compact_cand:
-                return key, 3
-
-    # 2. Standard normalized catalog resolution
-    for cand_txt in exact_candidates:
-        cleaned = re.sub(r"^[!！+]+|[!！]+$", "", cand_txt).strip()
-        if not cleaned:
+        compact_cand = _compact_aug_exact(cand_txt)
+        if not compact_cand:
             continue
-        identifier = catalog.resolve(cleaned, "augments")
-        if identifier:
-            return identifier, 2
+        exact_hits: list[str] = []
+        for key, entry in aug_entities.items():
+            names_to_check = [str(entry.get("name") or "")]
+            names_to_check.extend(tw_aug_map.get(key) or ())
+            matched = False
+            for ename in names_to_check:
+                if not ename:
+                    continue
+                if _compact_aug_exact(ename) == compact_cand or _compact_aug_exact(_normalize_mars_text(ename)) == compact_cand:
+                    matched = True
+                    break
+            if matched:
+                exact_hits.append(key)
+        if len(exact_hits) == 1:
+            return exact_hits[0], 3
+        if len(exact_hits) > 1:
+            return _canonical_homonym_id(exact_hits, catalog), 2
+
+    # 2. Standard normalized catalog resolution (try preserving '！' first, then stripped)
+    for cand_txt in exact_candidates:
+        for probe in (cand_txt, re.sub(r"^[!！+]+|[!！]+$", "", cand_txt).strip()):
+            if not probe:
+                continue
+            identifier = catalog.resolve(probe, "augments")
+            if identifier:
+                return identifier, 2
+            cands = catalog.resolve_candidates(probe, "augments") if hasattr(catalog, "resolve_candidates") else []
+            if len(cands) > 1:
+                return _canonical_homonym_id(cands, catalog), 2
 
     # 3. Safe fuzzy fallback
     cleaned = re.sub(r"^[\s·•●○.,:;|!！?？\[\]()（）「」【】\-—_]+|[\s·•●○.,:;|!！?？\[\]()（）「」【】\-—_]+$", "", exact_candidates[-1])
@@ -406,9 +451,11 @@ def _infer_augment_category(catalog, aid, aug_entities=None):
 
 
 def _reconcile_augment_round_tiers(raw_choices, catalog):
-    """Ensure multi-tier augment siblings (I/II/III) match the unanimous Silver/Gold/Prismatic tier of the other cards."""
+    """Ensure multi-tier augment siblings (I/II/III) and TW homonyms match the unanimous Silver/Gold/Prismatic tier."""
+    from .i18n import tw_entity_aliases
     ids = [raw_choices.get(i, {}).get("id") for i in (1, 2, 3)]
     aug_entities = catalog.entities.get("augments") or {}
+    tw_aug_map = tw_entity_aliases("augments")
     cats = {}
     for slot, aid in enumerate(ids, 1):
         cat_val = _infer_augment_category(catalog, aid, aug_entities)
@@ -424,12 +471,18 @@ def _reconcile_augment_round_tiers(raw_choices, catalog):
         if not aid or cats.get(slot) == majority_cat:
             continue
         base_name = re.sub(r"\s*(?:III|II|I|Ⅲ|Ⅱ|Ⅰ)\s*$", "", str(catalog.name(aid) or "")).strip()
-        if not base_name:
-            continue
-        # Look for a sibling with the exact same base name whose official/inferred tier category matches the round
+        aid_tw_keys = {normalized(v) for v in (tw_aug_map.get(aid) or ()) if v}
+        # Look for a sibling sharing either the same CN base name or an exact zh_TW homonym name
+        # whose official/inferred tier category matches the unanimous round tier.
         for cand_id, entry in aug_entities.items():
+            if cand_id == aid:
+                continue
             cand_base = re.sub(r"\s*(?:III|II|I|Ⅲ|Ⅱ|Ⅰ)\s*$", "", str(entry.get("name") or "")).strip()
-            if cand_base != base_name or cand_id == aid:
+            same_cn_base = bool(base_name and cand_base == base_name)
+            same_tw_homonym = bool(
+                aid_tw_keys and any(normalized(v) in aid_tw_keys for v in (tw_aug_map.get(cand_id) or ()) if v)
+            )
+            if not (same_cn_base or same_tw_homonym):
                 continue
             if _infer_augment_category(catalog, cand_id, aug_entities) == majority_cat:
                 raw_choices[slot]["id"] = cand_id
@@ -452,34 +505,45 @@ _TRAD_TO_SIMP = str.maketrans(
 def _resolve_shop_champion(text, catalog):
     if not text:
         return None
+    raw_stripped = re.sub(r"^[\s.．·。•…,:;：；，！、\-_~'|0-9]+|[\s.．·。•…,:;：；，！、\-_~'|0-9]+$", "", str(text).strip())
+    champs = catalog.entities.get("champions") or {}
+    if raw_stripped in _SHOP_OCR_ALIASES and _SHOP_OCR_ALIASES[raw_stripped] in champs:
+        return _SHOP_OCR_ALIASES[raw_stripped]
     cleaned = str(text).translate(_TRAD_TO_SIMP).strip()
     hit = catalog.resolve(cleaned, "champions")
     if hit:
         return hit
-    stripped = re.sub(r"[\s.·。•…,:;：；，！、\-_~'|0-9]+$", "", cleaned)
-    stripped = re.sub(r"^[\s.·。•…,:;：；，！、\-_~'|0-9]+", "", stripped)
+    stripped = re.sub(r"[\s.．·。•…,:;：；，！、\-_~'|0-9]+$", "", cleaned)
+    stripped = re.sub(r"^[\s.．·。•…,:;：；，！、\-_~'|0-9]+", "", stripped)
     if not stripped:
         return None
+    if stripped in _SHOP_OCR_ALIASES and _SHOP_OCR_ALIASES[stripped] in champs:
+        return _SHOP_OCR_ALIASES[stripped]
     hit = catalog.resolve(stripped, "champions")
     if hit:
         return hit
-    # S19 dual-form Akali shares one shop card name ("阿卡丽") across K/DA & True Damage forms.
-    if stripped == "阿卡丽":
-        champs = catalog.entities.get("champions") or {}
+    # S19 dual-form Akali shares one shop card name ("阿卡丽" in zh_CN, "阿卡莉" in zh_TW).
+    if stripped in ("阿卡丽", "阿卡莉"):
         if "DA_AkaliKDA19" in champs:
             return "DA_AkaliKDA19"
         if "DA_Akali_TrueDamage19" in champs:
             return "DA_Akali_TrueDamage19"
-    # Safe unique 1-char OCR substitution fallback for 3+ CJK champion names (e.g. '玛尔孔哈' -> '玛尔扎哈', '贾壳斯' -> '贾克斯').
-    if len(stripped) >= 3 and all("\u4e00" <= ch <= "\u9fff" for ch in stripped):
-        champs = catalog.entities.get("champions") or {}
-        matches = []
+    # Safe unique 1-char OCR substitution fallback for 3+ CJK champion names (zh_CN & zh_TW).
+    compact_cjk = re.sub(r"[·•．.\s]+", "", stripped)
+    if len(compact_cjk) >= 3 and all("\u4e00" <= ch <= "\u9fff" for ch in compact_cjk):
+        from .i18n import tw_entity_aliases
+        tw_champs = tw_entity_aliases("champions")
+        matches = set()
         for cid, info in champs.items():
-            cname = str((info or {}).get("name") or "").strip()
-            if len(cname) == len(stripped) and sum(a != b for a, b in zip(stripped, cname)) == 1:
-                matches.append(cid)
+            cand_names = [str((info or {}).get("name") or "").strip()]
+            cand_names.extend(tw_champs.get(cid) or ())
+            for cname in cand_names:
+                c_compact = re.sub(r"[·•．.\s]+", "", str(cname).translate(_TRAD_TO_SIMP).strip())
+                if len(c_compact) == len(compact_cjk) and sum(a != b for a, b in zip(compact_cjk, c_compact)) == 1:
+                    matches.add(cid)
+                    break
         if len(matches) == 1:
-            return matches[0]
+            return next(iter(matches))
     return None
 
 

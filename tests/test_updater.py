@@ -553,6 +553,33 @@ class UpdaterTests(unittest.TestCase):
         # Authoritative GitHub Release asset digest must NOT be overwritten
         self.assertEqual(info["patch"]["sha256"], patch_sha)
 
+    def test_four_line_cdn_candidates_prioritized_before_github_and_proxies(self):
+        info = {
+            "download_urls": [
+                "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.6/TDE_Patch.zip",
+                "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
+                "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
+                "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
+                "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.6/TDE_Patch.zip",
+            ]
+        }
+        cands = build_download_candidates(info)
+        labels = [lbl for lbl, _ in cands]
+        self.assertEqual(
+            labels[:5],
+            [
+                "高速 CDN (Fastly)",
+                "高速 CDN (Cloudflare)",
+                "高速 CDN (Gcore)",
+                "高速 CDN (jsDelivr)",
+                "GitHub 官方源",
+            ],
+        )
+        # Dead/throttled mirrors must be absent from fallback proxy prefixes
+        all_urls = " ".join(u for _, u in cands)
+        self.assertNotIn("ghfast.top", all_urls)
+        self.assertNotIn("gh.ddlc.top", all_urls)
+
 
 if __name__ == "__main__":
     unittest.main()

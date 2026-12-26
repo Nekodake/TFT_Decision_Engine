@@ -1,9 +1,10 @@
 """Custom antialiased QPainter widgets for Scheme B (曜石毛玻璃)."""
 import hashlib
 import math
+import time
 
 from PIL import Image, ImageEnhance, ImageOps
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QImage, QLinearGradient, QPainter, QPainterPath,
     QPen, QPixmap, QPolygonF,
@@ -163,6 +164,11 @@ class PinnedRecipeTooltip(QWidget):
         self._anchor_widget = None
         self._anchor_html = None
         self._drag_offset = None
+        self._pending_drag_pos = None
+        self._last_drag_move_ts = 0.0
+        self._drag_timer = QTimer(self)
+        self._drag_timer.setSingleShot(True)
+        self._drag_timer.timeout.connect(self._flush_drag_move)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -240,6 +246,15 @@ class PinnedRecipeTooltip(QWidget):
         if self.isVisible():
             self.hide()
 
+    def _flush_drag_move(self):
+        pos = self._pending_drag_pos
+        if pos is None:
+            return
+        self._pending_drag_pos = None
+        self._last_drag_move_ts = time.perf_counter()
+        if self.x() != pos.x() or self.y() != pos.y():
+            self.move(pos.x(), pos.y())
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.RightButton:
             self.hide_pinned()
@@ -247,6 +262,8 @@ class PinnedRecipeTooltip(QWidget):
             return
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._pending_drag_pos = None
+            self._last_drag_move_ts = 0.0
             event.accept()
             return
         super().mousePressEvent(event)
@@ -254,13 +271,20 @@ class PinnedRecipeTooltip(QWidget):
     def mouseMoveEvent(self, event):
         if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
             pos = event.globalPosition().toPoint() - self._drag_offset
-            self.move(max(0, pos.x()), max(0, pos.y()))
+            self._pending_drag_pos = QPoint(max(0, pos.x()), max(0, pos.y()))
+            if (time.perf_counter() - self._last_drag_move_ts) >= 0.008:
+                self._drag_timer.stop()
+                self._flush_drag_move()
+            elif not self._drag_timer.isActive():
+                self._drag_timer.start(8)
             event.accept()
             return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self._drag_offset is not None:
+            self._drag_timer.stop()
+            self._flush_drag_move()
             self._drag_offset = None
             event.accept()
             return

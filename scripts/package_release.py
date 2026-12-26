@@ -177,6 +177,20 @@ def main() -> int:
                     pass
         if not notes:
             notes = str(existing.get("notes") or "")
+        patch_download_urls = []
+        # Files under 19 MB are mirrored by CI onto an immutable orphan tag `patch-<tag>`
+        # so Fastly / Cloudflare / Gcore / jsDelivr CDNs serve incremental updates directly in China.
+        if patch_size < 19 * 1024 * 1024:
+            patch_tag = f"patch-{tag}"
+            patch_download_urls.extend([
+                f"https://fastly.jsdelivr.net/gh/{GITHUB_REPO}@{patch_tag}/{PATCH_ASSET_NAME}",
+                f"https://testingcf.jsdelivr.net/gh/{GITHUB_REPO}@{patch_tag}/{PATCH_ASSET_NAME}",
+                f"https://gcore.jsdelivr.net/gh/{GITHUB_REPO}@{patch_tag}/{PATCH_ASSET_NAME}",
+                f"https://cdn.jsdelivr.net/gh/{GITHUB_REPO}@{patch_tag}/{PATCH_ASSET_NAME}",
+            ])
+        patch_download_urls.append(
+            f"https://github.com/{GITHUB_REPO}/releases/download/{tag}/{PATCH_ASSET_NAME}"
+        )
         manifest = {
             "version": APP_VERSION,
             "tag": tag,
@@ -195,9 +209,7 @@ def main() -> int:
                 "runtime_hash": runtime_hash,
                 "size": patch_size,
                 "sha256": patch_sha,
-                "download_urls": [
-                    f"https://github.com/{GITHUB_REPO}/releases/download/{tag}/{PATCH_ASSET_NAME}",
-                ],
+                "download_urls": patch_download_urls,
             },
             "notes": notes,
         }

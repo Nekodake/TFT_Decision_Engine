@@ -1,4 +1,5 @@
 """Scheme B Frosted Glass in-game overlay and non-activating hover/pinned detail popup."""
+import time
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
@@ -844,29 +845,38 @@ class QtDetailPopup(QWidget):
             if self.height() != ph or self.width() != pw:
                 self.resize(pw, ph)
 
-            ox, oy, ow = overlay_window.x(), overlay_window.y(), overlay_window.width()
-            # Always prefer opening to the RIGHT of the overlay so expanding never covers the center chessboard.
-            if ox + ow + 10 + pw <= sr.right() - 8:
-                x = ox + ow + 10
-            elif ox - pw - 10 >= sr.left() + 8:
-                x = ox - pw - 10
-            else:
-                x = max(sr.left() + 8, min(ox + ow + 10, sr.right() - pw - 8))
-            if not pinned and anchor_widget is not None:
-                try:
-                    ay = anchor_widget.mapToGlobal(QPoint(0, 0)).y()
-                except RuntimeError:
-                    ay = oy
-            else:
-                ay = oy
-            y = max(sr.top() + 8, min(ay, sr.bottom() - ph - 8))
-            if self.x() != x or self.y() != y:
-                self.move(x, y)
+            self.reposition_for(overlay_window, screen_rect=sr, anchor_widget=anchor_widget, pinned=pinned)
         finally:
             if needs_rebuild:
                 self.setUpdatesEnabled(True)
         show_overlay_noactivate(self)
         self.visible = True
+
+    def reposition_for(self, overlay_window, *, screen_rect=None, anchor_widget=None, pinned=None):
+        """Lightweight coordinate-only move used while dragging (skips layout/icon/Win32 churn)."""
+        if overlay_window is None:
+            return
+        sr = screen_rect if screen_rect is not None else _screen_rect_for(overlay_window)
+        pw, ph = self.width(), self.height()
+        ox, oy, ow = overlay_window.x(), overlay_window.y(), overlay_window.width()
+        is_pinned = self.pinned if pinned is None else bool(pinned)
+        # Always prefer opening to the RIGHT of the overlay so expanding never covers the center chessboard.
+        if ox + ow + 10 + pw <= sr.right() - 8:
+            x = ox + ow + 10
+        elif ox - pw - 10 >= sr.left() + 8:
+            x = ox - pw - 10
+        else:
+            x = max(sr.left() + 8, min(ox + ow + 10, sr.right() - pw - 8))
+        if not is_pinned and anchor_widget is not None:
+            try:
+                ay = anchor_widget.mapToGlobal(QPoint(0, 0)).y()
+            except RuntimeError:
+                ay = oy
+        else:
+            ay = oy
+        y = max(sr.top() + 8, min(ay, sr.bottom() - ph - 8))
+        if self.x() != x or self.y() != y:
+            self.move(x, y)
 
     def hide_popup(self):
         if self.visible or self.isVisible():
@@ -938,6 +948,14 @@ class QtAdviceOverlay(QWidget):
         self._active_detail = None
         self._hovered_card = None
         self._drag_offset = None
+        self._dragging = False
+        self._drag_screen_rect = None
+        self._pending_drag_pos = None
+        self._last_drag_move_ts = 0.0
+        self._deferred_structured = None
+        self._drag_timer = QTimer(self)
+        self._drag_timer.setSingleShot(True)
+        self._drag_timer.timeout.connect(self._flush_drag_move)
         self._compact_comp_id = None
         self._compact_origin = None
         self._compact_was_pinned = False
@@ -1161,7 +1179,7 @@ class QtAdviceOverlay(QWidget):
         self._apply_collapse_layout()
         self._save_prefs()
         if self.detail_pinned and self.detail_popup.visible and self._active_detail:
-            self.detail_popup.show_for(None, self, self._active_detail, self._catalog, pinned=True)
+            self.detail_popup.reposition_for(self, pinned=True)
 
     def set_opacity(self, opacity):
         self.opacity = round(min(1.0, max(0.65, float(opacity))), 2)
@@ -1170,35 +1188,77 @@ class QtAdviceOverlay(QWidget):
             self.detail_popup.setWindowOpacity(self.opacity)
         self._save_prefs()
 
+    def _flush_drag_move(self):
+        pos = self._pending_drag_pos
+        if pos is None:
+            return
+        self._pending_drag_pos = None
+        self._last_drag_move_ts = time.perf_counter()
+        if self.x() != pos.x() or self.y() != pos.y():
+            self.move(pos.x(), pos.y())
+        if self.detail_pinned and self.detail_popup.visible:
+            self.detail_popup.reposition_for(self, screen_rect=self._drag_screen_rect, pinned=True)
+
     def mousePressEvent(self, event):
         header = self.compact_header if self._compact_comp_id is not None else self.header_widget
         if event.button() == Qt.MouseButton.LeftButton and header.rect().contains(header.mapFromGlobal(event.globalPosition().toPoint())):
             if not self.detail_pinned:
                 self._hide_popup_now()
-            self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            else:
+                self._hover_timer.stop()
+            gpos = event.globalPosition().toPoint()
+            self._drag_offset = gpos - self.frameGeometry().topLeft()
+            self._dragging = True
+            self._pending_drag_pos = None
+            self._last_drag_move_ts = 0.0
+            self._drag_screen_rect = (
+                _compact_screen_rect_for(self, gpos)
+                if self._compact_comp_id is not None
+                else _screen_rect_for(self)
+            )
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
-            pos = event.globalPosition().toPoint() - self._drag_offset
+            gpos = event.globalPosition().toPoint()
+            pos = gpos - self._drag_offset
             if self._compact_comp_id is not None:
-                sr = _compact_screen_rect_for(self, event.globalPosition().toPoint())
-                self.move(max(sr.left(), min(pos.x(), sr.right() - self.width() + 1)),
-                          max(sr.top(), min(pos.y(), sr.bottom() - self.height() + 1)))
+                sr = self._drag_screen_rect
+                if sr is None or not sr.contains(gpos):
+                    sr = _compact_screen_rect_for(self, gpos)
+                    self._drag_screen_rect = sr
+                target = QPoint(
+                    max(sr.left(), min(pos.x(), sr.right() - self.width() + 1)),
+                    max(sr.top(), min(pos.y(), sr.bottom() - self.height() + 1)),
+                )
             else:
-                self.move(max(0, pos.x()), max(0, pos.y()))
-            if self.detail_pinned and self.detail_popup.visible and self._active_detail:
-                self.detail_popup.show_for(None, self, self._active_detail, self._catalog, pinned=True)
+                if self._drag_screen_rect is None or not self._drag_screen_rect.contains(gpos):
+                    self._drag_screen_rect = _screen_rect_for(self)
+                target = QPoint(max(0, pos.x()), max(0, pos.y()))
+            self._pending_drag_pos = target
+            if (time.perf_counter() - self._last_drag_move_ts) >= 0.008:
+                self._drag_timer.stop()
+                self._flush_drag_move()
+            elif not self._drag_timer.isActive():
+                self._drag_timer.start(8)
             event.accept()
             return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self._drag_offset is not None:
+            self._drag_timer.stop()
+            self._flush_drag_move()
             self._drag_offset = None
+            self._dragging = False
+            self._drag_screen_rect = None
             self._save_prefs()
+            deferred = self._deferred_structured
+            self._deferred_structured = None
+            if deferred is not None:
+                self.update_structured(*deferred)
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -2178,6 +2238,9 @@ class QtAdviceOverlay(QWidget):
         return payload.get("default_detail")
 
     def update_structured(self, payload, show, catalog=None):
+        if self._dragging:
+            self._deferred_structured = (payload, show, catalog)
+            return
         self._catalog = catalog
         previous_payload = self._last_payload or {}
         self._last_payload = payload
