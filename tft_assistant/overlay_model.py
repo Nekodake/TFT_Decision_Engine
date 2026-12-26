@@ -45,6 +45,7 @@ DEFAULT_OVERLAY_PREFS = {
     "show_slam_hint": True,
     "show_pacing_hint": True,
     "recording_mode": False,
+    "overlay_compat_mode": False,
     "welcome_seen": False,
 }
 _BOOL_PREF_KEYS = (
@@ -66,6 +67,7 @@ _BOOL_PREF_KEYS = (
     "show_slam_hint",
     "show_pacing_hint",
     "recording_mode",
+    "overlay_compat_mode",
     "welcome_seen",
 )
 

@@ -236,17 +236,19 @@ class QtShopHighlightOverlay(QWidget):
             (s.get("slot"), s.get("id"), bool(s.get("priority")), s.get("style") or "", s.get("tag") or "")
             for s in slots
         )
-        changed = (not self.visible) or (not self.isVisible()) or (geom != self._last_geom) or (slots_sig != self._last_slots_sig)
+        geom_changed = (not self.visible) or (not self.isVisible()) or (geom != self._last_geom)
+        slots_changed = slots_sig != self._last_slots_sig
 
-        if changed:
+        if geom_changed or slots_changed:
             self.slots = list(slots)
             self._last_geom = geom
             self._last_slots_sig = slots_sig
-            self.setGeometry(lx, ly, lw, lh)
-            show_overlay_noactivate(self)
-            _set_window_physical_rect(self, strip_x, strip_y, strip_w, strip_h)
-            _make_click_through(self)
-            self.visible = True
+            if geom_changed:
+                self.setGeometry(lx, ly, lw, lh)
+                show_overlay_noactivate(self)
+                _set_window_physical_rect(self, strip_x, strip_y, strip_w, strip_h)
+                _make_click_through(self)
+                self.visible = True
             self.update()
             debug.record("shop_highlight.shown", slots=[s.get("name") or s.get("id") for s in slots],
                          styles=[s.get("style") or ("priority" if s.get("priority") else "core") for s in slots],

@@ -391,7 +391,10 @@ def apply_overlay_capture_visibility(widget, allow_capture: bool | None = None) 
         return False
     allow = _OVERLAY_ALLOW_CAPTURE if allow_capture is None else bool(allow_capture)
     try:
-        excluded = _set_overlay_affinity(widget, wintypes.HWND(int(widget.winId())), allow)
+        hwnd_int = int(widget.winId())
+        excluded = _set_overlay_affinity(widget, wintypes.HWND(hwnd_int), allow)
+        widget._win32_configured_hwnd = hwnd_int
+        widget._win32_applied_allow_capture = allow
     except Exception:
         excluded = False
     if hasattr(widget, "excluded_from_capture"):
@@ -399,10 +402,17 @@ def apply_overlay_capture_visibility(widget, allow_capture: bool | None = None) 
     return excluded
 
 
-def configure_overlay_win32(widget):
-    """Configure an overlay QWidget with NOACTIVATE, TOOLWINDOW, owner detach, and capture affinity."""
+def configure_overlay_win32(widget, *, force_affinity: bool = False):
+    """Configure an overlay QWidget with NOACTIVATE, TOOLWINDOW, owner detach, and cached capture affinity."""
     try:
         hwnd = int(widget.winId())
+        allow = _OVERLAY_ALLOW_CAPTURE
+        if (
+            not force_affinity
+            and getattr(widget, "_win32_configured_hwnd", None) == hwnd
+            and getattr(widget, "_win32_applied_allow_capture", None) == allow
+        ):
+            return hwnd, bool(getattr(widget, "excluded_from_capture", False))
         user = ctypes.windll.user32
         get_ptr = user.GetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user.GetWindowLongW
         set_ptr = user.SetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user.SetWindowLongW
@@ -415,25 +425,30 @@ def configure_overlay_win32(widget):
         set_ptr(wintypes.HWND(hwnd), -20, ex_style)
         # Detach owner so minimizing main window never hides this overlay.
         set_ptr(wintypes.HWND(hwnd), -8, 0)
-        return hwnd, _set_overlay_affinity(widget, wintypes.HWND(hwnd), _OVERLAY_ALLOW_CAPTURE)
+        excluded = _set_overlay_affinity(widget, wintypes.HWND(hwnd), allow)
+        widget._win32_configured_hwnd = hwnd
+        widget._win32_applied_allow_capture = allow
+        return hwnd, excluded
     except Exception:
         return 0, False
 
 
 def show_overlay_noactivate(widget):
-    """Display a WA_TranslucentBackground overlay topmost via Qt + Win32 without stealing focus."""
-    if not widget.isVisible():
+    """Display an overlay topmost via Qt + Win32 without stealing focus or redundant layered resets."""
+    was_visible = bool(widget.isVisible())
+    if not was_visible:
         widget.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         widget.show()
     try:
         hwnd, excluded = configure_overlay_win32(widget)
         if hasattr(widget, "excluded_from_capture"):
             widget.excluded_from_capture = excluded
-        user = ctypes.windll.user32
-        user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
-                                      ctypes.c_int, ctypes.c_int, wintypes.UINT]
-        # HWND_TOPMOST (-1), SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
-        user.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
+        if not was_visible and hwnd:
+            user = ctypes.windll.user32
+            user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                          ctypes.c_int, ctypes.c_int, wintypes.UINT]
+            # HWND_TOPMOST (-1), SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
+            user.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0040)
     except Exception:
         pass
     QWidget.update(widget)

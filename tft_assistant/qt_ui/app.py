@@ -181,9 +181,12 @@ class QtApp(QMainWindow):
         self.shop_highlight_enabled = prefs["shop_highlight"]
         self.shop_sound_enabled = prefs["shop_sound"]
         self.recording_mode = bool(prefs.get("recording_mode", False))
+        self.overlay_compat_mode = bool(prefs.get("overlay_compat_mode", False))
         set_overlay_allow_capture(self.recording_mode)
         self.overlay_enabled = True
         self.overlay_manual_show = False
+        self._last_game_active_ts = 0.0
+        self._capture_hidden_overlay = False
         self.auto_board_scan = bool(prefs.get("auto_board_scan", True))
         self.hotkey_config = load_hotkey_config()
         self._start_hotkeys = start_hotkeys
@@ -596,6 +599,7 @@ class QtApp(QMainWindow):
             on_add_augment=self.open_manual_augment_picker,
             on_toggle_unit_star=self.toggle_manual_unit_star,
             on_pick_worth_wait_unit=self.set_worth_wait_unit,
+            compat_mode=self.overlay_compat_mode,
         )
 
     def set_catalog(self, catalog):
@@ -808,6 +812,39 @@ class QtApp(QMainWindow):
             self.set_status("已关闭「录屏演示模式」：悬浮窗已恢复防截屏隐藏（WDA_EXCLUDEFROMCAPTURE）。")
         debug.record("overlay.recording_mode_changed", enabled=self.recording_mode)
 
+    def set_overlay_compat_mode(self, enabled):
+        val = bool(enabled)
+        changed = (val != self.overlay_compat_mode)
+        self.overlay_compat_mode = val
+        self.overlay_prefs["overlay_compat_mode"] = val
+        self._persist_overlay_flags()
+        if changed and self.overlay is not None:
+            was_visible = bool(self.overlay.visible)
+            was_pinned = bool(self.overlay.detail_pinned)
+            was_collapsed = bool(self.overlay.collapsed)
+            old_compact_id = getattr(self.overlay, "_compact_comp_id", None)
+            old_compact_short = bool(getattr(self.overlay, "_compact_short", False))
+            old_pos = self.overlay.pos()
+            old_overlay = self.overlay
+            old_overlay.close_overlay()
+            old_overlay.deleteLater()
+            self.overlay = self._create_overlay()
+            self.overlay.collapsed = was_collapsed
+            self.overlay.collapse_btn.setText("▾" if was_collapsed else "—")
+            self.overlay.move(old_pos)
+            self.overlay.detail_pinned = was_pinned
+            self.overlay._sync_pin_button()
+            if old_compact_id:
+                self.overlay._compact_comp_id = old_compact_id
+                self.overlay._compact_short = old_compact_short
+            if was_visible:
+                self.update_overlay()
+        if self.overlay_compat_mode:
+            self.set_status("已开启「悬浮窗防闪烁兼容模式」：关闭每像素透明分层并禁用扫描隐藏，专治老显卡/MPO 持续闪烁。")
+        else:
+            self.set_status("已关闭「悬浮窗防闪烁兼容模式」：恢复圆角毛玻璃透明悬浮窗。")
+        debug.record("overlay.compat_mode_changed", enabled=self.overlay_compat_mode)
+
     def set_overlay_pref(self, key, enabled):
         val = bool(enabled)
         if key == "shop_highlight":
@@ -821,6 +858,9 @@ class QtApp(QMainWindow):
             return
         if key == "recording_mode":
             self.set_recording_mode(val)
+            return
+        if key == "overlay_compat_mode":
+            self.set_overlay_compat_mode(val)
             return
         self.overlay_prefs[key] = val
         self._last_shop_fingerprint = None
@@ -836,6 +876,7 @@ class QtApp(QMainWindow):
         self.shop_highlight_enabled = bool(DEFAULT_OVERLAY_PREFS["shop_highlight"])
         self.shop_sound_enabled = bool(DEFAULT_OVERLAY_PREFS["shop_sound"])
         self.set_recording_mode(bool(DEFAULT_OVERLAY_PREFS["recording_mode"]))
+        self.set_overlay_compat_mode(bool(DEFAULT_OVERLAY_PREFS["overlay_compat_mode"]))
         self.auto_board_scan_changed(bool(DEFAULT_OVERLAY_PREFS["auto_board_scan"]))
         self._last_shop_fingerprint = None
         self._persist_overlay_flags()
@@ -1832,6 +1873,61 @@ class QtApp(QMainWindow):
                     debug.record("match.window_hwnd_changed", old_hwnd=self._last_game_hwnd, new_hwnd=hwnd)
         self._last_game_hwnd = hwnd
 
+    def _overlay_overlaps_scan_zones(self, target, trigger="auto") -> bool:
+        """Return True only if our visible overlay physically covers critical TFT scan strips."""
+        if not self.overlay or not self.overlay.visible or target is None or not getattr(target, "handle", None):
+            return False
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user = ctypes.windll.user32
+            g_rect = wintypes.RECT()
+            o_rect = wintypes.RECT()
+            pt = wintypes.POINT(0, 0)
+            if not user.GetClientRect(wintypes.HWND(int(target.handle)), ctypes.byref(g_rect)):
+                return False
+            if not user.ClientToScreen(wintypes.HWND(int(target.handle)), ctypes.byref(pt)):
+                return False
+            if not user.GetWindowRect(wintypes.HWND(int(self.overlay.winId())), ctypes.byref(o_rect)):
+                return False
+            gw, gh = max(1, int(g_rect.right)), max(1, int(g_rect.bottom))
+            ox0 = (o_rect.left - pt.x) / gw
+            oy0 = (o_rect.top - pt.y) / gh
+            ox1 = (o_rect.right - pt.x) / gw
+            oy1 = (o_rect.bottom - pt.y) / gh
+            if ox1 <= 0.0 or oy1 <= 0.0 or ox0 >= 1.0 or oy0 >= 1.0:
+                return False
+            zones = [
+                (0.00, 0.06, 0.16, 0.84),  # left traits, item bench, augment pedestals
+                (0.30, 0.00, 0.70, 0.055),  # top-center stage/level/gold HUD
+                (0.15, 0.78, 0.85, 1.00),  # bottom shop & armory cards
+            ]
+            if self._should_scan_augments(trigger):
+                zones.append((0.19, 0.28, 0.81, 0.73))  # center 3 augment cards
+            for zx0, zy0, zx1, zy1 in zones:
+                if ox0 < zx1 and ox1 > zx0 and oy0 < zy1 and oy1 > zy0:
+                    return True
+            return False
+        except Exception:
+            return False
+
+    def _is_own_overlay_popup_foreground(self) -> bool:
+        """Keep overlay steady when a transient QMenu/tooltip of our own process holds foreground."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+            fg = capture.foreground_handle()
+            if not fg:
+                return False
+            # Explicitly allow hiding when the user switches to TDE's main control window.
+            if int(fg) == int(self.winId()):
+                return False
+            pid = wintypes.DWORD(0)
+            ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(int(fg)), ctypes.byref(pid))
+            return int(pid.value) == os.getpid()
+        except Exception:
+            return False
+
     def _capture_board_visible(self, target, catalog, trigger, restore=False):
         if self.closed or self.board_scan_busy:
             return
@@ -1845,8 +1941,15 @@ class QtApp(QMainWindow):
             if trigger != "auto":
                 self.set_status("请先切到《云顶之弈》游戏窗口再点击刷新或按快捷键扫描。")
             return
-        if (not self.recording_mode
-                and self.overlay and getattr(self.overlay, "excluded_from_capture", False) is not True):
+        should_hide_for_scan = (
+            not self.recording_mode
+            and not self.overlay_compat_mode
+            and self.overlay is not None
+            and getattr(self.overlay, "excluded_from_capture", False) is not True
+            and self._overlay_overlaps_scan_zones(target, trigger=trigger)
+        )
+        self._capture_hidden_overlay = bool(should_hide_for_scan)
+        if should_hide_for_scan:
             self.overlay.hide_overlay()
         if trigger not in ("hotkey", "overlay"):
             self.quick_lookup_overlay.hide()
@@ -1855,12 +1958,14 @@ class QtApp(QMainWindow):
             image = capture.capture(target, foreground_only=True)
         except Exception as err:
             self.capture_inflight = False
+            self._capture_hidden_overlay = False
             if restore:
                 self.showNormal()
             if trigger != "auto":
                 self.set_status("采集失败：" + str(err))
             return
         self.capture_inflight = False
+        self._capture_hidden_overlay = False
         self._start_board_scan(image, catalog, restore=restore, trigger=trigger)
 
     def _should_scan_augments(self, trigger):
@@ -2380,15 +2485,21 @@ class QtApp(QMainWindow):
             return
         index = self.window_picker.currentIndex()
         win_obj = self.windows[index] if 0 <= index < len(self.windows) else None
-        active = bool(win_obj and capture.is_foreground(win_obj))
-        if active and self.overlay_manual_show:
+        raw_active = bool(win_obj and capture.is_foreground(win_obj))
+        now_ts = time.monotonic()
+        if raw_active:
+            self._last_game_active_ts = now_ts
+            active = True
+        elif self.overlay.visible and self._last_game_active_ts > 0.0:
+            # 280ms focus-loss grace period + own-process popup immunity prevents
+            # single-frame blink when IME / WeGame / toast / QMenu briefly grabs focus.
+            active = (now_ts - self._last_game_active_ts) < 0.28 or self._is_own_overlay_popup_foreground()
+        else:
+            active = False
+        if raw_active and self.overlay_manual_show:
             # Once the game window is in the foreground, hand visibility back to automatic tracking.
             self.overlay_manual_show = False
-        hiding_for_capture = (
-            self.capture_inflight
-            and (not self.recording_mode)
-            and getattr(self.overlay, "excluded_from_capture", False) is not True
-        )
+        hiding_for_capture = bool(self.capture_inflight and self._capture_hidden_overlay)
         should_show = bool((active or self.overlay_manual_show) and self.overlay_enabled and not hiding_for_capture)
         payload = self._build_board_overlay_payload()
         if payload:

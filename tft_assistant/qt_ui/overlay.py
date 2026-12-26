@@ -175,7 +175,7 @@ class QtDetailPopup(QWidget):
 
     def __init__(self, icon_cache, *, on_enter=None, on_leave=None, on_toggle_pin=None,
                  on_lock_comp=None, on_pick_augment=None, on_exclude_comp=None,
-                 on_copy_code=None, on_toggle_owned_item=None, opacity=0.94):
+                 on_copy_code=None, on_toggle_owned_item=None, opacity=0.94, compat_mode=False):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -183,7 +183,14 @@ class QtDetailPopup(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowDoesNotAcceptFocus,
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.compat_mode = bool(compat_mode)
+        if not self.compat_mode:
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        else:
+            self.setAutoFillBackground(True)
+            pal = self.palette()
+            pal.setColor(QPalette.ColorRole.Window, QColor(BG_HEX))
+            self.setPalette(pal)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -204,7 +211,12 @@ class QtDetailPopup(QWidget):
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        self.shell = GlassSurface(self, radius=14, alpha=250, border_alpha=155)
+        self.shell = GlassSurface(
+            self,
+            radius=0 if self.compat_mode else 14,
+            alpha=255 if self.compat_mode else 250,
+            border_alpha=185 if self.compat_mode else 155,
+        )
         outer.addWidget(self.shell)
         shell_lay = QVBoxLayout(self.shell)
         shell_lay.setContentsMargins(2, 4, 2, 4)
@@ -229,7 +241,8 @@ class QtDetailPopup(QWidget):
         shell_lay.addWidget(self._scroll)
 
         self.setFixedWidth(DETAIL_POPUP_WIDTH)
-        self.setWindowOpacity(opacity)
+        if not self.compat_mode:
+            self.setWindowOpacity(opacity)
         self._handle, self.excluded_from_capture = configure_overlay_win32(self)
 
     def enterEvent(self, event):
@@ -871,7 +884,7 @@ class QtAdviceOverlay(QWidget):
                  on_toggle_owned_item=None, on_adjust_stage1_bought=None,
                  on_switch_auto_augment=None, on_dismiss_pending_aug=None,
                  on_add_augment=None, on_toggle_unit_star=None,
-                 on_pick_worth_wait_unit=None):
+                 on_pick_worth_wait_unit=None, compat_mode=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -879,7 +892,15 @@ class QtAdviceOverlay(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowDoesNotAcceptFocus,
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.prefs = load_overlay_prefs()
+        self.compat_mode = bool(self.prefs.get("overlay_compat_mode", False) if compat_mode is None else compat_mode)
+        if not self.compat_mode:
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        else:
+            self.setAutoFillBackground(True)
+            pal = self.palette()
+            pal.setColor(QPalette.ColorRole.Window, QColor(BG_HEX))
+            self.setPalette(pal)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -904,7 +925,6 @@ class QtAdviceOverlay(QWidget):
         self.on_dismiss_pending_aug = on_dismiss_pending_aug
         self.on_add_augment = on_add_augment
 
-        self.prefs = load_overlay_prefs()
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
         self.detail_pinned = False
@@ -928,7 +948,12 @@ class QtAdviceOverlay(QWidget):
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        self.shell = GlassSurface(self, radius=14, alpha=246, border_alpha=145)
+        self.shell = GlassSurface(
+            self,
+            radius=0 if self.compat_mode else 14,
+            alpha=255 if self.compat_mode else 246,
+            border_alpha=180 if self.compat_mode else 145,
+        )
         outer.addWidget(self.shell)
 
         self.shell_layout = QVBoxLayout(self.shell)
@@ -1067,6 +1092,7 @@ class QtAdviceOverlay(QWidget):
             on_copy_code=self.on_copy_code,
             on_toggle_owned_item=self.on_toggle_owned_item,
             opacity=self.opacity,
+            compat_mode=self.compat_mode,
         )
 
         sr = _screen_rect_for(self)
@@ -1077,9 +1103,11 @@ class QtAdviceOverlay(QWidget):
         init_y = def_y if raw_x is None or raw_y is None else max(sr.top(), min(raw_y, sr.bottom() - 120))
         self.setFixedWidth(OVERLAY_TEXT_WIDTH)
         self.move(init_x, init_y)
-        self.setWindowOpacity(self.opacity)
+        if not self.compat_mode:
+            self.setWindowOpacity(self.opacity)
         self._handle, self.excluded_from_capture = configure_overlay_win32(self)
-        debug.record("overlay.ready", backend="PySide6", excluded_from_capture=self.excluded_from_capture, opacity=self.opacity)
+        debug.record("overlay.ready", backend="PySide6", excluded_from_capture=self.excluded_from_capture,
+                     opacity=self.opacity, compat_mode=self.compat_mode)
 
     def _disarm_reset_confirm(self):
         self._reset_confirm_armed = False
@@ -1137,8 +1165,9 @@ class QtAdviceOverlay(QWidget):
 
     def set_opacity(self, opacity):
         self.opacity = round(min(1.0, max(0.65, float(opacity))), 2)
-        self.setWindowOpacity(self.opacity)
-        self.detail_popup.setWindowOpacity(self.opacity)
+        if not self.compat_mode:
+            self.setWindowOpacity(self.opacity)
+            self.detail_popup.setWindowOpacity(self.opacity)
         self._save_prefs()
 
     def mousePressEvent(self, event):

@@ -2400,6 +2400,98 @@ class MatchAuditRegressionTests(unittest.TestCase):
         self.assertEqual(QtAdviceOverlay._compact_stage_label("散件四选一 · 5-1"), "散件 5-1")
         self.assertEqual(QtAdviceOverlay._compact_stage_label("海克斯 4-2"), "海克斯 4-2")
 
+    def test_anti_flicker_affinity_cache_compat_mode_and_smart_capture_hide(self):
+        import os
+        import time
+        from unittest.mock import patch
+
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.qt_ui.overlay import QtAdviceOverlay
+        from tft_assistant.qt_ui.theme import (
+            apply_overlay_capture_visibility,
+            configure_overlay_win32,
+        )
+
+        app = QApplication.instance() or QApplication([])
+
+        # 1) configure_overlay_win32 caches (hwnd, allow_capture) to avoid repeated WS_EX_LAYERED toggles
+        class _DummyWidget:
+            def __init__(self):
+                self.excluded_from_capture = False
+
+            def winId(self):
+                return 0x556677
+
+        dummy_w = _DummyWidget()
+        with patch("tft_assistant.qt_ui.theme._set_overlay_affinity", return_value=True) as mock_aff:
+            _, ex1 = configure_overlay_win32(dummy_w)
+            _, ex2 = configure_overlay_win32(dummy_w)
+            self.assertTrue(ex1)
+            self.assertEqual(mock_aff.call_count, 1)
+            # Explicit capture visibility toggle DOES re-apply once
+            apply_overlay_capture_visibility(dummy_w, True)
+            self.assertEqual(mock_aff.call_count, 2)
+
+        # 2) Compat mode disables WA_TranslucentBackground on both overlay & detail popup
+        ov_compat = QtAdviceOverlay(lambda: None, compat_mode=True)
+        try:
+            self.assertTrue(ov_compat.compat_mode)
+            self.assertFalse(ov_compat.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+            self.assertFalse(ov_compat.detail_popup.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+        finally:
+            ov_compat.close_overlay()
+            ov_compat.deleteLater()
+
+        # 3) _capture_board_visible does NOT hide overlay when it doesn't overlap scan zones or in compat_mode
+        from tft_assistant.qt_ui.app import QtApp
+        fake_app = QtApp.__new__(QtApp)
+        fake_app.closed = False
+        fake_app.board_scan_busy = False
+        fake_app.recording_mode = False
+        fake_app.overlay_compat_mode = False
+        fake_app._capture_hidden_overlay = False
+        fake_app.capture_inflight = False
+        fake_app._last_game_hwnd = 1001
+        fake_app._pending_new_hwnd = False
+        fake_app.overlay_prefs = {"auto_new_match": True}
+        fake_app.state = type("S", (), {"target_comp": None})()
+        fake_app.owned_augments = []
+        fake_app.last_board_scan = None
+        fake_app._match_peak_stage = None
+        fake_app.quick_lookup_overlay = type("QL", (), {"hide": lambda self: None})()
+        hides = []
+        fake_app.overlay = type("OV", (), {
+            "excluded_from_capture": False,
+            "visible": True,
+            "hide_overlay": lambda self: hides.append(1),
+        })()
+        started = []
+        fake_app._start_board_scan = lambda img, cat, restore=False, trigger="auto": started.append(trigger)
+        fake_app._overlay_overlaps_scan_zones = lambda tgt, trigger="auto": False
+        fake_target = type("W", (), {"handle": 1001})()
+        with patch("tft_assistant.qt_ui.app.capture.is_foreground", return_value=True), \
+             patch("tft_assistant.qt_ui.app.capture.capture", return_value="IMG"):
+            fake_app._capture_board_visible(fake_target, self.catalog, trigger="auto", restore=False)
+        self.assertEqual(hides, [])
+        self.assertEqual(started, ["auto"])
+
+        # When overlay DOES overlap scan zones and compat_mode is False, hide_overlay is invoked
+        fake_app._overlay_overlaps_scan_zones = lambda tgt, trigger="auto": True
+        with patch("tft_assistant.qt_ui.app.capture.is_foreground", return_value=True), \
+             patch("tft_assistant.qt_ui.app.capture.capture", return_value="IMG"):
+            fake_app._capture_board_visible(fake_target, self.catalog, trigger="auto", restore=False)
+        self.assertEqual(len(hides), 1)
+
+        # When overlay_compat_mode is True, NEVER hides even if overlapping
+        fake_app.overlay_compat_mode = True
+        with patch("tft_assistant.qt_ui.app.capture.is_foreground", return_value=True), \
+             patch("tft_assistant.qt_ui.app.capture.capture", return_value="IMG"):
+            fake_app._capture_board_visible(fake_target, self.catalog, trigger="auto", restore=False)
+        self.assertEqual(len(hides), 1)
+        app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()

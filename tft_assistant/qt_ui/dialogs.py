@@ -687,6 +687,17 @@ class QtSettingsDialog(QDialog):
         rec_row.addWidget(rec_hint, 1)
         ol.addLayout(rec_row)
 
+        compat_row = QHBoxLayout()
+        compat_row.setSpacing(10)
+        self.compat_mode_toggle = PillToggle("悬浮窗防闪烁兼容模式（实底无透明分层）")
+        self.compat_mode_toggle.setChecked(bool(getattr(app_ref, "overlay_compat_mode", False)))
+        self.compat_mode_toggle.toggled.connect(lambda c: self._on_tab1_shop_toggle("overlay_compat_mode", c))
+        compat_row.addWidget(self.compat_mode_toggle)
+        compat_hint = QLabel("若游戏内切「无边框」后仍闪烁，开启此项可彻底解决")
+        compat_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        compat_row.addWidget(compat_hint, 1)
+        ol.addLayout(compat_row)
+
         sort_row = QHBoxLayout()
         sort_row.setSpacing(10)
         sort_lbl = QLabel("阵容推荐排序偏好")
@@ -819,7 +830,7 @@ class QtSettingsDialog(QDialog):
                 row = QHBoxLayout()
                 row.setSpacing(10)
                 tog = PillToggle(label)
-                tog.setChecked(bool(prefs.get(key, False if key in ("shop_sound", "recording_mode") else True)))
+                tog.setChecked(bool(prefs.get(key, False if key in ("shop_sound", "recording_mode", "overlay_compat_mode") else True)))
                 tog.toggled.connect(lambda checked, k=key: self._on_pref_toggled(k, checked))
                 self.pref_toggles[key] = tog
                 row.addWidget(tog)
@@ -868,6 +879,7 @@ class QtSettingsDialog(QDialog):
                 ("show_slam_hint", "万能抢血成装合成提示", "未锁阵时提示当前散件最百搭的通用抢血大件"),
                 ("show_pacing_hint", "锁阵节奏与升人口/D牌提示", "在锁阵专注卡片底部展示升人口节点与经济节奏建议"),
                 ("recording_mode", "录屏演示模式（允许录屏/截图捕获悬浮窗）", "开启后 OBS / 录屏软件 / 截图工具可录到悬浮窗、详情弹窗与商店高亮框"),
+                ("overlay_compat_mode", "悬浮窗防闪烁兼容模式（实底无透明分层）", "关闭每像素透明分层渲染并禁用扫描隐藏，专治部分老显卡驱动 / MPO / Win10 持续闪烁（请同时确保游戏为无边框模式）"),
             ],
         )
         tl.addStretch(1)
@@ -908,6 +920,12 @@ class QtSettingsDialog(QDialog):
             self.rec_mode_toggle.blockSignals(True)
             self.rec_mode_toggle.setChecked(rec_on)
             self.rec_mode_toggle.blockSignals(False)
+        if "overlay_compat_mode" in self.pref_toggles and hasattr(self, "compat_mode_toggle"):
+            cmp_on = bool(self.pref_toggles["overlay_compat_mode"].isChecked())
+            if self.compat_mode_toggle.isChecked() != cmp_on:
+                self.compat_mode_toggle.blockSignals(True)
+                self.compat_mode_toggle.setChecked(cmp_on)
+                self.compat_mode_toggle.blockSignals(False)
 
     def _on_tab1_shop_toggle(self, key, checked):
         tog = getattr(self, "pref_toggles", {}).get(key)
@@ -926,7 +944,7 @@ class QtSettingsDialog(QDialog):
         prefs = getattr(self.app_ref, "overlay_prefs", None) or {}
         for k, tog in self.pref_toggles.items():
             tog.blockSignals(True)
-            tog.setChecked(bool(prefs.get(k, False if k in ("shop_sound", "recording_mode") else True)))
+            tog.setChecked(bool(prefs.get(k, False if k in ("shop_sound", "recording_mode", "overlay_compat_mode") else True)))
             tog.blockSignals(False)
         self._sync_toggle_dependencies()
 
