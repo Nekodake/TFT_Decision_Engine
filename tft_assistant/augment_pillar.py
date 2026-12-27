@@ -379,15 +379,24 @@ class AugmentPillarRecognizer:
         best_base = re.sub(r"(?:PlusPlus|Plus|Gold|Prism|Silver|III|II|I)$", "", best_tmpl["id"])
         second_distinct_raw = 0.0
         second_distinct_adj = 0.0
+        # Visually near-identical silver 3D-die icons on the tiny pedestal (e.g. SlightlyMagicRoll vs ItemGrabBag)
+        # require a wider margin so 3D perspective blur never mislabels one as the other.
+        _twin_silver_dice = frozenset({"DA_SlightlyMagicRoll", "DA_ItemGrabBag"})
+        second_id = None
         for idx in order[1:12]:
-            cand_base = re.sub(r"(?:PlusPlus|Plus|Gold|Prism|Silver|III|II|I)$", "", self.templates[int(idx)]["id"])
+            cand_id = self.templates[int(idx)]["id"]
+            cand_base = re.sub(r"(?:PlusPlus|Plus|Gold|Prism|Silver|III|II|I)$", "", cand_id)
             if cand_base != best_base:
+                second_id = cand_id
                 second_distinct_raw = float(raw_sim[int(idx)])
                 second_distinct_adj = float(adjusted[int(idx)])
                 break
 
         margin = best_adj - second_distinct_adj
-        accepted = best_raw >= 0.64 and (margin >= 0.055 or best_raw >= 0.80)
+        if best_tmpl["id"] in _twin_silver_dice and (second_id in _twin_silver_dice or best_raw < 0.88):
+            accepted = best_raw >= 0.72 and margin >= 0.085
+        else:
+            accepted = best_raw >= 0.64 and (margin >= 0.055 or (best_raw >= 0.86 and margin >= 0.032))
         return {
             "status": "matched" if accepted else "unconfirmed",
             "id": best_tmpl["id"] if accepted else None,

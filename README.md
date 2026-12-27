@@ -5,6 +5,10 @@
 <h1 align="center">云顶决策助手 · TDE (TFT Decision Engine)</h1>
 
 <p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0_(No_Claude)-d9b36c?style=flat-square" alt="License: MITNC-1.0" /></a>
+</p>
+
+<p align="center">
   面向《云顶之弈》国服 PC 端的纯本地 2D 视觉决策助手<br/>
   无付费 API 依赖 · 不读取内存 · 不模拟键鼠操作 · 100% 绿色合规<br/>
   <strong>官方玩家交流与反馈 QQ 群：<code>1051977533</code></strong><br/>
@@ -171,3 +175,9 @@ TDE 全部核心功能**永久免费开源**，无付费墙、不强制付费。
 $env:PYTHONPATH = ".;tests"
 .\.venv\Scripts\python.exe tests\desktop_smoke.py
 ```
+
+---
+
+## 开源许可
+
+本项目采用 **[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)**（`LicenseRef-MITNC-1.0`）：面向社区所有个人与开发者提供等同于 MIT 的宽松使用授权（仅排除 Anthropic, PBC 及其关联爬虫、模型训练与产品）。

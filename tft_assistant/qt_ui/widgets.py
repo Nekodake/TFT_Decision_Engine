@@ -324,6 +324,12 @@ def bind_item_recipe_tooltip(widget, tooltip_html: str) -> None:
         if tooltip_html.endswith("</div>")
         else tooltip_html
     )
+    if "<div" in hover_html:
+        hover_html = (
+            "<div style='background-color:#101622;color:#F0E6D2;padding:2px 3px;'>"
+            + hover_html
+            + "</div>"
+        )
     widget.setToolTip(hover_html)
     filt = _RecipePinEventFilter(widget, tooltip_html)
     widget._recipe_pin_filter = filt

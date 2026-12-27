@@ -49,7 +49,9 @@ DEFAULT_OVERLAY_PREFS = {
     "launch_at_startup": False,
     "minimize_to_tray": False,
     "welcome_seen": False,
+    "overlay_font_scale": "normal",
 }
+_FONT_SCALE_MODES = ("normal", "large", "xlarge")
 _BOOL_PREF_KEYS = (
     "collapsed",
     "shop_highlight",
@@ -90,6 +92,9 @@ def load_overlay_prefs(path=OVERLAY_PREFS_PATH):
             for key in _BOOL_PREF_KEYS:
                 if isinstance(saved.get(key), bool):
                     prefs[key] = saved[key]
+            fs = str(saved.get("overlay_font_scale") or "").strip().lower()
+            if fs in _FONT_SCALE_MODES:
+                prefs["overlay_font_scale"] = fs
     except (OSError, ValueError, TypeError):
         pass
     return prefs
@@ -105,6 +110,8 @@ def save_overlay_prefs(prefs, path=OVERLAY_PREFS_PATH):
     }
     for key in _BOOL_PREF_KEYS:
         clean[key] = bool(prefs.get(key, DEFAULT_OVERLAY_PREFS[key]))
+    fs = str(prefs.get("overlay_font_scale", DEFAULT_OVERLAY_PREFS["overlay_font_scale"]) or "normal").strip().lower()
+    clean["overlay_font_scale"] = fs if fs in _FONT_SCALE_MODES else "normal"
     try:
         atomic_json(path, clean)
     except OSError:

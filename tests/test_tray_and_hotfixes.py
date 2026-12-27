@@ -145,6 +145,53 @@ class TrayAndHotfixTests(unittest.TestCase):
         missing = sorted({(a, ln) for a, ln in used if a not in methods and a not in assigned and a not in qt_attrs}, key=lambda x: x[1])
         self.assertEqual(missing, [], f"QtApp references undefined self attributes: {missing}")
 
+    def test_dark_tooltip_qss_and_recipe_html_wrapper(self):
+        from PySide6.QtWidgets import QLabel
+        from tft_assistant.qt_ui.theme import APP_QSS
+        from tft_assistant.qt_ui.widgets import bind_item_recipe_tooltip
+
+        self.assertIn("QToolTip", APP_QSS)
+        self.assertIn("#101622", APP_QSS)
+        lbl = QLabel()
+        bind_item_recipe_tooltip(lbl, "<div><span>无用大棒 + 无用大棒</span></div>")
+        self.assertIn("background-color:#101622", lbl.toolTip())
+
+    def test_slightly_magic_roll_ocr_and_kaisa_artifacts(self):
+        from tft_assistant.artifacts import ARTIFACT_PROFILES
+        from tft_assistant.board_scanner import _resolve_augment_ocr_detailed
+        from tft_assistant.data import DataStore
+
+        cat = DataStore().load()
+        self.assertEqual(_resolve_augment_ocr_detailed("轻量级魔法投掷", 0.95, cat)[0], "DA_SlightlyMagicRoll")
+        self.assertEqual(_resolve_augment_ocr_detailed("轻量魔法投掷", 0.95, cat)[0], "DA_SlightlyMagicRoll")
+        self.assertIn("DA_Kaisa19", ARTIFACT_PROFILES["DA_Artifact_TitanicHydra"]["champions"])
+        self.assertIn("DA_Kaisa19", ARTIFACT_PROFILES["DA_Artifact_HellfireHatchet"]["champions"])
+
+    def test_overlay_font_scale_prefs_and_non_compounding_qss_scaling(self):
+        import tempfile
+        from PySide6.QtWidgets import QLabel, QWidget
+        from tft_assistant.overlay_model import load_overlay_prefs, save_overlay_prefs
+        from tft_assistant.qt_ui.overlay import _apply_font_scale_recursive
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "overlay.json"
+            save_overlay_prefs({"overlay_font_scale": "xlarge"}, path=p)
+            self.assertEqual(load_overlay_prefs(path=p)["overlay_font_scale"], "xlarge")
+            save_overlay_prefs({"overlay_font_scale": "invalid"}, path=p)
+            self.assertEqual(load_overlay_prefs(path=p)["overlay_font_scale"], "normal")
+
+        root = QWidget()
+        child = QLabel("测试", root)
+        child.setStyleSheet("color: #FFFFFF; font-size: 10px; font-weight: 700;")
+        _apply_font_scale_recursive(root, 1.18)
+        self.assertIn("font-size: 11.8px", child.styleSheet())
+        # Applying a second scale must scale from original base (10px), never compound!
+        _apply_font_scale_recursive(root, 1.35)
+        self.assertIn("font-size: 13.5px", child.styleSheet())
+        # Resetting back to 1.0 restores exact original QSS.
+        _apply_font_scale_recursive(root, 1.0)
+        self.assertIn("font-size: 10px", child.styleSheet())
+
 
 if __name__ == "__main__":
     unittest.main()

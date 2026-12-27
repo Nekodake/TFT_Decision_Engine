@@ -205,6 +205,7 @@ class QtApp(QMainWindow):
         self.shop_sound_enabled = prefs["shop_sound"]
         self.recording_mode = bool(prefs.get("recording_mode", False))
         self.overlay_compat_mode = bool(prefs.get("overlay_compat_mode", False))
+        self.overlay_font_scale = str(prefs.get("overlay_font_scale") or "normal").strip().lower()
         self.minimize_to_tray = bool(prefs.get("minimize_to_tray", False))
         self.launch_at_startup = bool(prefs.get("launch_at_startup", False) or is_autostart_enabled())
         self.overlay_prefs["launch_at_startup"] = self.launch_at_startup
@@ -836,7 +837,21 @@ class QtApp(QMainWindow):
         prefs["shop_sound"] = self.shop_sound_enabled
         prefs["auto_board_scan"] = self.auto_board_scan
         prefs["recording_mode"] = self.recording_mode
+        prefs["overlay_font_scale"] = self.overlay_font_scale
         self.overlay_prefs = save_overlay_prefs(prefs)
+
+    def set_overlay_font_scale(self, mode):
+        val = str(mode or "normal").strip().lower()
+        if val not in ("normal", "large", "xlarge"):
+            val = "normal"
+        self.overlay_font_scale = val
+        self.overlay_prefs["overlay_font_scale"] = val
+        self._persist_overlay_flags()
+        if self.overlay is not None:
+            self.overlay.set_font_scale(val)
+        labels = {"normal": "标准", "large": "舒适大字 (118%)", "xlarge": "超大字 (135%)"}
+        self.set_status(f"悬浮窗字号已切换为「{labels[val]}」，即时生效。")
+        debug.record("overlay.font_scale_changed", mode=val)
 
     def set_recording_mode(self, enabled):
         self.recording_mode = bool(enabled)
@@ -3470,6 +3485,15 @@ def main(resume=None, auto_capture=False, start_minimized=False):
     app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(app_icon())
     app.setStyleSheet(APP_QSS)
+    try:
+        from PySide6.QtGui import QColor, QPalette
+        from PySide6.QtWidgets import QToolTip
+        tip_pal = QToolTip.palette()
+        tip_pal.setColor(QPalette.ColorRole.ToolTipBase, QColor("#101622"))
+        tip_pal.setColor(QPalette.ColorRole.ToolTipText, QColor("#F5F7FA"))
+        QToolTip.setPalette(tip_pal)
+    except Exception:
+        pass
     window = QtApp(resume=resume, auto_capture=auto_capture)
     if window.minimize_to_tray or window.launch_at_startup or start_minimized:
         window._init_system_tray()

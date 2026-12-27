@@ -1,4 +1,5 @@
 """Scheme B Frosted Glass in-game overlay and non-activating hover/pinned detail popup."""
+import re
 import time
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPalette, QPixmap
@@ -27,6 +28,55 @@ OVERLAY_RICH_WIDTH = 416
 COMPACT_ADVICE_WIDTH = 296
 COMPACT_ADVICE_SHORT_BODY_HEIGHT = 132
 DETAIL_POPUP_WIDTH = 404
+
+OVERLAY_FONT_SCALES = {
+    "normal": 1.0,
+    "large": 1.18,
+    "xlarge": 1.35,
+}
+_FONT_PX_RE = re.compile(r"(font-size\s*:\s*)(\d+(?:\.\d+)?)(px)", re.I)
+
+
+def _font_scale_factor(mode: str | None) -> float:
+    return OVERLAY_FONT_SCALES.get(str(mode or "normal").strip().lower(), 1.0)
+
+
+def _apply_font_scale_recursive(root: QWidget | None, scale: float) -> None:
+    """Scale inline QSS font-size (px) and QFont point sizes cleanly without compounding."""
+    if root is None:
+        return
+    factor = max(1.0, float(scale or 1.0))
+    widgets = [root, *root.findChildren(QWidget)]
+    for w in widgets:
+        qss = w.styleSheet() or ""
+        base_qss = getattr(w, "_tde_base_qss", None)
+        if base_qss is None and "font-size" in qss.lower():
+            base_qss = qss
+            setattr(w, "_tde_base_qss", base_qss)
+        if base_qss is not None:
+            if abs(factor - 1.0) < 0.01:
+                if qss != base_qss:
+                    w.setStyleSheet(base_qss)
+            else:
+                scaled_qss = _FONT_PX_RE.sub(
+                    lambda m: f"{m.group(1)}{round(float(m.group(2)) * factor, 1):g}{m.group(3)}",
+                    base_qss,
+                )
+                if qss != scaled_qss:
+                    w.setStyleSheet(scaled_qss)
+        elif isinstance(w, (QLabel, QPushButton)):
+            base_pt = getattr(w, "_tde_base_pt", None)
+            if base_pt is None:
+                pt = w.font().pointSizeF()
+                if pt > 0:
+                    base_pt = pt
+                    setattr(w, "_tde_base_pt", base_pt)
+            if base_pt is not None:
+                target_pt = round(base_pt * factor, 1)
+                f = w.font()
+                if abs(f.pointSizeF() - target_pt) >= 0.05:
+                    f.setPointSizeF(target_pt)
+                    w.setFont(f)
 
 
 def _show_layout_widgets(layout):
@@ -176,7 +226,8 @@ class QtDetailPopup(QWidget):
 
     def __init__(self, icon_cache, *, on_enter=None, on_leave=None, on_toggle_pin=None,
                  on_lock_comp=None, on_pick_augment=None, on_exclude_comp=None,
-                 on_copy_code=None, on_toggle_owned_item=None, opacity=0.94, compat_mode=False):
+                 on_copy_code=None, on_toggle_owned_item=None, opacity=0.94, compat_mode=False,
+                 font_scale="normal"):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -209,6 +260,8 @@ class QtDetailPopup(QWidget):
         self.current_key = None
         self._board_tab_override = {}
         self._last_render_args = None
+        self.font_scale_mode = str(font_scale or "normal").strip().lower()
+        self._font_scale = _font_scale_factor(self.font_scale_mode)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -241,10 +294,22 @@ class QtDetailPopup(QWidget):
         self._scroll.setWidget(self._content)
         shell_lay.addWidget(self._scroll)
 
-        self.setFixedWidth(DETAIL_POPUP_WIDTH)
+        self.setFixedWidth(self._popup_width())
         if not self.compat_mode:
             self.setWindowOpacity(opacity)
         self._handle, self.excluded_from_capture = configure_overlay_win32(self)
+
+    def _popup_width(self) -> int:
+        return round(DETAIL_POPUP_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65))
+
+    def set_font_scale(self, mode: str) -> None:
+        self.font_scale_mode = str(mode or "normal").strip().lower()
+        self._font_scale = _font_scale_factor(self.font_scale_mode)
+        self.setFixedWidth(self._popup_width())
+        self.current_key = None
+        if self.visible and self._last_render_args:
+            anchor, overlay_win, detail, catalog, pinned = self._last_render_args
+            self.show_for(anchor, overlay_win, detail, catalog, pinned=pinned)
 
     def enterEvent(self, event):
         if self.on_enter:
@@ -813,7 +878,7 @@ class QtDetailPopup(QWidget):
         self.icon_cache.sync(catalog)
         self.pinned = pinned
         comp_tab = self._board_tab_override.get(detail.get("comp_id"))
-        render_key = (detail.get("key"), pinned, comp_tab)
+        render_key = (detail.get("key"), pinned, comp_tab, self.font_scale_mode)
         needs_rebuild = (render_key != self.current_key)
         if needs_rebuild:
             self.setUpdatesEnabled(False)
@@ -825,6 +890,8 @@ class QtDetailPopup(QWidget):
                     self._render_augment(detail)
                 else:
                     self._render_comp(detail)
+                if self._font_scale > 1.01:
+                    _apply_font_scale_recursive(self._content, self._font_scale)
                 _show_layout_widgets(self.body_layout)
                 self._scroll.verticalScrollBar().setValue(0)
 
@@ -937,6 +1004,8 @@ class QtAdviceOverlay(QWidget):
 
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
+        self.font_scale_mode = str(self.prefs.get("overlay_font_scale") or "normal").strip().lower()
+        self._font_scale = _font_scale_factor(self.font_scale_mode)
         self.detail_pinned = False
         self.visible = False
         self.text = None
@@ -1111,7 +1180,12 @@ class QtAdviceOverlay(QWidget):
             on_toggle_owned_item=self.on_toggle_owned_item,
             opacity=self.opacity,
             compat_mode=self.compat_mode,
+            font_scale=self.font_scale_mode,
         )
+        if self._font_scale > 1.01:
+            _apply_font_scale_recursive(self.header_widget, self._font_scale)
+            _apply_font_scale_recursive(self.compact_header, self._font_scale)
+            _apply_font_scale_recursive(self.plain_label, self._font_scale)
 
         sr = _screen_rect_for(self)
         def_x, def_y = _default_overlay_pos(sr)
@@ -1126,6 +1200,29 @@ class QtAdviceOverlay(QWidget):
         self._handle, self.excluded_from_capture = configure_overlay_win32(self)
         debug.record("overlay.ready", backend="PySide6", excluded_from_capture=self.excluded_from_capture,
                      opacity=self.opacity, compat_mode=self.compat_mode)
+
+    def _rich_width(self) -> int:
+        return round(OVERLAY_RICH_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65))
+
+    def _text_width(self) -> int:
+        return round(OVERLAY_TEXT_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65))
+
+    def _compact_width(self) -> int:
+        return round(COMPACT_ADVICE_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65))
+
+    def set_font_scale(self, mode: str) -> None:
+        self.font_scale_mode = str(mode or "normal").strip().lower()
+        self._font_scale = _font_scale_factor(self.font_scale_mode)
+        self.prefs["overlay_font_scale"] = self.font_scale_mode
+        _apply_font_scale_recursive(self.header_widget, self._font_scale)
+        _apply_font_scale_recursive(self.compact_header, self._font_scale)
+        _apply_font_scale_recursive(self.plain_label, self._font_scale)
+        self.detail_popup.set_font_scale(self.font_scale_mode)
+        if self._last_payload is not None and self.structured_mode:
+            self.structured_signature = None
+            self.update_structured(self._last_payload, self._catalog, show=self.visible)
+        else:
+            self._apply_collapse_layout()
 
     def _disarm_reset_confirm(self):
         self._reset_confirm_armed = False
@@ -1448,11 +1545,11 @@ class QtAdviceOverlay(QWidget):
                 cur_x, cur_y = self.x(), self.y()
                 self.setMinimumHeight(0)
                 self.setMaximumHeight(16777215)
-                self.resize(COMPACT_ADVICE_WIDTH, root_lay.sizeHint().height())
+                self.resize(self._compact_width(), root_lay.sizeHint().height())
                 self.move(max(sr.left(), min(cur_x, sr.right() - self.width() + 1)),
                           max(sr.top(), min(cur_y, sr.bottom() - self.height() + 1)))
                 return
-            target_w = OVERLAY_RICH_WIDTH if self.structured_mode else OVERLAY_TEXT_WIDTH
+            target_w = self._rich_width() if self.structured_mode else self._text_width()
             body_w = max(200, target_w - 20)
             if self.structured_mode:
                 if self.structured_container.minimumWidth() != body_w or self.structured_container.maximumWidth() != body_w:
@@ -1523,7 +1620,7 @@ class QtAdviceOverlay(QWidget):
             self.plain_label.hide()
             self.structured_container.show()
             self.compact_scroll.show()
-            self._ensure_fixed_width(COMPACT_ADVICE_WIDTH)
+            self._ensure_fixed_width(self._compact_width())
             self._fit_height(allow_shrink=True)
             QTimer.singleShot(0, lambda: self._fit_height(allow_shrink=False))
             return
@@ -1552,14 +1649,14 @@ class QtAdviceOverlay(QWidget):
                     self.plain_label.hide()
                 if self.structured_container.isHidden():
                     self.structured_container.show()
-                self._ensure_fixed_width(OVERLAY_RICH_WIDTH)
+                self._ensure_fixed_width(self._rich_width())
             else:
                 self.hud_label.setText("")
                 if not self.structured_container.isHidden():
                     self.structured_container.hide()
                 if self.plain_label.isHidden():
                     self.plain_label.show()
-                self._ensure_fixed_width(OVERLAY_TEXT_WIDTH)
+                self._ensure_fixed_width(self._text_width())
             self._fit_height(allow_shrink=True)
             # Only grow (never shrink upward) if async font metrics add a few pixels on next tick.
             QTimer.singleShot(0, lambda: self._fit_height(allow_shrink=False))
@@ -2273,9 +2370,9 @@ class QtAdviceOverlay(QWidget):
             self._reset_advice_body_background(new_container)
             compact = self._compact_comp_id is not None
             if compact:
-                new_container.setMaximumWidth(COMPACT_ADVICE_WIDTH - 20)
+                new_container.setMaximumWidth(self._compact_width() - 20)
             else:
-                new_container.setFixedWidth(max(200, OVERLAY_RICH_WIDTH - 20))
+                new_container.setFixedWidth(max(200, self._rich_width() - 20))
             new_layout = QVBoxLayout(new_container)
             new_layout.setContentsMargins(0, 2, 0, 0)
             new_layout.setSpacing(6)
@@ -2450,6 +2547,8 @@ class QtAdviceOverlay(QWidget):
                 self.structured_layout.addWidget(ft)
 
             # Deeply polish & activate the off-tree container BEFORE touching the visible overlay!
+            if self._font_scale > 1.01:
+                _apply_font_scale_recursive(new_container, self._font_scale)
             _show_layout_widgets(new_layout)
             new_layout.invalidate()
             new_layout.activate()

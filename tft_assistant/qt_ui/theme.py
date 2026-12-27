@@ -64,6 +64,16 @@ QLabel {{
     background: transparent;
 }}
 
+QToolTip {{
+    background-color: #101622;
+    color: {FG_HEX};
+    border: 1px solid rgba(217, 179, 108, 0.72);
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-family: "{FONT_FAMILY}", "Segoe UI", sans-serif;
+    font-size: 12px;
+}}
+
 QLineEdit {{
     background-color: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(229, 197, 122, 0.25);

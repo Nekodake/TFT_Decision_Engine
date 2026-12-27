@@ -44,10 +44,10 @@ _ARTIFACT_SYNERGY_RULES: dict[str, list[tuple[tuple[str, ...], str]]] = {
         (("DA_GargoyleStoneplate", "DA_BrambleVest", "DA_DragonsClaw", "DA_ProtectorsVow"), "高双抗让全队护盾翻倍"),
     ],
     "DA_Artifact_TitanicHydra": [
-        (("DA_WarmogsArmor", "DA_SteraksGage", "DA_Bloodthirster", "DA_SpiritVisage"), "血量转顺劈伤害与续航拉满"),
+        (("DA_GuinsoosRageblade", "DA_KrakensFury", "DA_WarmogsArmor", "DA_SteraksGage", "DA_Bloodthirster", "DA_SpiritVisage"), "高攻速高频触发溅射或高血量顺劈清场拉满"),
     ],
     "DA_Artifact_HellfireHatchet": [
-        (("DA_Bloodthirster", "DA_SteraksGage", "DA_TitansResolve"), "残血攻速斩杀更稳不易暴毙"),
+        (("DA_GuinsoosRageblade", "DA_KrakensFury", "DA_Bloodthirster", "DA_SteraksGage", "DA_TitansResolve"), "高攻速触发百分比生命附伤或战士残血斩杀拉满"),
     ],
     "DA_Artifact_LichBane": [
         (("DA_SpearOfShojin", "DA_BlueBuff", "DA_NashorsTooth"), "高频施法连续触发强化普攻"),
@@ -145,11 +145,11 @@ ARTIFACT_PROFILES: dict[str, dict] = {
         "tip": "持续多段/全屏法伤最强神器：快速把魔抗削至 0 后每次伤害狂回蓝，给萨勒芬妮/梅尔/悠米/玛尔扎哈质变。",
     },
     "DA_Artifact_TitanicHydra": {
-        "role": "carry_melee",
-        "tag": "近战血量转溅射物理",
-        "replaces": ["DA_SteraksGage", "DA_TitansResolve", "DA_Bloodthirster", "DA_InfinityEdge"],
-        "champions": ["DA_Mordekaiser19", "DA_Wukong19", "DA_Yone19", "DA_Yasuo19", "DA_LeeSin19", "DA_Briar19"],
-        "tip": "近战战士兼顾高坦度与顺劈清场，配饮血/泰坦或狂徒收益极高，莫德凯撒/永恩/悟空极适配。",
+        "role": "carry_ad",
+        "tag": "高攻速/战士血量攻转溅射物理",
+        "replaces": ["DA_KrakensFury", "DA_InfinityEdge", "DA_GiantSlayer", "DA_SteraksGage", "DA_TitansResolve", "DA_Bloodthirster"],
+        "champions": ["DA_Kaisa19", "DA_Mordekaiser19", "DA_Wukong19", "DA_Yone19", "DA_Yasuo19", "DA_LeeSin19", "DA_Briar19"],
+        "tip": "S19 高攻速射手与战士顶级神器：卡莎带羊刀+巨九高频触发溅射AOE清场极猛，莫德凯撒/永恩/悟空同样极适配。",
     },
     "DA_Artifact_GamblersBlade": {
         "role": "carry_as",
@@ -222,11 +222,11 @@ ARTIFACT_PROFILES: dict[str, dict] = {
         "tip": "大幅降移速换取全程免控、+15%最大生命并将目标拉入近战，给单顶主坦（约里克/可酷伯/盖伦/蒙多）极强。",
     },
     "DA_Artifact_HellfireHatchet": {
-        "role": "carry_melee",
+        "role": "carry_ad",
         "tag": "高攻速百分比生命物理斩杀",
-        "replaces": ["DA_GiantSlayer", "DA_GuinsoosRageblade", "DA_SteraksGage", "DA_TitansResolve"],
-        "champions": ["DA_Mordekaiser19", "DA_Briar19", "DA_Yone19", "DA_Yasuo19", "DA_Olaf19", "DA_Vi19"],
-        "tip": "血量越低攻速越快且附带最大生命伤害，配饮血/血手给近战战士（莫德凯撒/贝蕾亚/永恩）极猛。",
+        "replaces": ["DA_GiantSlayer", "DA_KrakensFury", "DA_GuinsoosRageblade", "DA_SteraksGage", "DA_TitansResolve"],
+        "champions": ["DA_Kaisa19", "DA_Mordekaiser19", "DA_Briar19", "DA_Yone19", "DA_Yasuo19", "DA_Olaf19", "DA_Vi19"],
+        "tip": "普攻附带最大生命百分比物理伤害且残血高攻速：卡莎带羊刀+小斧融化前排极强，近战战士（莫德凯撒/贝蕾亚/永恩）同样极猛。",
     },
     "DA_Item_Artifact_TalismanOfAscension": {
         "role": "tank",

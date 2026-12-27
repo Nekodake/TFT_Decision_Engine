@@ -728,6 +728,22 @@ class QtSettingsDialog(QDialog):
         sort_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
         sort_row.addWidget(sort_hint, 1)
         ol.addLayout(sort_row)
+
+        font_row = QHBoxLayout()
+        font_row.setSpacing(10)
+        font_lbl = QLabel("悬浮窗字号大小")
+        font_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 12px; font-weight: 700;")
+        font_row.addWidget(font_lbl)
+        self.font_scale_switch = SegmentedSwitch(
+            {"normal": "标准", "large": "舒适大字", "xlarge": "超大字"},
+            getattr(app_ref, "overlay_font_scale", "normal"),
+        )
+        self.font_scale_switch.changed.connect(app_ref.set_overlay_font_scale)
+        font_row.addWidget(self.font_scale_switch)
+        font_hint = QLabel("放大悬浮窗与详情弹窗内文字，高分屏 / 看不清时一键调大")
+        font_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        font_row.addWidget(font_hint, 1)
+        ol.addLayout(font_row)
         dl.addWidget(ocard)
 
         # Custom Hotkeys Card

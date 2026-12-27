@@ -272,6 +272,8 @@ _AUG_OCR_ALIASES: dict[str, str] = {
     "掷骰王人": "DA_Renegade19_HighRolling",
     "掷骰狂人": "DA_Renegade19_HighRolling",
     "掷骰犭王人": "DA_Renegade19_HighRolling",
+    "轻量魔法投掷": "DA_SlightlyMagicRoll",
+    "轻量级魔法投掷": "DA_SlightlyMagicRoll",
 }
 
 # Known RapidOCR character confusions for Traditional Chinese shop names containing rare CJK glyphs
