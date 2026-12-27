@@ -60,8 +60,9 @@ class QtCompDetailDialog(QDialog):
         self.tiles = {}
 
         comp = find_comp(catalog, self.comp_id)
+        prov = str((comp or {}).get("provider") or "")
         lib_source = source if source in ("metatft", "academy") else (
-            "academy" if (comp and comp.get("provider") == "TFT Academy") else "metatft"
+            "academy" if (prov == "TFT Academy" or "攻略" in prov) else "metatft"
         )
         self.library = CompLibrary(catalog, lib_source)
         self.details = self.library.details(self.comp_id) if self.comp_id in self.library.comps else None
@@ -1518,7 +1519,11 @@ class QtCompPoolDialog(QDialog):
         ctrl = QHBoxLayout()
         ctrl.setSpacing(8)
         self.source_switch = SegmentedSwitch(
-            {"metatft": "MetaTFT 统计", "academy": "TFT Academy 专家", "custom": "我的自建"},
+            (
+                {"metatft": "dataj 大数据", "academy": "DataTFT 攻略", "custom": "我的自建"}
+                if catalog and catalog.pack.get("client_mode") == "jcc"
+                else {"metatft": "MetaTFT 统计", "academy": "TFT Academy 专家", "custom": "我的自建"}
+            ),
             self.current_source,
         )
         self.source_switch.set_enabled_keys(list(self.libraries.keys()))

@@ -35,7 +35,7 @@ from ..daily_update import DailyCompUpdater
 from ..data import DATA, DataStore, atomic_json
 from ..hotkeys import CaptureHotkey, load_hotkey_config
 from ..jcc_data import (
-    JCC_PROVIDER, apply_jcc_snapshot, fetch_dataj_snapshot,
+    JCC_GUIDE_PROVIDER, JCC_PROVIDER, apply_jcc_snapshot, fetch_dataj_snapshot,
     fetch_jcc_rankings_mirror, load_local_jcc_snapshot, save_local_jcc_snapshot,
 )
 from ..lookup import compare_augments, find_comp
@@ -708,7 +708,9 @@ class QtApp(QMainWindow):
         self.comp_pool = load_comp_pool(season=catalog.season)
         self._refresh_pool_button()
         if catalog.pack.get("client_mode") == "jcc":
-            self.set_update_status(f"金铲铲端 S{catalog.season} ({catalog.patch}) · {JCC_PROVIDER}")
+            has_guides = bool((catalog.pack.get("academy") or {}).get("comps"))
+            src_lbl = f"{JCC_PROVIDER} + {JCC_GUIDE_PROVIDER}" if has_guides else JCC_PROVIDER
+            self.set_update_status(f"金铲铲端 S{catalog.season} ({catalog.patch}) · {src_lbl}")
         else:
             self.set_update_status(self.comp_updater.describe(catalog))
         self._ensure_visual_assets(catalog)
@@ -734,8 +736,10 @@ class QtApp(QMainWindow):
             self._jcc_snapshot = snap
             self.set_catalog(apply_jcc_snapshot(base, snap))
             self.refresh_windows()
+            has_guides = bool(isinstance(snap.get("guides"), dict) and snap["guides"].get("comps"))
+            src_lbl = f"{JCC_PROVIDER} + {JCC_GUIDE_PROVIDER}" if has_guides else JCC_PROVIDER
             self.set_status(
-                f"已切换至金铲铲端 · S{snap.get('season', base.season)} ({snap.get('patch', base.patch)}) · {JCC_PROVIDER}。"
+                f"已切换至金铲铲端 · S{snap.get('season', base.season)} ({snap.get('patch', base.patch)}) · {src_lbl}。"
             )
             debug.record("client_mode.switched", mode="jcc", patch=snap.get("patch"))
         else:
@@ -748,7 +752,7 @@ class QtApp(QMainWindow):
         if not base or self.closed or self.jcc_sync_running:
             return
         self.jcc_sync_running = True
-        self.set_update_status("正在后台更新金铲铲国服榜单（国内 CDN / dataj.cc）…")
+        self.set_update_status("正在后台更新金铲铲国服双源榜单（dataj.cc + datatft.com）…")
         season = base.season
 
         def run():

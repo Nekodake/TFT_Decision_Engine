@@ -15,11 +15,12 @@ from tft_assistant.calibration import (
 from tft_assistant.comp_library import CompLibrary
 from tft_assistant.data import DataStore
 from tft_assistant.jcc_data import (
+    JCC_GUIDE_PROVIDER,
     JCC_PROVIDER,
     apply_jcc_snapshot,
     load_local_jcc_snapshot,
 )
-from tft_assistant.overlay_model import resolve_positioning
+from tft_assistant.overlay_model import resolve_early_board, resolve_positioning
 
 
 class TestJccMode(unittest.TestCase):
@@ -37,12 +38,20 @@ class TestJccMode(unittest.TestCase):
         self.assertEqual(diag.get("equips_unresolved") or [], [])
         self.assertGreaterEqual(diag.get("comps_with_positions", 0), 20)
         self.assertGreaterEqual(diag.get("comps_with_game_code", 0), 15)
+        guides = self.snap.get("guides") or {}
+        self.assertEqual(guides.get("provider"), JCC_GUIDE_PROVIDER)
+        self.assertGreaterEqual(len(guides.get("comps") or []), 20)
+        self.assertGreaterEqual(diag.get("guides_with_positions", 0), 20)
+        self.assertGreaterEqual(diag.get("guides_with_early", 0), 20)
 
     def test_apply_jcc_snapshot_drives_comp_library_positioning_and_augments(self):
         jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
         self.assertEqual(jcc_cat.pack.get("client_mode"), "jcc")
-        lib = CompLibrary(jcc_cat, source="auto")
+        lib = CompLibrary(jcc_cat, source="metatft")
         self.assertEqual(lib.scope["provider"], JCC_PROVIDER)
+        self.assertTrue(lib.has_academy)
+        self.assertIn("metatft", lib.available_sources)
+        self.assertIn("academy", lib.available_sources)
 
         for goal in ("win", "top4", "placement"):
             entries = lib.entries(goal=goal, limit=15)
@@ -63,6 +72,23 @@ class TestJccMode(unittest.TestCase):
         # Verify at least one JCC comp exposes native 【阵容码】#...
         with_code = [e for e in lib.entries(goal="win", all_comps=True) if str(e.get("game_code") or "").startswith("【阵容码】")]
         self.assertGreaterEqual(len(with_code), 15)
+
+        # Verify secondary curated guide source (jcc.datatft.com) loads cleanly with positions, early boards & Chinese tips
+        guide_lib = CompLibrary(jcc_cat, source="academy")
+        self.assertEqual(guide_lib.scope["provider"], JCC_GUIDE_PROVIDER)
+        guide_entries = guide_lib.entries(goal="placement", all_comps=True)
+        self.assertGreaterEqual(len(guide_entries), 20)
+        g_det = guide_lib.details(guide_entries[0]["id"])
+        self.assertEqual(g_det["provider"], JCC_GUIDE_PROVIDER)
+        self.assertTrue(g_det["tips"], "Expected Chinese strategy tips from jcc.datatft.com")
+        g_pos = resolve_positioning(g_det, jcc_cat)
+        self.assertIsNotNone(g_pos)
+        self.assertGreaterEqual(len(g_pos["cells"]), 6)
+        g_early = resolve_early_board(g_det, jcc_cat)
+        self.assertIsNotNone(g_early)
+        self.assertTrue(g_early["early_cells"])
+        self.assertTrue(g_early["mid_cells"])
+        self.assertFalse(g_early["synthesized"])
 
         # Verify stage-specific JCC augment ratings resolve cleanly
         sample_aug_id = next(iter((self.snap.get("augment_tiers") or {}).get("2-1", {}).keys()))
@@ -85,12 +111,17 @@ class TestJccMode(unittest.TestCase):
             self.assertEqual(win.game_client, "jcc")
             self.assertEqual(win.catalog.pack.get("client_mode"), "jcc")
             self.assertEqual(win.client_switch.value(), "jcc")
+            self.assertEqual(win.quick_lookup.source_switch._buttons["metatft"].text(), "dataj 大数据")
+            self.assertEqual(win.quick_lookup.source_switch._buttons["academy"].text(), "DataTFT 攻略榜")
+            self.assertTrue(win.quick_lookup.source_switch._buttons["academy"].isEnabled())
 
             win.set_game_client("tft")
             app.processEvents()
             self.assertEqual(win.game_client, "tft")
             self.assertNotEqual(win.catalog.pack.get("client_mode"), "jcc")
             self.assertEqual(win.client_switch.value(), "tft")
+            self.assertEqual(win.quick_lookup.source_switch._buttons["metatft"].text(), "MetaTFT 胜率榜")
+            self.assertEqual(win.quick_lookup.source_switch._buttons["academy"].text(), "TFT Academy 专家榜")
 
             # Restore original saved preference
             win.set_game_client(orig_mode)

@@ -20,6 +20,7 @@ import gzip
 import json
 from pathlib import Path
 import re
+from urllib.parse import unquote
 import urllib.request
 
 from . import GITHUB_REPO, diagnostics as debug
@@ -27,7 +28,22 @@ from .data import ASSETS, DATA, HTTP_HEADERS, Catalog, normalized
 from .models import now
 
 JCC_PROVIDER = "金铲铲大数据 (dataj.cc)"
+JCC_GUIDE_PROVIDER = "金铲铲攻略 (datatft.com)"
 DATAJ_BASE = "https://www.dataj.cc"
+DATATFT_JCC_BASE = "https://jcc.datatft.com"
+DATATFT_API_BASE = "https://api.datatft.com"
+DATATFT_JCC_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Referer": f"{DATATFT_JCC_BASE}/",
+    "Origin": DATATFT_JCC_BASE,
+    "Content-Type": "application/json",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN",
+    "App-Platform": "jcc",
+}
 DATAJ_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -295,6 +311,7 @@ def fetch_dataj_snapshot(
     max_comps: int = 40,
     max_detail_workers: int = 6,
     timeout: float = 18.0,
+    include_guides: bool = True,
 ) -> dict:
     """Fetch live CN Golden Spatula S19 rankings from dataj.cc and normalize into TDE's snapshot schema."""
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
@@ -617,8 +634,43 @@ def fetch_dataj_snapshot(
             "overall": {"count": count},
         }
 
+    guides_payload: dict | None = None
+    guides_error: str | None = None
+    if include_guides:
+        try:
+            guides_payload = fetch_datatft_jcc_guides(
+                base_catalog,
+                max_comps=max_comps,
+                max_workers=max_detail_workers,
+                timeout=min(timeout, 15.0),
+            )
+        except Exception as err:
+            guides_error = str(err)
+            debug.record("jcc.datatft_guides_skipped", error=guides_error)
+
+    diag = {
+        "comps_total": len(normalized_comps),
+        "comps_with_positions": sum(1 for c in normalized_comps if c.get("position_units")),
+        "comps_with_game_code": sum(1 for c in normalized_comps if c.get("game_code")),
+        "equips_resolved": len(items_stats),
+        "equips_unresolved": sorted(set(unresolved_items))[:20],
+        "heroes_resolved": len(hero_id_to_tde),
+        "heroes_unresolved": sorted(set(unresolved_heroes))[:20],
+        "augments_resolved": len(flat_tiers),
+        "augments_unresolved_count": len(set(unresolved_augments)),
+        "guides_total": len((guides_payload or {}).get("comps") or []),
+        "guides_with_positions": sum(
+            1 for c in ((guides_payload or {}).get("comps") or []) if c.get("position_units")
+        ),
+        "guides_with_early": sum(
+            1 for c in ((guides_payload or {}).get("comps") or []) if c.get("early_units")
+        ),
+    }
+    if guides_error:
+        diag["guides_error"] = guides_error
+
     return {
-        "schema": 1,
+        "schema": 2,
         "client": "jcc",
         "provider": JCC_PROVIDER,
         "season": season,
@@ -627,42 +679,512 @@ def fetch_dataj_snapshot(
         "fetched_at": now(),
         "source_url": f"{DATAJ_BASE}/comp",
         "comps": normalized_comps,
+        "guides": guides_payload,
         "augment_tiers": augment_tiers,
         "tiers": flat_tiers,
         "items_stats": items_stats,
         "unit_items": {"units": unit_items_units},
         "raw_stats": {"results": raw_stats_results, "updated": int(datetime.now(timezone.utc).timestamp() * 1000)},
         "raw_cluster_details": raw_cluster_details,
-        "diagnostics": {
-            "comps_total": len(normalized_comps),
-            "comps_with_positions": sum(1 for c in normalized_comps if c.get("position_units")),
-            "comps_with_game_code": sum(1 for c in normalized_comps if c.get("game_code")),
-            "equips_resolved": len(items_stats),
-            "equips_unresolved": sorted(set(unresolved_items))[:20],
-            "heroes_resolved": len(hero_id_to_tde),
-            "heroes_unresolved": sorted(set(unresolved_heroes))[:20],
-            "augments_resolved": len(flat_tiers),
-            "augments_unresolved_count": len(set(unresolved_augments)),
-        },
+        "diagnostics": diag,
+    }
+
+
+# ---- jcc.datatft.com curated guides & hex-board decoder ----
+
+_DATATFT_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+_DATATFT_MAP_CHARS = _DATATFT_ALPHA + "!<>" + "."
+_DATATFT_EXCLUDED_EQUIP_IDS = {612, 545, 573, 2252}
+_DATATFT_TAIL_EQUIP_IDS = {31004, 31005, 31006, 31007}
+
+
+def _datatft_post(path: str, payload: dict, timeout: float = 12.0) -> dict:
+    req = urllib.request.Request(
+        f"{DATATFT_API_BASE}{path}",
+        data=json.dumps(payload).encode("utf-8"),
+        headers=DATATFT_JCC_HEADERS,
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        obj = json.loads(resp.read(16 * 1024 * 1024).decode("utf-8", errors="ignore"))
+    if not isinstance(obj, dict) or obj.get("code") != 1:
+        raise ValueError(f"datatft {path} 返回异常: {obj.get('message') if isinstance(obj, dict) else obj}")
+    return obj.get("data") or {}
+
+
+def _fetch_datatft_h5_meta(season: int, timeout: float = 12.0) -> dict | None:
+    """Dynamically locate and download jcc.datatft.com's static S{season} code dictionary."""
+    hdrs = {"User-Agent": DATATFT_JCC_HEADERS["User-Agent"], "Referer": f"{DATATFT_JCC_BASE}/"}
+
+    def _get_text(url: str) -> str:
+        req = urllib.request.Request(url, headers=hdrs)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read(16 * 1024 * 1024).decode("utf-8", errors="ignore")
+
+    html = _get_text(f"{DATATFT_JCC_BASE}/")
+    m_idx = re.search(r'src="(/assets/index-[^"]+\.js)"', html)
+    if not m_idx:
+        return None
+    idx_js = _get_text(f"{DATATFT_JCC_BASE}{m_idx.group(1)}")
+    m_ld = re.search(r'assets/loadData-[a-zA-Z0-9_\-]+\.js', idx_js)
+    if not m_ld:
+        return None
+    ld_js = _get_text(f"{DATATFT_JCC_BASE}/{m_ld.group(0)}")
+    m_h5 = re.search(rf'h5-data-cn-{int(season)}-[a-zA-Z0-9_\-]+\.json', ld_js)
+    if not m_h5:
+        return None
+    return json.loads(_get_text(f"{DATATFT_JCC_BASE}/assets/{m_h5.group(0)}"))
+
+
+def _build_datatft_code_tables(h5_meta: dict | None, season: int, base_catalog: Catalog) -> dict:
+    """Build code -> TDE entity ID lookup maps matching jcc.datatft.com's encryptUtil."""
+    hero_code_to_tde: dict[str, str] = {}
+    hero_id_to_tde: dict[str, str] = {}
+    equip_code_to_tde: dict[str, str] = {}
+    equip_id_to_tde: dict[str, str] = {}
+    hex_code_to_tde: dict[str, str] = {}
+    if not isinstance(h5_meta, dict):
+        return {
+            "hero_code": hero_code_to_tde,
+            "hero_id": hero_id_to_tde,
+            "equip_code": equip_code_to_tde,
+            "equip_id": equip_id_to_tde,
+            "hex_code": hex_code_to_tde,
+        }
+
+    heros = h5_meta.get(f"heros{int(season)}") or []
+    fallback_c = 0
+    for h in heros:
+        if not isinstance(h, dict):
+            continue
+        code = str(h.get("code") or "")
+        if not code and fallback_c < len(_DATATFT_ALPHA):
+            code = "z" + _DATATFT_ALPHA[fallback_c]
+            fallback_c += 1
+        uid = (
+            base_catalog.resolve(str(h.get("key") or ""), "champions")
+            or _resolve_entity(base_catalog, str(h.get("displayName") or ""), "champions", extra_aliases=_JCC_CHAMPION_ALIASES)
+        )
+        if uid:
+            if code:
+                hero_code_to_tde[code] = uid
+            if h.get("chessId") is not None:
+                hero_id_to_tde[str(h["chessId"])] = uid
+
+    equips_raw = [e for e in (h5_meta.get(f"equips{int(season)}") or []) if isinstance(e, dict)]
+    if int(season) == 11:
+        equips_ord = equips_raw
+    else:
+        equips_ord = [
+            e for e in equips_raw
+            if e.get("equipId") not in _DATATFT_EXCLUDED_EQUIP_IDS and e.get("equipId") not in _DATATFT_TAIL_EQUIP_IDS
+        ] + [e for e in equips_raw if e.get("equipId") in _DATATFT_TAIL_EQUIP_IDS]
+    for idx, eq in enumerate(equips_ord):
+        code = str(eq.get("code") or "")
+        if not code:
+            hi, lo = divmod(idx, len(_DATATFT_ALPHA))
+            if hi < len(_DATATFT_ALPHA):
+                code = _DATATFT_ALPHA[hi] + _DATATFT_ALPHA[lo]
+        tid = (
+            base_catalog.resolve(str(eq.get("key") or ""), "items")
+            or _resolve_entity(base_catalog, str(eq.get("name") or ""), "items", extra_aliases=_JCC_ITEM_ALIASES)
+        )
+        if tid:
+            if code:
+                equip_code_to_tde[code] = tid
+            if eq.get("equipId") is not None:
+                equip_id_to_tde[str(eq["equipId"])] = tid
+
+    hexs_raw = h5_meta.get(f"hexs{int(season)}") or []
+    flat_hexs: list[dict] = []
+    for bucket in hexs_raw:
+        if isinstance(bucket, list):
+            flat_hexs.extend(x for x in bucket if isinstance(x, dict))
+        elif isinstance(bucket, dict):
+            flat_hexs.append(bucket)
+    for hx in flat_hexs:
+        code = str(hx.get("code") or "")
+        if not code:
+            continue
+        aid = (
+            base_catalog.resolve(str(hx.get("hexId") or ""), "augments")
+            or _resolve_entity(base_catalog, str(hx.get("name") or ""), "augments")
+        )
+        if aid:
+            hex_code_to_tde[code] = aid
+
+    return {
+        "hero_code": hero_code_to_tde,
+        "hero_id": hero_id_to_tde,
+        "equip_code": equip_code_to_tde,
+        "equip_id": equip_id_to_tde,
+        "hex_code": hex_code_to_tde,
+    }
+
+
+def _decode_datatft_team_url(url: str | None, tables: dict, base_catalog: Catalog) -> tuple[list[dict], list[str]]:
+    """Decode jcc.datatft.com team-builder URL into (board_cells, augment_ids)."""
+    if not url or not isinstance(url, str):
+        return [], []
+    token = re.sub(r"^https?://(?:www|jcc)\.datatft\.com/(?:team-builder|simulator)/", "", url.strip(), flags=re.I)
+    token = unquote(token).replace(" ", "")
+    if token.endswith("."):
+        token = token[:-1]
+    token = re.sub(r"s\d{1,2}$", "", token)
+    if not token:
+        return [], []
+
+    hero_code_map = tables.get("hero_code") or {}
+    equip_code_map = tables.get("equip_code") or {}
+    hex_code_map = tables.get("hex_code") or {}
+
+    cells: list[dict] = []
+    augments: list[str] = []
+    i = 0
+    n = len(token)
+    while i < n:
+        if token[i] == "|":
+            i += 1
+            while i + 2 <= n:
+                aid = hex_code_map.get(token[i : i + 2])
+                if aid and aid not in augments:
+                    augments.append(aid)
+                i += 2
+            break
+        map_ch = token[i]
+        i += 1
+        bidx = _DATATFT_MAP_CHARS.find(map_ch)
+        if bidx < 0 or i + 2 > n:
+            break
+        hcode = token[i : i + 2]
+        i += 2
+        uid = hero_code_map.get(hcode)
+
+        items: list[str] = []
+        if i < n and token[i].isdigit():
+            cnt = int(token[i])
+            i += 1
+            for _ in range(cnt):
+                if i + 2 > n:
+                    break
+                eq_id = equip_code_map.get(token[i : i + 2])
+                if eq_id:
+                    items.append(eq_id)
+                i += 2
+        if i < n and token[i] == "~":
+            i += 1
+            if i < n and token[i].isdigit():
+                pcnt = int(token[i])
+                i += 1
+                i += pcnt * 3
+        stars = 2
+        if i < n and token[i] == "*":
+            i += 1
+            if i < n and token[i].isdigit():
+                stars = int(token[i])
+                i += 1
+        if i < n and token[i] == "_":
+            i += 3
+        while i < n and token[i] == "^":
+            i += 2
+        is_main = False
+        if i < n and token[i] == "-":
+            i += 2
+            is_main = True
+
+        if uid and 0 <= bidx < 28:
+            r, c = divmod(bidx, 7)
+            cells.append({
+                "id": uid,
+                "name": base_catalog.name(uid),
+                "row": r,
+                "col": c,
+                "board_index": bidx,
+                "stars": stars,
+                "items": items[:3],
+                "is_main": is_main,
+            })
+
+    return cells, augments
+
+
+def _datatft_style_from_tags(tags: list[str] | None, units_info: list[dict], title: str) -> str:
+    tag_text = " ".join(str(t or "") for t in (tags or []))
+    if any(k in tag_text for k in ("5级", "赌1费", "1费")):
+        return "lvl 5"
+    if any(k in tag_text for k in ("6级", "赌2费", "2费")):
+        return "lvl 6"
+    if any(k in tag_text for k in ("7级", "赌3费", "3费")):
+        return "lvl 7"
+    if any(k in tag_text for k in ("9级", "速9", "95", "九五")):
+        return "Fast 9"
+    if any(k in tag_text for k in ("8级", "速8", "运营")):
+        return "Fast 8"
+    return _infer_levelling(units_info, title)
+
+
+def _safe_float(val) -> float | None:
+    try:
+        num = float(val)
+        return num if num == num else None
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch_datatft_jcc_guides(
+    base_catalog: Catalog,
+    *,
+    max_comps: int = 40,
+    max_workers: int = 6,
+    timeout: float = 15.0,
+) -> dict:
+    """Fetch curated Golden Spatula S19 guides (tierlist, Chinese tips, boards, JCC codes) from jcc.datatft.com."""
+    season = int(base_catalog.season)
+    rank_data = _datatft_post("/team/rank", {"season": str(season)}, timeout=timeout)
+    rows = [r for r in (rank_data.get("list") or []) if isinstance(r, dict) and r.get("id")][:max_comps]
+    if not rows:
+        raise ValueError("jcc.datatft.com 未返回有效金铲铲攻略阵容")
+
+    patch = str(rank_data.get("version") or base_catalog.patch).strip()
+    updated_at = str(rank_data.get("updateTime") or now()).strip()
+
+    try:
+        h5_meta = _fetch_datatft_h5_meta(season, timeout=timeout)
+    except Exception:
+        h5_meta = None
+    tables = _build_datatft_code_tables(h5_meta, season, base_catalog)
+
+    strategies: dict[int, dict] = {}
+
+    def _fetch_strat(cid: int) -> tuple[int, dict]:
+        try:
+            return cid, _datatft_post("/team/strategy", {"id": cid}, timeout=timeout)
+        except Exception:
+            return cid, {}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futs = [pool.submit(_fetch_strat, int(r["id"])) for r in rows]
+        for fut in concurrent.futures.as_completed(futs):
+            cid, sdata = fut.result()
+            strategies[cid] = sdata
+
+    tier_order = {"S": 0, "A": 1, "B": 2, "C": 3, "D": 4, "X": 5}
+    diff_map = {"1": "简单", "2": "中等", "3": "困难"}
+    comps: list[dict] = []
+
+    for idx, row in enumerate(rows):
+        cid = int(row["id"])
+        strat = strategies.get(cid) or {}
+        title = str(strat.get("title") or row.get("title") or f"阵容 {cid}").strip()
+        tier = str(row.get("tier") or "B").strip().upper()
+        if tier not in tier_order:
+            tier = "B"
+
+        pos_cells, rec_augs = _decode_datatft_team_url(strat.get("teamUrl"), tables, base_catalog)
+        early_cells, _ = _decode_datatft_team_url(strat.get("earlyTeamUrl"), tables, base_catalog)
+
+        # Build roster & builds from decoded teamUrl + /team/rank heros + /team/strategy equips
+        unit_ids: list[str] = []
+        seen_units: set[str] = set()
+        items_by_uid: dict[str, list[str]] = {}
+        primary_uid: str | None = None
+        three_star_ids: set[str] = set()
+
+        # 1. Primary champion hint from heroId
+        main_hid = str(strat.get("heroId") or row.get("heroId") or "")
+        if main_hid and main_hid in tables["hero_id"]:
+            primary_uid = tables["hero_id"][main_hid]
+
+        # 2. Rank-list heroes (already contain DA_* keys & tftEquips!)
+        rank_hero_meta: list[dict] = []
+        for h in (row.get("heros") or []):
+            if not isinstance(h, dict):
+                continue
+            uid = (
+                base_catalog.resolve(str(h.get("key") or ""), "champions")
+                or tables["hero_id"].get(str(h.get("id") or ""))
+            )
+            if not uid:
+                continue
+            if uid not in seen_units:
+                seen_units.add(uid)
+                unit_ids.append(uid)
+            eqs = [
+                eid for raw_eq in (h.get("tftEquips") or [])
+                if (eid := base_catalog.resolve(str(raw_eq), "items"))
+            ]
+            if eqs and uid not in items_by_uid:
+                items_by_uid[uid] = eqs[:3]
+            cinfo = (base_catalog.entities.get("champions") or {}).get(uid) or {}
+            rank_hero_meta.append({
+                "price": int(cinfo.get("cost") or 0),
+                "isCarry": uid == primary_uid,
+                "heroStarNum": 2,
+            })
+
+        # 3. Enrich with decoded board positions & star levels
+        for cell in pos_cells:
+            uid = cell["id"]
+            if uid not in seen_units:
+                seen_units.add(uid)
+                unit_ids.append(uid)
+            if cell.get("is_main") and not primary_uid:
+                primary_uid = uid
+            if cell.get("stars") == 3:
+                three_star_ids.add(uid)
+            if cell.get("items") and uid not in items_by_uid:
+                items_by_uid[uid] = list(cell["items"][:3])
+
+        # 4. Strategy recommended equips (fallback / supplement)
+        for eq_grp in (strat.get("equips") or []):
+            if not isinstance(eq_grp, dict):
+                continue
+            uid = tables["hero_id"].get(str(eq_grp.get("heroId") or ""))
+            if not uid:
+                continue
+            groups = eq_grp.get("equips") or []
+            if groups and isinstance(groups[0], list) and uid not in items_by_uid:
+                resolved_eqs = [
+                    tables["equip_id"][str(x)] for x in groups[0] if str(x) in tables["equip_id"]
+                ]
+                if resolved_eqs:
+                    items_by_uid[uid] = resolved_eqs[:3]
+
+        if len(unit_ids) < 3:
+            continue
+        if primary_uid not in seen_units:
+            primary_uid = unit_ids[0]
+
+        for hm in rank_hero_meta:
+            if hm.get("isCarry") and primary_uid in three_star_ids:
+                hm["heroStarNum"] = 3
+
+        builds: list[dict] = []
+        ordered_build_uids = [primary_uid] + [u for u in unit_ids if u != primary_uid and u in items_by_uid]
+        for uid in ordered_build_uids:
+            eqs = items_by_uid.get(uid) or []
+            if eqs or uid == primary_uid:
+                builds.append({
+                    "unit": uid,
+                    "items": eqs[:3],
+                    "primary": uid == primary_uid,
+                    "count": None,
+                })
+
+        # Structured Chinese strategy tips (开局 / 前期 / 中期 / 大成 / 核心)
+        tips: list[dict] = []
+        for stage_lbl, field in (
+            ("核心", "core"),
+            ("开局", "open"),
+            ("前期", "earlyDesc"),
+            ("中期", "midDesc"),
+            ("大成", "finalDesc"),
+        ):
+            txt = " ".join(str(strat.get(field) or "").split())
+            if txt:
+                tips.append({"stage": stage_lbl, "tip": txt[:420]})
+
+        avg_val = _safe_float(strat.get("place"))
+        top4_pct = _safe_float(strat.get("top4"))
+        win_pct = _safe_float(strat.get("won"))
+        pick_val = _safe_float(strat.get("playRate"))
+        top4_val = round(min(1.0, max(0.0, top4_pct / 100.0)), 4) if top4_pct is not None else None
+        win_val = round(min(top4_val if top4_val is not None else 1.0, max(0.0, win_pct / 100.0)), 4) if win_pct is not None else None
+
+        style = _datatft_style_from_tags(strat.get("tags"), rank_hero_meta, title)
+        difficulty = diff_map.get(str(strat.get("difficulty") or "").strip(), "")
+        game_code = str(strat.get("jccCode") or "").strip()
+
+        final_units = [
+            {
+                "id": c["id"],
+                "items": c.get("items") or [],
+                "stars": c.get("stars") or (3 if c["id"] in three_star_ids else 2),
+                "board_index": c.get("board_index"),
+            }
+            for c in pos_cells
+        ]
+        early_units = [
+            {
+                "id": c["id"],
+                "items": c.get("items") or [],
+                "stars": c.get("stars") or 2,
+                "board_index": c.get("board_index"),
+            }
+            for c in early_cells
+        ]
+
+        comps.append({
+            "id": f"jcc_dt_{cid}",
+            "name": title,
+            "units": unit_ids,
+            "builds": builds,
+            "count": None,
+            "avg": round(avg_val, 2) if avg_val is not None else None,
+            "top4": top4_val,
+            "win": win_val,
+            "pick_rate": round(pick_val, 3) if pick_val is not None else None,
+            "provider": JCC_GUIDE_PROVIDER,
+            "tier": tier,
+            "source_url": f"{DATATFT_JCC_BASE}/comps/tier?id={cid}&source=rank&season={season}",
+            "source_patch": patch,
+            "updated_at": str(strat.get("updateTime") or updated_at),
+            "display_order": idx,
+            "style": style,
+            "difficulty": difficulty,
+            "tips": tips,
+            "augments_tip": "",
+            "game_code": game_code,
+            "early_units": early_units,
+            "final_units": final_units,
+            "position_units": pos_cells,
+            "flex_units": [],
+            "carousel_priority": [],
+            "recommended_augments": rec_augs,
+            "required_augments": [],
+            "required_items": [],
+            "requirements_unknown": False,
+        })
+
+    comps.sort(key=lambda c: (tier_order.get(c["tier"], 9), c["display_order"], c["id"]))
+    return {
+        "provider": JCC_GUIDE_PROVIDER,
+        "schema": 2,
+        "season": season,
+        "source_patch": patch,
+        "fetched_at": now(),
+        "updated_at": updated_at,
+        "comps": comps,
+        "item_tiers": {},
+        "augment_tiers": {},
+        "recipes": {},
+        "recipe_metadata": {},
     }
 
 
 def apply_jcc_snapshot(base_catalog: Catalog, jcc_snapshot: dict) -> Catalog:
-    """Build a JCC-mode Catalog overlaying dataj.cc stats/comps/positions/augments onto shared S19 entities."""
+    """Build a JCC-mode Catalog overlaying dataj.cc stats + jcc.datatft.com guides onto shared S19 entities."""
     pack = deepcopy(base_catalog.pack)
     patch = str(jcc_snapshot.get("patch") or base_catalog.patch)
     pack["client_mode"] = "jcc"
     pack["patch"] = patch
     pack["fetched_at"] = jcc_snapshot.get("fetched_at") or now()
     pack["comps"] = deepcopy(jcc_snapshot.get("comps") or [])
-    # Disable TFT Academy reference in JCC mode so all rankings/details stay 100% authentic CN JCC
-    pack.pop("academy", None)
+    guides = jcc_snapshot.get("guides")
+    if isinstance(guides, dict) and guides.get("comps"):
+        guide_copy = deepcopy(guides)
+        guide_copy["source_patch"] = patch
+        pack["academy"] = guide_copy
+    else:
+        pack.pop("academy", None)
     pack["jcc_augment_tiers"] = deepcopy(jcc_snapshot.get("augment_tiers") or {})
     pack["jcc_items_stats"] = deepcopy(jcc_snapshot.get("items_stats") or {})
     if isinstance(jcc_snapshot.get("tiers"), dict) and jcc_snapshot["tiers"]:
         pack["tiers"] = deepcopy(jcc_snapshot["tiers"])
     pack.pop("_raw_tier_index", None)
 
+    has_guides = bool(isinstance(guides, dict) and guides.get("comps"))
+    scope_sources = f"{JCC_PROVIDER} + {JCC_GUIDE_PROVIDER}" if has_guides else JCC_PROVIDER
     pack["statistics_metadata"] = {
         "provider": JCC_PROVIDER,
         "cluster_id": f"jcc-{patch}",
@@ -673,7 +1195,7 @@ def apply_jcc_snapshot(base_catalog: Catalog, jcc_snapshot: dict) -> Catalog:
         "rank_filter": "国服金铲铲排位样本",
         "region_filter": "国服金铲铲之战",
     }
-    pack["statistics_scope"] = f"国服金铲铲之战 S{jcc_snapshot.get('season') or base_catalog.season} ({patch}) · {JCC_PROVIDER}"
+    pack["statistics_scope"] = f"国服金铲铲之战 S{jcc_snapshot.get('season') or base_catalog.season} ({patch}) · {scope_sources}"
 
     raw = pack.setdefault("raw", {})
     raw["stats"] = deepcopy(jcc_snapshot.get("raw_stats") or {"results": []})

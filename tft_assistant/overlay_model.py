@@ -85,6 +85,11 @@ _BOOL_PREF_KEYS = (
 )
 
 
+def _is_guide_provider(provider: str | None) -> bool:
+    p = str(provider or "")
+    return p == "TFT Academy" or "攻略" in p
+
+
 def _clamp_coord(val):
     if isinstance(val, (int, float)) and not isinstance(val, bool):
         return max(-16000, min(16000, int(val)))
@@ -430,7 +435,7 @@ def _comp_item_priority_profile(details, role_gear, catalog):
 
     carry_rate, tank_rate = 0.0, 0.0
     sub_anchor_items = []
-    if catalog and details.get("provider") not in ("TFT Academy", CUSTOM_PROVIDER):
+    if catalog and not _is_guide_provider(details.get("provider")) and details.get("provider") != CUSTOM_PROVIDER:
         raw_det = (
             ((catalog.pack.get("raw") or {}).get("comps") or {})
             .get("results", {}).get("data", {}).get("cluster_details", {})
@@ -782,7 +787,7 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
         if ig:
             held_finished.pop(base_item_id(ig), None)
 
-    hand_authored = details.get("provider") in ("TFT Academy", CUSTOM_PROVIDER)
+    hand_authored = _is_guide_provider(details.get("provider")) or details.get("provider") == CUSTOM_PROVIDER
     builds = {b["unit"]["id"]: b["items"] for b in (details.get("source_builds") or [])} if hand_authored else {}
     role_gear = list(core_gear(details.get("gear") or []))
     prio_profile = _comp_item_priority_profile(details, role_gear, catalog)
@@ -1872,17 +1877,23 @@ def resolve_positioning(details, catalog):
     if isinstance(direct_pos, list) and direct_pos:
         cells = enrich(direct_pos)
         if cells:
+            prov = str(details.get("provider") or "")
+            pos_label = (
+                "金铲铲攻略站位 · 上方朝向敌方（金框 ★★★ 优先追三）"
+                if "攻略" in prov
+                else "金铲铲推荐站位 · 上方朝向敌方（金框 ★★★ 优先追三）"
+            )
             return {
                 "cells": cells,
-                "source_label": "金铲铲推荐站位 · 上方朝向敌方（金框 ★★★ 优先追三）",
+                "source_label": pos_label,
                 "comp_name": details["name"],
             }
 
-    if details.get("provider") in ("TFT Academy", CUSTOM_PROVIDER):
+    if details.get("provider") in ("TFT Academy", CUSTOM_PROVIDER) or "攻略" in str(details.get("provider") or ""):
         board = positioning(catalog, details["id"])
         cells = enrich(board.get("cells") or [])
         if cells:
-            if details.get("provider") == "TFT Academy" and len(cells) < min(len(details.get("units") or []), 6):
+            if details.get("provider") != CUSTOM_PROVIDER and len(cells) < min(len(details.get("units") or []), 6):
                 cells, _ = _reconcile_bridged_cells(cells, details, catalog, target_stars)
             label = (
                 "自建站位 · 上方朝向敌方（金框 ★★★ 优先追三）"
@@ -3623,12 +3634,19 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
     if provider == CUSTOM_PROVIDER:
         metrics_line = "自定义阵容 · 手动编辑站位 / 配装 / 运营笔记"
         sub_bottom = "我的阵容"
-    elif provider == "TFT Academy":
+    elif _is_guide_provider(provider):
         tier = (details or entry or {}).get("tier") or "?"
         diff = str((details or entry or {}).get("difficulty") or "")
         diff = {"EASY": "简单", "MEDIUM": "中等", "HARD": "困难"}.get(diff.upper(), diff)
-        metrics_line = f"TFT Academy 专家评级 {tier}级" + (f" · 难度 {diff}" if diff else "")
-        sub_bottom = f"专家 {tier}级"
+        if type(stats.get("avg")) in (int, float):
+            win = f"{stats['win']:.1%}" if type(stats.get("win")) in (int, float) else "—"
+            top4 = f"{stats['top4']:.1%}" if type(stats.get("top4")) in (int, float) else "—"
+            avg = f"{stats['avg']:.2f}"
+            metrics_line = f"{provider} {tier}级 · 均名 {avg} · 前四 {top4} · 吃鸡 {win}"
+            sub_bottom = f"{tier}级 · 均名 {avg} · 前四 {top4}"
+        else:
+            metrics_line = f"{provider} 专家评级 {tier}级" + (f" · 难度 {diff}" if diff else "")
+            sub_bottom = f"专家 {tier}级"
     else:
         win = f"{stats['win']:.1%}" if type(stats.get("win")) in (int, float) else "—"
         top4 = f"{stats['top4']:.1%}" if type(stats.get("top4")) in (int, float) else "—"
@@ -3640,7 +3658,7 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
     lotus_active = has_jeweled_lotus(owned_augments, scan)
     gear_hints = craftable_and_carousel(scan, details, catalog, owned_augments=owned_augments)
     owned_pool = Counter(gear_hints.get("held_finished_counts") or {})
-    hand_authored = provider in ("TFT Academy", CUSTOM_PROVIDER)
+    hand_authored = _is_guide_provider(provider) or provider == CUSTOM_PROVIDER
     builds = {b["unit"]["id"]: b["items"] for b in (details.get("source_builds") or [])} if details and hand_authored else {}
     recipes_map = ((catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes") or {}) if catalog else {}
 
@@ -3815,7 +3833,7 @@ def _library_for_target(catalog, target_id, preferred_source):
     if comp.get("provider") == CUSTOM_PROVIDER or str(target_id).startswith("custom:"):
         source = "custom"
     else:
-        source = "academy" if comp.get("provider") == "TFT Academy" else "metatft"
+        source = "academy" if _is_guide_provider(comp.get("provider")) else "metatft"
     try:
         lib = CompLibrary(catalog, source)
         if str(target_id) in lib.comps:

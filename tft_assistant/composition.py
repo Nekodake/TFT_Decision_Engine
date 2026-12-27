@@ -37,9 +37,14 @@ def _use_academy(catalog, source):
 def strength_table(catalog, goal="placement", source="auto"):
     """Relative data ranking, not a community tier or conditional win probability."""
     if _use_academy(catalog, source):
-        return [{"comp": comp, **{key: None for key in ("count", "avg", "top4", "win")},
-                 "strength": TIER_SCORE[comp["tier"]], "qualified": comp["tier"] in ("S", "A", "B", "X"),
-                 "in_pool": comp["tier"] in ("S", "A", "B")} for comp in reference(catalog).get("comps", [])]
+        return [{"comp": comp,
+                 "count": comp.get("count"),
+                 "avg": comp.get("avg"),
+                 "top4": comp.get("top4"),
+                 "win": comp.get("win"),
+                 "strength": TIER_SCORE.get(comp.get("tier"), 0.2),
+                 "qualified": comp.get("tier") in ("S", "A", "B", "X"),
+                 "in_pool": comp.get("tier") in ("S", "A", "B")} for comp in reference(catalog).get("comps", [])]
     rows = []
     for comp in catalog.pack.get("comps", []):
         metrics = comp_metrics(comp)
@@ -73,12 +78,22 @@ def data_scope(catalog, source="auto"):
             age = (datetime.now(timezone.utc) - datetime.fromisoformat(academy["updated_at"])).total_seconds() / 3600
         except (ValueError, TypeError, KeyError):
             age = None
-        return {"provider": "TFT Academy", "source_type": "专家指南与评级", "cluster_id": None,
+        provider = academy.get("provider") or "TFT Academy"
+        is_jcc = catalog.pack.get("client_mode") == "jcc"
+        return {"provider": provider, "source_type": "专家指南与评级", "cluster_id": None,
                 "updated_at": academy.get("updated_at"), "fetched_at": academy.get("fetched_at"),
                 "patch": academy.get("source_patch"), "queue_id": None, "age_hours": age,
                 "stale": age is None or age > 24, "freshness_hours": 24,
-                "scope": "TFT Academy 公开指南；未提供阵容胜率、样本量及国服分段统计",
-                "notice": "专家评级与配装参考，不是当前局面的条件胜率；特殊强化及装备要求需核对"}
+                "scope": (
+                    f"国服金铲铲之战 {academy.get('source_patch') or catalog.patch} · {provider}（含运营攻略与阵容码）"
+                    if is_jcc
+                    else "TFT Academy 公开指南；未提供阵容胜率、样本量及国服分段统计"
+                ),
+                "notice": (
+                    "攻略评级与运营思路参考，可与 dataj.cc 实时大数据互参"
+                    if is_jcc
+                    else "专家评级与配装参考，不是当前局面的条件胜率；特殊强化及装备要求需核对"
+                )}
     metadata = catalog.pack.get("statistics_metadata", {})
     raw = catalog.pack.get("raw", {}).get("stats", {})
     updated = metadata.get("updated_at")

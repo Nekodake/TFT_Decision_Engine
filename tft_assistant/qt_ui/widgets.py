@@ -556,6 +556,12 @@ class SegmentedSwitch(QFrame):
         for btn in self._buttons.values():
             btn.setEnabled(enabled)
 
+    def set_labels(self, labels: dict):
+        for key, text in (labels or {}).items():
+            btn = self._buttons.get(key)
+            if btn is not None and btn.text() != str(text):
+                btn.setText(str(text))
+
     def _refresh(self):
         for key, btn in self._buttons.items():
             btn.setProperty("active", "true" if key == self._value else "false")

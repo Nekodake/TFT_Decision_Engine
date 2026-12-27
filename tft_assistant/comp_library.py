@@ -225,7 +225,7 @@ class CompLibrary:
             comps = load_custom_comps(season=catalog.season)
         else:
             self.scope = data_scope(catalog, source)
-            self.source = "academy" if self.scope["provider"] == "TFT Academy" else "metatft"
+            self.source = "academy" if (source == "academy" or (source == "auto" and bool(self.academy))) else "metatft"
             comps = (self.academy if self.source == "academy" else catalog.pack).get("comps", [])
         self.comps = {str(comp["id"]): comp for comp in comps}
         # A guide must never inherit raw cluster stats or equipment, even for matching IDs.
@@ -304,7 +304,7 @@ class CompLibrary:
             else:
                 choices = self._known_items(build.get("items", []) if hand_authored else global_ids)
                 source = ("玩家自建配装" if self.source == "custom"
-                          else ("TFT Academy 该阵容示例配装" if self.source == "academy" else "该英雄跨阵容装备清单"))
+                          else (f"{self.scope['provider']} 示例配装" if self.source == "academy" else "该英雄跨阵容装备清单"))
             if not choices:
                 choices = self._known_items(build.get("items", []))
                 source = "该阵容来源配装"
@@ -428,7 +428,7 @@ class CompLibrary:
                 "english_name": raw_name if raw_name != display_name else "",
                 "units": units, "gear": gear,
                 "provider": self.scope["provider"], "tier": comp.get("tier") if (academy or custom or comp.get("prefer_comp_builds")) else None,
-                "stats": {key: None if (academy or custom) else comp.get(key) for key in ("count", "avg", "top4", "win")},
+                "stats": {key: None if custom else comp.get(key) for key in ("count", "avg", "top4", "win")},
                 "levelling": levelling, "pace_badge": pace_badge,
                 "guide_title": title, "guide": guide, "difficulty": comp.get("difficulty", raw.get("difficulty", "")),
                 "traits": self._traits(comp, raw), "three_star_targets": [self.unit(key) for key in stars],
