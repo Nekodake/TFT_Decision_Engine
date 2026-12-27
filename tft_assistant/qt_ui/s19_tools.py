@@ -318,7 +318,7 @@ class QtS19ToolsDialog(QDialog):
         bar.setSpacing(6)
         self.sync_live_btn = QPushButton("读取当前盘面")
         self.sync_live_btn.setProperty("variant", "primary")
-        self.sync_live_btn.setToolTip("自动导入最近一次 2D 识别到的场上英雄与等级")
+        self.sync_live_btn.setToolTip("自动导入最近一次识别到的场上英雄与等级（打开游戏右侧【输出统计】最准确）")
         self.sync_live_btn.clicked.connect(self.load_from_live_board)
         bar.addWidget(self.sync_live_btn)
 
@@ -763,8 +763,8 @@ class QtS19ToolsDialog(QDialog):
         gl.addWidget(g_badge)
         g_txt = QLabel(
             "游戏里没有单独的「本局合奏」按钮 → ① 点右上角【小队规划器】按羁绊筛选「合奏」可看全套；"
-            "② 更快的办法：1-2 / 2-1 商店里随便看到 1~2 张带【合奏】图标的英雄，在左侧点一下头像，"
-            "系统直接从官方 40 组预设池里秒推本局全部 5~6 张合奏卡！"
+            "② 更快的办法：商店里看到 2~3 张带【合奏】图标的英雄，在左侧点选头像（通常点满 3 张即可排除重名池），"
+            "系统直接从官方 40 组预设池里唯一定位本局全部 5~6 张合奏卡！"
         )
         g_txt.setWordWrap(True)
         g_txt.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11px;")
@@ -783,7 +783,7 @@ class QtS19ToolsDialog(QDialog):
         lbar = QHBoxLayout()
         lbar.setSpacing(6)
         self.collab_search = QLineEdit()
-        self.collab_search.setPlaceholderText("搜索你在商店看到的合奏英雄（点 1~2 张即定位本局合奏池）")
+        self.collab_search.setPlaceholderText("搜索商店看到的合奏英雄（建议点选 3 张合奏卡唯一定位）")
         self.collab_search.textChanged.connect(self._filter_collab_picker)
         lbar.addWidget(self.collab_search, 1)
 
@@ -953,12 +953,18 @@ class QtS19ToolsDialog(QDialog):
         matches = match_collab_groups(self.collab_selected, self.mechanics)
 
         if not self.collab_selected:
-            self.collab_match_hint.setText("共 40 组官方合奏池 · 点选任意 1~2 张商店看到的合奏卡即可秒定位")
+            self.collab_match_hint.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
+            self.collab_match_hint.setText("共 40 组官方合奏池 · 点选 2~3 张合奏卡缩小范围（通常点满 3 张即可唯一锁定）")
         elif len(matches) == 1:
+            self.collab_match_hint.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; font-weight: 700;")
             self.collab_match_hint.setText(f"✓ 已唯一锁定：第 #{matches[0]['id']} 号合奏池！")
         elif len(matches) > 1:
-            self.collab_match_hint.setText(f"已缩小至 {len(matches)} 个候选合奏池（再点 1 张卡或直接点击下方候选池）")
+            self.collab_match_hint.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px; font-weight: 700;")
+            self.collab_match_hint.setText(
+                f"⚠ 仍有 {len(matches)} 个候选合奏池（已选 {len(self.collab_selected)} 张尚未唯一），请再点 1 张合奏卡避免误选错池"
+            )
         else:
+            self.collab_match_hint.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
             self.collab_match_hint.setText("未匹配到标准预设池 · 已按你自选的合奏弈子直接生成适配报告")
 
         # Update candidate buttons list
@@ -1003,6 +1009,23 @@ class QtS19ToolsDialog(QDialog):
         )
 
         # 1. Verdict + Full Collab Pool Card
+        if self.collab_selected and len(matches) > 1:
+            ambig_card = QFrame()
+            ambig_card.setStyleSheet(
+                "QFrame { background: rgba(245, 166, 35, 0.12); "
+                "border: 1px solid rgba(245, 166, 35, 0.45); border-radius: 9px; }"
+            )
+            al = QVBoxLayout(ambig_card)
+            al.setContentsMargins(10, 6, 10, 6)
+            am_lbl = QLabel(
+                f"⚠ 当前已选 {len(self.collab_selected)} 张卡仍匹配 {len(matches)} 个合奏池（下方仅预览首个候选 #{chosen_group['id']}）；"
+                "建议再点 1 张商店合奏卡凑齐 3 张唯一锁定后再同步，避免误选错池。"
+            )
+            am_lbl.setWordWrap(True)
+            am_lbl.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px; font-weight: 700; border: none; background: transparent;")
+            al.addWidget(am_lbl)
+            self.collab_report_layout.addWidget(ambig_card)
+
         head_card = GlassCard(radius=12, clickable=False)
         hl = QVBoxLayout(head_card)
         hl.setContentsMargins(14, 12, 14, 12)

@@ -5,8 +5,8 @@ from pathlib import Path
 import threading
 import urllib.request
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QListWidget, QListWidgetItem, QProgressBar, QScrollArea,
@@ -25,9 +25,13 @@ from ..i18n import LANGUAGE_CHOICES, get_language, tw_entity_aliases, ui_text
 from ..lookup import augment_search, comp_choices, compare_augments, component_plan, find_comp
 from ..overlay_model import resolve_positioning
 from .theme import (
-    BG_HEX, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX, MUTED_HEX,
+    BG_HEX, COST_COLORS, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX, MUTED_HEX,
     SUCCESS_HEX, WARN_HEX, apply_dark_titlebar, qfont,
 )
+
+
+def _cost_color(cost: int) -> str:
+    return COST_COLORS.get(int(cost or 1), "#8A92A3")
 from .widgets import (
     ChampionPortrait, ComponentTile, GlassCard, HexBoardWidget,
     PillToggle, QtIconCache, SegmentedSwitch, pill_badge,
@@ -1992,6 +1996,8 @@ class QtChangelogDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        scroll.viewport().setStyleSheet("background: transparent;")
         host = QWidget()
         vlay = QVBoxLayout(host)
         vlay.setContentsMargins(0, 0, 6, 0)
@@ -2165,6 +2171,8 @@ class SponsorsPanel(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        scroll.viewport().setStyleSheet("background: transparent;")
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         host = QWidget()
         host.setObjectName("sponsorsScrollHost")
@@ -2688,6 +2696,59 @@ class QtUpdateDialog(QDialog):
         super().closeEvent(event)
 
 
+class _SnapshotUnitTile(QPushButton):
+    """Compact portrait + name tile for picking champions inside QtSmeechSnapshotDialog."""
+
+    def __init__(self, champ_meta: dict, icon_cache: QtIconCache, *, checked: bool = False, tooltip: str = "", parent=None):
+        super().__init__(parent)
+        self.unit_id = champ_meta["id"]
+        self.cost = int(champ_meta.get("cost") or 1)
+        self.setCheckable(True)
+        self.setChecked(checked)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(68, 66)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(3, 4, 3, 3)
+        lay.setSpacing(2)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        img = QLabel()
+        img.setFixedSize(38, 38)
+        img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        img.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        pix = icon_cache.get(self.unit_id, 38, radius=7)
+        if pix:
+            img.setPixmap(pix)
+        else:
+            img.setText(champ_meta.get("name", "")[:2])
+        img.setStyleSheet(f"border: 1.5px solid {_cost_color(self.cost)}; border-radius: 7px; background: #141720;")
+        lay.addWidget(img, 0, Qt.AlignmentFlag.AlignCenter)
+
+        name_lbl = QLabel(champ_meta.get("name", "")[:5])
+        name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        name_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        name_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 10px; background: transparent; border: none;")
+        lay.addWidget(name_lbl)
+
+        if tooltip:
+            self.setToolTip(tooltip)
+        self.apply_selected_style(checked)
+
+    def apply_selected_style(self, checked: bool):
+        if checked:
+            self.setStyleSheet(
+                f"_SnapshotUnitTile {{ background: rgba(229, 197, 122, 0.28); "
+                f"border: 1.5px solid {GOLD_BRIGHT_HEX}; border-radius: 9px; }}"
+            )
+        else:
+            self.setStyleSheet(
+                "_SnapshotUnitTile { background: rgba(24, 28, 40, 0.72); "
+                "border: 1px solid rgba(154, 163, 184, 0.22); border-radius: 9px; }"
+                f"_SnapshotUnitTile:hover {{ border-color: rgba(229, 197, 122, 0.72); background: rgba(34, 40, 56, 0.92); }}"
+            )
+
+
 class QtSmeechSnapshotDialog(QDialog):
     """Lightweight non-modal always-on-top snapshot editor for locking & tuning Smeech 9-trait plans."""
 
@@ -2696,8 +2757,10 @@ class QtSmeechSnapshotDialog(QDialog):
         catalog,
         *,
         initial_units=None,
+        initial_source="empty",
         collab_units=None,
         get_live_units=None,
+        get_live_info=None,
         on_apply=None,
         on_clear=None,
         floating=True,
@@ -2706,9 +2769,12 @@ class QtSmeechSnapshotDialog(QDialog):
         super().__init__(parent)
         self.catalog = catalog
         self.get_live_units = get_live_units
+        self.get_live_info = get_live_info
         self.on_apply = on_apply
         self.on_clear = on_clear
         self.collab_units = list(collab_units or ())
+        self._capture_source = str(initial_source or ("snapshot" if initial_units else "empty"))
+        self._selected_cost: int = 4  # 1..5, or 0 for all
         from ..s19_mechanics import SMEECH_ID, SONA_AP_CARRY_IDS, load_s19_mechanics
         self.mechanics = load_s19_mechanics()
         self._smeech_id = SMEECH_ID
@@ -2719,19 +2785,19 @@ class QtSmeechSnapshotDialog(QDialog):
         ))
         self.icon_cache = QtIconCache()
         self.icon_cache.sync(catalog)
-        self._unit_btns: dict[str, QPushButton] = {}
-        self._cost_groups: list[tuple[QWidget, list[dict]]] = []
+        self._unit_btns: dict[str, _SnapshotUnitTile] = {}
+        self._cost_groups: list[tuple[int, QWidget, list[dict]]] = []
 
         self.setWindowTitle("史密奇盘面快照 · 快捷改棋子")
-        self.resize(560, 620)
-        self.setMinimumSize(480, 500)
+        self.resize(580, 660)
+        self.setMinimumSize(510, 540)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
         if floating:
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             self.setWindowModality(Qt.WindowModality.NonModal)
         apply_dark_titlebar(self)
 
-        lay = QVBoxLayout(self)
+        lay = QVBoxLayout(lay_parent := self)
         lay.setContentsMargins(14, 12, 14, 12)
         lay.setSpacing(8)
 
@@ -2743,6 +2809,7 @@ class QtSmeechSnapshotDialog(QDialog):
         hdr.addWidget(ttl, 1)
         read_btn = QPushButton("读取当前盘面")
         read_btn.setProperty("variant", "mini")
+        read_btn.setToolTip("从游戏右侧【输出统计】自动读取场上棋子")
         read_btn.clicked.connect(self._reload_live_board)
         hdr.addWidget(read_btn)
         clr_btn = QPushButton("清空")
@@ -2750,6 +2817,21 @@ class QtSmeechSnapshotDialog(QDialog):
         clr_btn.clicked.connect(self._clear_units)
         hdr.addWidget(clr_btn)
         lay.addLayout(hdr)
+
+        # Output-stats guidance banner (always visible, dynamically reflects capture accuracy)
+        self.recap_hint_card = QFrame()
+        self.recap_hint_card.setStyleSheet(
+            "QFrame { background: rgba(229, 197, 122, 0.11); "
+            "border: 1px solid rgba(229, 197, 122, 0.36); border-radius: 8px; }"
+        )
+        rhl = QVBoxLayout(self.recap_hint_card)
+        rhl.setContentsMargins(10, 6, 10, 6)
+        rhl.setSpacing(2)
+        self.recap_hint_lbl = QLabel("")
+        self.recap_hint_lbl.setWordWrap(True)
+        self.recap_hint_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; border: none; background: transparent;")
+        rhl.addWidget(self.recap_hint_lbl)
+        lay.addWidget(self.recap_hint_card)
 
         # Current snapshot strip (click any chip to remove)
         self.board_card = GlassCard(radius=9, clickable=False)
@@ -2772,19 +2854,41 @@ class QtSmeechSnapshotDialog(QDialog):
         self.preview_layout = pcl
         lay.addWidget(self.preview_card)
 
-        # Search + Champion Picker
+        # Search + Cost Selector (1/2/3/4/5 cost dropdown + synced quick pills)
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(6)
+        self.cost_combo = QComboBox()
+        self.cost_combo.setFixedWidth(122)
+        self.cost_combo.setToolTip("按费用筛选棋子，避免全部堆在一起难找")
+        for c_val, c_lbl in ((1, "1 费弈子"), (2, "2 费弈子"), (3, "3 费弈子"), (4, "4 费弈子"), (5, "5 费弈子"), (0, "全部费用")):
+            self.cost_combo.addItem(c_lbl, c_val)
+        self.cost_combo.setCurrentIndex(3)  # Default 4 费弈子
+        self.cost_combo.currentIndexChanged.connect(self._on_cost_combo_changed)
+        filter_row.addWidget(self.cost_combo)
+
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("搜英雄或羁绊点选加入/移出快照（如：梅尔 / 永恩 / 佛耶戈 / 巴德 / 舞者）")
-        self.search_edit.textChanged.connect(self._filter_picker)
-        lay.addWidget(self.search_edit)
+        self.search_edit.setPlaceholderText("搜英雄或羁绊（搜索时自动查全费用，如：梅尔 / 永恩 / 佛耶戈 / 舞者）")
+        self.search_edit.textChanged.connect(self._apply_picker_filter)
+        filter_row.addWidget(self.search_edit, 1)
+        lay.addLayout(filter_row)
+
+        self.cost_tabs = SegmentedSwitch(
+            {"1": "1费", "2": "2费", "3": "3费", "4": "4费", "5": "5费", "0": "全部"},
+            initial="4",
+            verbatim=True,
+        )
+        self.cost_tabs.changed.connect(self._on_cost_tab_changed)
+        lay.addWidget(self.cost_tabs)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        scroll.viewport().setStyleSheet("background: transparent;")
         host = QWidget()
         host.setStyleSheet("background: transparent;")
         self.picker_layout = QVBoxLayout(host)
-        self.picker_layout.setContentsMargins(0, 0, 4, 4)
+        self.picker_layout.setContentsMargins(0, 2, 4, 4)
         self.picker_layout.setSpacing(6)
         self._populate_picker()
         scroll.setWidget(host)
@@ -2808,6 +2912,7 @@ class QtSmeechSnapshotDialog(QDialog):
         foot.addWidget(close_btn)
         lay.addLayout(foot)
 
+        self._apply_picker_filter()
         self._refresh_all()
 
     def _populate_picker(self):
@@ -2826,53 +2931,57 @@ class QtSmeechSnapshotDialog(QDialog):
             grp = QWidget()
             gl = QVBoxLayout(grp)
             gl.setContentsMargins(0, 0, 0, 0)
-            gl.setSpacing(3)
-            hlbl = QLabel(f"{cost} 费弈子")
-            hlbl.setStyleSheet(f"color: {GOLD_HEX}; font-size: 10.5px; font-weight: 700;")
+            gl.setSpacing(4)
+            items = sorted(by_cost[cost], key=lambda x: x["name"])
+            hlbl = QLabel(f"{cost} 费弈子（{len(items)}名 · 点头像加入/移出）")
+            hlbl.setStyleSheet(f"color: {_cost_color(cost)}; font-size: 11px; font-weight: 700;")
             gl.addWidget(hlbl)
             grid = QGridLayout()
-            grid.setSpacing(4)
-            items = sorted(by_cost[cost], key=lambda x: x["name"])
+            grid.setSpacing(5)
             for idx, c in enumerate(items):
                 uid = c["id"]
-                btn = QPushButton(c["name"])
-                btn.setCheckable(True)
-                btn.setChecked(uid in self.board_units)
-                btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 tnms = " / ".join(traits[t]["name"] for t in (c.get("traits") or ()) if t in traits)
-                btn.setToolTip(f"{c['name']} ({cost}费)\n羁绊：{tnms}")
-                btn.clicked.connect(lambda checked, u=uid: self._toggle_unit(u, checked))
-                self._style_unit_btn(btn, uid in self.board_units)
-                self._unit_btns[uid] = btn
-                grid.addWidget(btn, idx // 6, idx % 6)
+                tile = _SnapshotUnitTile(
+                    c,
+                    self.icon_cache,
+                    checked=(uid in self.board_units),
+                    tooltip=f"{c['name']} ({cost}费)\n羁绊：{tnms}",
+                )
+                tile.clicked.connect(lambda checked, u=uid: self._toggle_unit(u, checked))
+                self._unit_btns[uid] = tile
+                grid.addWidget(tile, idx // 7, idx % 7)
             gl.addLayout(grid)
             self.picker_layout.addWidget(grp)
-            self._cost_groups.append((grp, items))
+            self._cost_groups.append((cost, grp, items))
         self.picker_layout.addStretch(1)
 
-    @staticmethod
-    def _style_unit_btn(btn: QPushButton, checked: bool):
-        if checked:
-            btn.setStyleSheet(
-                f"QPushButton {{ background: rgba(229, 197, 122, 0.28); color: {GOLD_BRIGHT_HEX}; "
-                f"border: 1px solid {GOLD_BRIGHT_HEX}; border-radius: 7px; padding: 4px 5px; font-size: 11px; font-weight: 700; }}"
-            )
-        else:
-            btn.setStyleSheet(
-                f"QPushButton {{ background: rgba(255, 255, 255, 0.05); color: {FG_HEX}; "
-                "border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 7px; padding: 4px 5px; font-size: 11px; }"
-                f"QPushButton:hover {{ border-color: rgba(229, 197, 122, 0.65); }}"
-            )
+    def _on_cost_combo_changed(self, _idx: int):
+        val = self.cost_combo.currentData()
+        if val is None:
+            return
+        self._selected_cost = int(val)
+        self.cost_tabs.set_value(str(self._selected_cost), emit=False)
+        self._apply_picker_filter()
 
-    def _filter_picker(self, text: str):
-        q = (text or "").strip().lower()
+    def _on_cost_tab_changed(self, key: str):
+        self._selected_cost = int(key)
+        idx = self.cost_combo.findData(self._selected_cost)
+        if idx >= 0:
+            self.cost_combo.blockSignals(True)
+            self.cost_combo.setCurrentIndex(idx)
+            self.cost_combo.blockSignals(False)
+        self._apply_picker_filter()
+
+    def _apply_picker_filter(self, _text: str = ""):
+        q = (self.search_edit.text() or "").strip().lower()
         traits = self.mechanics.get("traits") or {}
-        for grp, items in self._cost_groups:
+        for cost, grp, items in self._cost_groups:
+            cost_ok = bool(q) or (self._selected_cost == 0) or (cost == self._selected_cost)
             any_vis = False
             for c in items:
                 tnms = " ".join(traits[t]["name"] for t in (c.get("traits") or ()) if t in traits)
                 hay = f"{c['name']} {c.get('en_name', '')} {tnms}".lower()
-                vis = (not q) or (q in hay)
+                vis = cost_ok and ((not q) or (q in hay))
                 btn = self._unit_btns.get(c["id"])
                 if btn:
                     btn.setVisible(vis)
@@ -2897,35 +3006,70 @@ class QtSmeechSnapshotDialog(QDialog):
         self._refresh_all()
 
     def _reload_live_board(self):
-        if not self.get_live_units:
-            return
         champs = self.mechanics.get("champions") or {}
-        live = [u for u in (self.get_live_units() or ()) if u in champs and u != self._smeech_id]
+        live = []
+        src = "empty"
+        if self.get_live_info:
+            raw_units, src = self.get_live_info()
+            live = [u for u in (raw_units or ()) if u in champs and u != self._smeech_id]
+        elif self.get_live_units:
+            live = [u for u in (self.get_live_units() or ()) if u in champs and u != self._smeech_id]
+            src = "recap" if live else "empty"
+        self._capture_source = src if live else "empty"
         if live:
             self.board_units = list(dict.fromkeys(live))
-            self._refresh_all()
+        self._refresh_all()
+
+    def _update_recap_hint(self):
+        n = len(self.board_units)
+        if self._capture_source == "recap" and n > 0:
+            self.recap_hint_lbl.setText(
+                f"✓ 已从游戏右侧【输出统计】自动读取 {n} 名场上棋子（如有刚卖旧卡，直接点上方头像移除即可）"
+            )
+            self.recap_hint_lbl.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; border: none; background: transparent;")
+        elif self._capture_source == "inferred" and n > 0:
+            self.recap_hint_lbl.setText(
+                f"💡 请打开游戏右侧【输出统计】面板再点「读取当前盘面」获取最准确阵容（当前仅按左侧羁绊推断出 {n} 人）"
+            )
+            self.recap_hint_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; border: none; background: transparent;")
+        elif self._capture_source == "snapshot" and n > 0:
+            self.recap_hint_lbl.setText(
+                "💡 提示：请打开游戏右侧【输出统计】面板，再点右上角「读取当前盘面」可一键刷新为最新最准确阵容"
+            )
+            self.recap_hint_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; border: none; background: transparent;")
+        else:
+            self.recap_hint_lbl.setText(
+                "💡 提示：请先打开游戏右侧【输出统计】面板以获取最准确的阵容，再点「读取当前盘面」（或在下方按费用点选头像）"
+            )
+            self.recap_hint_lbl.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px; border: none; background: transparent;")
 
     def _refresh_all(self):
+        self._update_recap_hint()
         champs = self.mechanics.get("champions") or {}
         bset = set(self.board_units)
         for uid, btn in self._unit_btns.items():
             btn.blockSignals(True)
             btn.setChecked(uid in bset)
-            self._style_unit_btn(btn, uid in bset)
+            btn.apply_selected_style(uid in bset)
             btn.blockSignals(False)
 
         _clear_layout(self.board_grid)
         self.board_title.setText(
-            f"当前快照场上棋子（{len(self.board_units)} 人 · 点击已选名字即可移除，如误留的旧卡）"
+            f"当前快照场上棋子（{len(self.board_units)} 人 · 点击已选头像即可移除，如误留旧卡）"
         )
         if not self.board_units:
-            empty = QLabel("尚未选择棋子，请在下方点选你当前场上的棋子，或点右上角「读取当前盘面」。")
+            empty = QLabel("暂未选中棋子：请先打开游戏右侧【输出统计】后点「读取当前盘面」，或在下方分费点选头像。")
+            empty.setWordWrap(True)
             empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
             self.board_grid.addWidget(empty, 0, 0)
         else:
             for idx, uid in enumerate(self.board_units):
                 nm = champs.get(uid, {}).get("name") or (self.catalog.name(uid) if self.catalog else uid)
-                chip = QPushButton(f"{nm} ×")
+                chip = QPushButton(f" {nm} ×")
+                pix = self.icon_cache.get(uid, 20, radius=4)
+                if pix:
+                    chip.setIcon(QIcon(pix))
+                    chip.setIconSize(QSize(20, 20))
                 chip.setCursor(Qt.CursorShape.PointingHandCursor)
                 chip.setStyleSheet(
                     f"QPushButton {{ background: rgba(72, 199, 142, 0.16); color: {SUCCESS_HEX}; "
@@ -2933,7 +3077,7 @@ class QtSmeechSnapshotDialog(QDialog):
                     "QPushButton:hover { background: rgba(255, 92, 92, 0.24); color: #FFB3B3; border-color: rgba(255, 92, 92, 0.7); }"
                 )
                 chip.clicked.connect(lambda _=False, u=uid: self._remove_unit(u))
-                self.board_grid.addWidget(chip, idx // 5, idx % 5)
+                self.board_grid.addWidget(chip, idx // 4, idx % 4)
 
         # Refresh live Smeech calculation preview
         _clear_layout(self.preview_layout)

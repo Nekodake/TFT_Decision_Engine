@@ -491,19 +491,63 @@ class TestJccMode(unittest.TestCase):
         ]
         self.assertEqual(no_carry_ids, [29, 31, 35])
 
-        # 6) Floating snapshot editor dialog opens non-modal & stay-on-top and edits board cleanly
+        # 5c) AP track swaps Zeri -> Twisted Fate in BOTH Lv10 roster AND final positioning board (row 3, col 5)
+        pl_ap10 = build_overlay_payload(
+            dict(scan_a, stage="5-6", level=10, recap_units=[{"id": SONA_ID}, {"id": TF_ID}]),
+            jcc_cat, target_comp=sona_comp["id"],
+            collab_units=g8_units, collab_group_id=8,
+            smeech_manual_unlocked=True, sona_track_override="ap",
+        )
+        ap10_ids = [u["id"] for u in pl_ap10["roster"]]
+        self.assertIn(TF_ID, ap10_ids)
+        self.assertNotIn(ZERI_ID, ap10_ids)
+        ap_pos_cells = (pl_ap10["detail"]["mini_board"] or {}).get("cells") or []
+        tf_cell = next((c for c in ap_pos_cells if c.get("id") == TF_ID), None)
+        self.assertIsNotNone(tf_cell)
+        self.assertEqual((tf_cell["row"], tf_cell["col"]), (3, 5))
+        self.assertNotIn(ZERI_ID, [c.get("id") for c in ap_pos_cells])
+        self.assertIn("卡牌轨", (pl_ap10["detail"]["mini_board"] or {}).get("source_label", ""))
+
+        pl_ad10 = build_overlay_payload(
+            dict(scan_a, stage="5-6", level=10, recap_units=[{"id": SONA_ID}, {"id": ZERI_ID}]),
+            jcc_cat, target_comp=sona_comp["id"],
+            collab_units=g8_units, collab_group_id=8,
+            smeech_manual_unlocked=True, sona_track_override="ad",
+        )
+        ad10_ids = [u["id"] for u in pl_ad10["roster"]]
+        self.assertIn(ZERI_ID, ad10_ids)
+        self.assertNotIn(TF_ID, ad10_ids)
+        ad_pos_cells = (pl_ad10["detail"]["mini_board"] or {}).get("cells") or []
+        zeri_cell = next((c for c in ad_pos_cells if c.get("id") == ZERI_ID), None)
+        self.assertIsNotNone(zeri_cell)
+        self.assertEqual((zeri_cell["row"], zeri_cell["col"]), (3, 4))
+        self.assertIn("泽丽轨", (pl_ad10["detail"]["mini_board"] or {}).get("source_label", ""))
+
+        # 6) Floating snapshot editor dialog opens non-modal & stay-on-top, prompts Output Stats, uses cost dropdown + portrait tiles
         app = QApplication.instance() or QApplication([])
         applied = []
         dlg = QtSmeechSnapshotDialog(
             jcc_cat,
             initial_units=snap_board,
+            initial_source="recap",
             collab_units=g8_units,
+            get_live_info=lambda: (["DA_Mel19", "DA_Galio19", "DA_Bard19"], "recap"),
             on_apply=lambda u, h: applied.append((u, h)),
             floating=True,
         )
         try:
             self.assertFalse(dlg.isModal())
             self.assertTrue(bool(dlg.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
+            self.assertIn("输出统计", dlg.recap_hint_lbl.text())
+            # Cost dropdown & tabs switch visible cost group cleanly
+            self.assertEqual(dlg.cost_combo.currentData(), 4)
+            dlg.cost_tabs.set_value("5", emit=True)
+            self.assertEqual(dlg.cost_combo.currentData(), 5)
+            # Reload from live info populates live recap units
+            dlg._clear_units()
+            self.assertEqual(dlg.board_units, [])
+            dlg._reload_live_board()
+            self.assertEqual(dlg.board_units, ["DA_Mel19", "DA_Galio19", "DA_Bard19"])
             dlg._remove_unit("DA_Galio19")
             self.assertNotIn("DA_Galio19", dlg.board_units)
             dlg._apply_and_close(["DA_Viego19"])
@@ -512,6 +556,54 @@ class TestJccMode(unittest.TestCase):
             app.processEvents()
         finally:
             dlg.close()
+
+        # 7) _TrackSlideSwitch switches between ad (物) and ap (法) cleanly
+        from tft_assistant.qt_ui.overlay import _TrackSlideSwitch
+        picked_tracks = []
+        sw = _TrackSlideSwitch("ap", lambda tr: picked_tracks.append(tr))
+        sw._commit("ad")
+        sw._commit("ap")
+        self.assertEqual(picked_tracks, ["ad", "ap"])
+
+        # 8) _get_live_board_for_tools reads recap_units (fixing empty snapshot bug!)
+        from tft_assistant.qt_ui.app import QtApp
+        dummy_app = type("DummyApp", (), {"last_board_scan": {
+            "recap_units": [{"id": "DA_Mel19", "name": "梅尔"}, {"id": "DA_Galio19", "name": "加里奥"}],
+            "level": 8,
+            "stage": "4-2",
+        }})()
+        live_res = QtApp._get_live_board_for_tools(dummy_app)
+        self.assertEqual(live_res["units"], ["DA_Mel19", "DA_Galio19"])
+        self.assertEqual(live_res["source"], "recap")
+        self.assertTrue(live_res["has_recap"])
+
+        # 9) S19Tools Collab tab warns when 2 selected units still leave multiple candidate pools
+        from tft_assistant.qt_ui.s19_tools import QtS19ToolsDialog
+        tools_dlg = QtS19ToolsDialog(jcc_cat, initial_tab="collab")
+        try:
+            self.assertIn("2~3", tools_dlg.collab_match_hint.text())
+            # Pick a 2-unit pair that matches >1 pool
+            ambig_pair = None
+            groups = mech["collab_groups"]
+            for i, g in enumerate(groups):
+                us = g["units"]
+                for a in range(len(us)):
+                    for b in range(a + 1, len(us)):
+                        m = [x for x in groups if us[a] in x["units"] and us[b] in x["units"]]
+                        if len(m) > 1:
+                            ambig_pair = (us[a], us[b])
+                            break
+                    if ambig_pair:
+                        break
+                if ambig_pair:
+                    break
+            self.assertIsNotNone(ambig_pair)
+            tools_dlg.collab_selected = list(ambig_pair)
+            tools_dlg._refresh_collab_view()
+            self.assertIn("尚未唯一", tools_dlg.collab_match_hint.text())
+            app.processEvents()
+        finally:
+            tools_dlg.close()
 
 
 if __name__ == "__main__":

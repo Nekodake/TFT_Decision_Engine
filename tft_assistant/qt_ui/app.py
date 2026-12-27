@@ -698,6 +698,7 @@ class QtApp(QMainWindow):
             on_clear_smeech_snapshot=self.clear_smeech_snapshot,
             on_toggle_smeech_unlocked=self.toggle_smeech_manual_unlocked,
             on_toggle_sona_track=self.toggle_sona_track,
+            on_set_sona_track=self.set_sona_track,
             on_exit_augment=self.exit_augment_view,
             on_reset_initial=self.reset_overlay_to_initial,
             on_refresh=lambda: self.scan_current_board(trigger="overlay"),
@@ -1306,11 +1307,12 @@ class QtApp(QMainWindow):
         self.overlay_force_list = False
         self.set_target_comp(comp_id)
 
-    def _live_smeech_snapshot_candidates(self):
+    def _live_smeech_snapshot_info(self):
         from ..s19_mechanics import SMEECH_ID, load_s19_mechanics
         mech = load_s19_mechanics()
         champs = mech.get("champions") or {}
         live = self._get_live_board_for_tools() or {}
+        source = str(live.get("source") or "empty")
         raw = [u for u in (live.get("units") or ()) if u in champs and u != SMEECH_ID]
         scan = self.last_board_scan or {}
         live_tids = {t.get("id") for t in (scan.get("traits") or ()) if isinstance(t, dict) and t.get("id")}
@@ -1324,12 +1326,19 @@ class QtApp(QMainWindow):
         lv = live.get("level")
         if isinstance(lv, int) and 4 <= lv <= 10:
             raw = raw[:lv]
-        return list(dict.fromkeys(raw))
+        dedup = list(dict.fromkeys(raw))
+        if not dedup:
+            source = "empty"
+        return dedup, source
+
+    def _live_smeech_snapshot_candidates(self):
+        units, _ = self._live_smeech_snapshot_info()
+        return units
 
     def capture_smeech_snapshot(self):
-        units = self._live_smeech_snapshot_candidates()
+        units, source = self._live_smeech_snapshot_info()
         if not units:
-            self.set_status("暂未识别到场上棋子，已为你打开「改棋子」浮窗手动点选当前盘面。")
+            self.set_status("暂未识别到场上棋子（请先打开游戏右侧【输出统计】），已为你打开「改棋子」浮窗。")
             self.open_smeech_snapshot_editor()
             return
         self.smeech_snapshot_units = list(units)
@@ -1338,7 +1347,12 @@ class QtApp(QMainWindow):
         self.update_overlay()
         cat = self.ranking_catalog or self.catalog
         names = "、".join(cat.name(u) for u in units[:8]) if cat else ""
-        self.set_status(f"已拍下史密奇盘面快照（{len(units)}人：{names}），方案已锁定不再横跳！可点「✎改棋子」微调。")
+        src_note = (
+            "来自【输出统计】"
+            if source == "recap"
+            else "按左侧羁绊推断，打开【输出统计】后重拍更准"
+        )
+        self.set_status(f"已拍下史密奇盘面快照（{len(units)}人·{src_note}：{names}），方案已锁定不再横跳！可点「✎改棋子」微调。")
 
     def clear_smeech_snapshot(self):
         self.smeech_snapshot_units = []
@@ -1361,6 +1375,17 @@ class QtApp(QMainWindow):
             hl_txt = " · 商店高亮补牌：" + " + ".join(cat.name(u) for u in self.smeech_highlight_units[:4])
         self.set_status(f"已锁定史密奇盘面快照（{len(self.smeech_snapshot_units)}人）{hl_txt}。")
 
+    def set_sona_track(self, track):
+        if track not in ("ap", "ad"):
+            return
+        if self.sona_track_override == track:
+            return
+        self.sona_track_override = track
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        lbl = "物理·泽丽轨（借合奏过渡泽丽95）" if track == "ad" else "法系·卡牌轨（9级卡牌+史密奇）"
+        self.set_status(f"琴女路线已切换为「{lbl}」，站位、大成名单与商店高亮已同步更新。")
+
     def toggle_sona_track(self):
         from ..s19_mechanics import detect_sona_track
         if self.sona_track_override in ("ap", "ad"):
@@ -1376,12 +1401,7 @@ class QtApp(QMainWindow):
                 if iid and "component" not in str(iid).casefold()
             ]
             cur = detect_sona_track(self.active_collab_units, completed_items=comp_items)
-        nxt = "ad" if cur == "ap" else "ap"
-        self.sona_track_override = nxt
-        self._last_shop_fingerprint = None
-        self.update_overlay()
-        lbl = "物理·泽丽轨（借合奏过渡泽丽95）" if nxt == "ad" else "法系·卡牌轨（9级卡牌+史密奇）"
-        self.set_status(f"琴女路线已切换为「{lbl}」，6级过渡与9级商店高亮已同步更新。")
+        self.set_sona_track("ad" if cur == "ap" else "ap")
 
     def toggle_smeech_manual_unlocked(self):
         self.smeech_manual_unlocked = not self.smeech_manual_unlocked
@@ -1405,12 +1425,18 @@ class QtApp(QMainWindow):
             self._smeech_snap_dlg.raise_()
             self._smeech_snap_dlg.activateWindow()
             return
-        init_units = list(self.smeech_snapshot_units) if self.smeech_snapshot_units else self._live_smeech_snapshot_candidates()
+        if self.smeech_snapshot_units:
+            init_units = list(self.smeech_snapshot_units)
+            init_source = "snapshot"
+        else:
+            init_units, init_source = self._live_smeech_snapshot_info()
         dlg = QtSmeechSnapshotDialog(
             catalog,
             initial_units=init_units,
+            initial_source=init_source,
             collab_units=self.active_collab_units,
             get_live_units=self._live_smeech_snapshot_candidates,
+            get_live_info=self._live_smeech_snapshot_info,
             on_apply=self.apply_smeech_snapshot,
             on_clear=self.clear_smeech_snapshot,
             floating=True,
@@ -3270,11 +3296,35 @@ class QtApp(QMainWindow):
 
     def _get_live_board_for_tools(self):
         scan = self.last_board_scan or {}
-        units = list(scan.get("owned_units") or [])
-        if not units:
-            units = list(scan.get("board_units") or [])
+        recap_ids = [
+            (u.get("id") if isinstance(u, dict) else str(u or ""))
+            for u in (scan.get("recap_units") or ())
+        ]
+        recap_ids = [u for u in dict.fromkeys(recap_ids) if u]
+        if recap_ids:
+            return {
+                "units": recap_ids,
+                "source": "recap",
+                "has_recap": True,
+                "level": scan.get("level"),
+                "stage": scan.get("stage"),
+            }
+        # Fallback: deduce board from left-rail traits + bought/unlocked evidence when Output Stats is closed
+        from ..overlay_model import _infer_board_ids
+        inferred = [u for u in _infer_board_ids(scan) if u]
+        if inferred:
+            return {
+                "units": list(dict.fromkeys(inferred)),
+                "source": "inferred",
+                "has_recap": False,
+                "level": scan.get("level"),
+                "stage": scan.get("stage"),
+            }
+        legacy = list(scan.get("owned_units") or []) or list(scan.get("board_units") or [])
         return {
-            "units": units,
+            "units": list(dict.fromkeys(u for u in legacy if u)),
+            "source": "legacy" if legacy else "empty",
+            "has_recap": False,
             "level": scan.get("level"),
             "stage": scan.get("stage"),
         }

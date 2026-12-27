@@ -3754,8 +3754,110 @@ def build_late_cap_and_emblem_hint(details, units, early_board, carry_id, tank_i
     return {"cap_line": cap_line, "emblem_line": emblem_line, "flex_swap_line": flex_swap_line}
 
 
+def _is_sona_comp_record(details, units=None) -> bool:
+    name = str((details or {}).get("name") or "")
+    if "琴女" in name or "娑娜" in name:
+        return True
+    for u in (units or (details or {}).get("units") or ()):
+        uid = u.get("id") if isinstance(u, dict) else u
+        if uid == SONA_ID:
+            return True
+    return False
+
+
+def _apply_sona_track_to_units(units, details, catalog, sona_track="ap"):
+    """Swap Zeri <-> Twisted Fate in Sona 10-unit final roster according to selected AD/AP track."""
+    if not units or not _is_sona_comp_record(details, units):
+        return list(units or [])
+    known = (catalog.entities.get("champions") or {}) if catalog else {}
+    out = [dict(u) if isinstance(u, dict) else u for u in units]
+    present = {(u.get("id") if isinstance(u, dict) else u) for u in out}
+    if sona_track == "ap" and ZERI_ID in present and TF_ID not in present:
+        tf_info = known.get(TF_ID) or {}
+        tf_name = catalog.name(TF_ID) if catalog else "崔斯特"
+        tf_cost = int(tf_info.get("cost") or 5)
+        for idx, u in enumerate(out):
+            if isinstance(u, dict) and u.get("id") == ZERI_ID:
+                out[idx] = {**u, "id": TF_ID, "name": tf_name, "cost": tf_cost}
+                break
+    elif sona_track == "ad" and TF_ID in present and ZERI_ID not in present:
+        z_info = known.get(ZERI_ID) or {}
+        z_name = catalog.name(ZERI_ID) if catalog else "泽丽"
+        z_cost = int(z_info.get("cost") or 5)
+        for idx, u in enumerate(out):
+            if isinstance(u, dict) and u.get("id") == TF_ID:
+                out[idx] = {**u, "id": ZERI_ID, "name": z_name, "cost": z_cost}
+                break
+    return out
+
+
+def _apply_sona_track_to_positioning(mini_board, details, catalog, sona_track="ap"):
+    """Synchronize Sona final 4x7 positioning board between AP (TF) and AD (Zeri) tracks."""
+    if not mini_board or not isinstance(mini_board, dict) or not _is_sona_comp_record(details):
+        return mini_board
+    cells = [dict(c) for c in (mini_board.get("cells") or ())]
+    if not cells:
+        return mini_board
+    known = (catalog.entities.get("champions") or {}) if catalog else {}
+    occupied = {(c.get("row"), c.get("col")) for c in cells if isinstance(c, dict)}
+    present = {c.get("id") for c in cells if isinstance(c, dict) and c.get("id")}
+
+    if sona_track == "ap":
+        if ZERI_ID in present and TF_ID not in present:
+            tf_info = known.get(TF_ID) or {}
+            tf_name = catalog.name(TF_ID) if catalog else "崔斯特"
+            tf_cost = int(tf_info.get("cost") or 5)
+            # Standard TF backline slot right next to corner Sona (row 3, col 5); fallback to Zeri's slot if taken
+            target_rc = (3, 5) if (3, 5) not in occupied else None
+            for idx, c in enumerate(cells):
+                if c.get("id") == ZERI_ID:
+                    r, col = target_rc if target_rc is not None else (int(c.get("row", 3)), int(c.get("col", 4)))
+                    cells[idx] = {
+                        **c,
+                        "id": TF_ID,
+                        "name": tf_name,
+                        "cost": tf_cost,
+                        "row": r,
+                        "col": col,
+                        "board_index": r * 7 + col,
+                    }
+                    break
+        src_lbl = "琴女17（法·卡牌轨）站位 · 崔斯特站后排次角配合娑娜集火（解锁洛：下蔚+贾克斯→上洛+佛耶戈）"
+    else:
+        if TF_ID in present and ZERI_ID not in present:
+            z_info = known.get(ZERI_ID) or {}
+            z_name = catalog.name(ZERI_ID) if catalog else "泽丽"
+            z_cost = int(z_info.get("cost") or 5)
+            target_rc = (3, 4) if (3, 4) not in occupied else None
+            for idx, c in enumerate(cells):
+                if c.get("id") == TF_ID:
+                    r, col = target_rc if target_rc is not None else (int(c.get("row", 3)), int(c.get("col", 5)))
+                    cells[idx] = {
+                        **c,
+                        "id": ZERI_ID,
+                        "name": z_name,
+                        "cost": z_cost,
+                        "row": r,
+                        "col": col,
+                        "board_index": r * 7 + col,
+                    }
+                    break
+        src_lbl = "琴女17（物·泽丽轨）站位 · 泽丽后排偏右协同娑娜输出（解锁洛：下蔚+贾克斯→上洛+佛耶戈）"
+
+    return {
+        **mini_board,
+        "cells": cells,
+        "source_label": src_lbl,
+    }
+
+
 def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_target, slams=None, *, owned_augments=None, collab_units=None, sona_track="ap"):
-    units = list((details or entry or {}).get("units") or [])
+    units = _apply_sona_track_to_units(
+        list((details or entry or {}).get("units") or []),
+        details or entry,
+        catalog,
+        sona_track=sona_track,
+    )
     three_star_ids = [u["id"] for u in ((details or entry or {}).get("three_star_targets") or [])]
     gear_raw = (details or entry or {}).get("gear") or []
     role_gear = list(core_gear(gear_raw))
@@ -3873,7 +3975,12 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
             clean = first_tip.strip().replace("\n", " ")
             guide_summary = f"{details.get('guide_title', '玩法')}：{clean[:72]}" + ("…" if len(clean) > 72 else "")
 
-    mini_board = resolve_positioning(details, catalog)
+    mini_board = _apply_sona_track_to_positioning(
+        resolve_positioning(details, catalog),
+        details or entry,
+        catalog,
+        sona_track=sona_track,
+    )
     early_board = resolve_early_board(details, catalog, collab_units=collab_units, sona_track=sona_track)
     pace_badge = (details or entry or {}).get("pace_badge", "")
     guide_title = (details or {}).get("guide_title", "")
@@ -4281,7 +4388,7 @@ def build_sona_and_smeech_plan(
             phase_shop_ids = list(ordered_ids)
         else:
             phase_headline = "① 3 合奏叠层保血期（Lv4~7）"
-            phase_tip = "看到任意 1~2 张合奏卡后点「定合奏池」，自动生成本局专属 6 级法系过渡与 8 级史密奇骨架！"
+            phase_tip = "商店看到 2~3 张合奏卡后点「合奏池」（通常点满 3 张唯一定位），自动生成本局专属 6 级过渡与 8 级史密奇骨架"
             early_raw = [u["id"] for u in (details.get("reference") or {}).get("early_units") or [] if isinstance(u, dict) and u.get("id")]
             low_cost = [u["id"] for u in (units or ()) if int(u.get("cost") or 5) <= 3]
             fallback_ids = list(dict.fromkeys([*early_raw, *low_cost]))[:6]

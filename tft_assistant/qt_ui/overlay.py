@@ -44,6 +44,95 @@ OVERLAY_FONT_SCALES = {
 _FONT_PX_RE = re.compile(r"(font-size\s*:\s*)(\d+(?:\.\d+)?)(px)", re.I)
 
 
+class _TrackSlideSwitch(QFrame):
+    """Compact horizontal sliding capsule toggle for 物 (AD/Zeri) | 法 (AP/TF) Sona track."""
+
+    def __init__(self, active_track: str, on_select, *, scale: float = 1.0, parent=None):
+        super().__init__(parent)
+        self._value = "ad" if active_track == "ad" else "ap"
+        self._on_select = on_select
+        self._drag_start_x = None
+        sc = max(0.75, min(1.80, float(scale or 1.0)))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(max(20, round(22 * sc)))
+        self.setFixedWidth(max(48, round(58 * sc)))
+        rad = max(9, round(11 * sc))
+        self.setToolTip(
+            "左右滑动或点击切换路线：\n"
+            "• 物 = 物理·泽丽轨（借合奏过渡泽丽95 → 10级琴女泽丽）\n"
+            "• 法 = 法系·卡牌轨（9级卡牌+史密奇 → 10级琴女卡牌）"
+        )
+        self.setStyleSheet(
+            f"_TrackSlideSwitch {{ background: rgba(14, 17, 24, 0.90); "
+            f"border: 1px solid rgba(229, 197, 122, 0.52); border-radius: {rad}px; }}"
+            "_TrackSlideSwitch:hover { border-color: rgba(244, 217, 152, 0.92); }"
+        )
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(0)
+        self._lbl_ad = QLabel("物")
+        self._lbl_ap = QLabel("法")
+        for lbl in (self._lbl_ad, self._lbl_ap):
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            lay.addWidget(lbl, 1)
+        self._refresh_visuals()
+
+    def _refresh_visuals(self):
+        ad_on = (self._value == "ad")
+        thumb_on = (
+            "background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #F3D998,stop:1 #C9A14A); "
+            "color: #16181F; border-radius: 8px; font-size: 10.5px; font-weight: 800; border: none;"
+        )
+        thumb_off = (
+            f"background: transparent; color: {MUTED_HEX}; "
+            "border-radius: 8px; font-size: 10px; font-weight: 600; border: none;"
+        )
+        self._lbl_ad.setStyleSheet(thumb_on if ad_on else thumb_off)
+        self._lbl_ap.setStyleSheet(thumb_on if not ad_on else thumb_off)
+
+    def _commit(self, nxt: str):
+        if nxt not in ("ad", "ap"):
+            return
+        if nxt != self._value:
+            self._value = nxt
+            self._refresh_visuals()
+            if self._on_select:
+                self._on_select(nxt)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_start_x = event.position().x()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_start_x is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            dx = event.position().x() - self._drag_start_x
+            if abs(dx) >= 8:
+                self._commit("ap" if dx > 0 else "ad")
+                self._drag_start_x = event.position().x()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._drag_start_x is not None:
+            x = event.position().x()
+            dx = x - self._drag_start_x
+            self._drag_start_x = None
+            if abs(dx) >= 8:
+                self._commit("ap" if dx > 0 else "ad")
+            else:
+                clicked = "ad" if x < (self.width() / 2.0) else "ap"
+                # Clicking the inactive side switches to it; clicking the active side toggles for quick 1-click flip
+                self._commit(clicked if clicked != self._value else ("ap" if self._value == "ad" else "ad"))
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 def _font_scale_factor(mode: str | None) -> float:
     return OVERLAY_FONT_SCALES.get(str(mode or "normal").strip().lower(), 1.0)
 
@@ -1064,7 +1153,7 @@ class QtAdviceOverlay(QWidget):
                  on_open_s19_tab=None, on_scale_changed=None,
                  on_capture_smeech_snapshot=None, on_edit_smeech_snapshot=None,
                  on_clear_smeech_snapshot=None, on_toggle_smeech_unlocked=None,
-                 on_toggle_sona_track=None, compat_mode=None):
+                 on_toggle_sona_track=None, on_set_sona_track=None, compat_mode=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -1112,6 +1201,7 @@ class QtAdviceOverlay(QWidget):
         self.on_clear_smeech_snapshot = on_clear_smeech_snapshot
         self.on_toggle_smeech_unlocked = on_toggle_smeech_unlocked
         self.on_toggle_sona_track = on_toggle_sona_track
+        self.on_set_sona_track = on_set_sona_track
 
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
@@ -2223,7 +2313,15 @@ class QtAdviceOverlay(QWidget):
             nm.setFont(qfont(10, True))
             nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
             top.addWidget(nm, 1)
-            if payload.get("pace_badge"):
+            if sona_plan and (self.on_set_sona_track or self.on_toggle_sona_track):
+                cur_tr = sona_plan.get("track") or "ap"
+                def _pick_track(nxt):
+                    if self.on_set_sona_track:
+                        self.on_set_sona_track(nxt)
+                    elif self.on_toggle_sona_track:
+                        self.on_toggle_sona_track()
+                top.addWidget(_TrackSlideSwitch(cur_tr, _pick_track, scale=self.overlay_scale * self._font_scale))
+            elif payload.get("pace_badge"):
                 top.addWidget(pill_badge(payload["pace_badge"]))
             if self.on_toggle_list:
                 top.addWidget(_mini_btn("看推荐", lambda: self.on_toggle_list(True)))
@@ -2233,7 +2331,7 @@ class QtAdviceOverlay(QWidget):
 
             if sona_plan:
                 phase_row = QHBoxLayout()
-                phase_row.setSpacing(4)
+                phase_row.setSpacing(3)
                 active_pid = sona_plan.get("active_phase")
                 for ph in (sona_plan.get("phases") or []):
                     pid = ph["id"]
@@ -2244,20 +2342,12 @@ class QtAdviceOverlay(QWidget):
                         tooltip="切换琴女阶段视图（再次点击当前阶段恢复自动跟随等级）",
                     ))
                 phase_row.addStretch(1)
-                if self.on_toggle_sona_track:
-                    t_lbl = sona_plan.get("track_label") or "卡牌轨"
-                    phase_row.addWidget(_mini_btn(
-                        t_lbl,
-                        self.on_toggle_sona_track,
-                        active=bool(sona_plan.get("track_manual")),
-                        tooltip="点击一键切换「卡牌轨（法系过渡→9级卡牌史密奇）」/「泽丽轨（物理过渡→9级泽丽史密奇）」",
-                    ))
                 if self.on_open_s19_tab or self.on_open_s19_tools:
                     phase_row.addWidget(_mini_btn(
-                        "定合奏池",
+                        "合奏池",
                         lambda: (self.on_open_s19_tab("collab") if self.on_open_s19_tab else self.on_open_s19_tools()),
                         active=(not sona_plan.get("has_collab_pool")),
-                        tooltip="打开琴女合奏池反查：点 1~2 张合奏卡秒定本局合奏池并同步商店高亮",
+                        tooltip="打开琴女合奏池反查：点选 2~3 张合奏卡唯一定位本局合奏池并同步商店高亮",
                     ))
                     phase_row.addWidget(_mini_btn(
                         "史密奇",
