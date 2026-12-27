@@ -7,8 +7,9 @@
 <p align="center">
   面向《云顶之弈》国服 PC 端的纯本地 2D 视觉决策助手<br/>
   无付费 API 依赖 · 不读取内存 · 不模拟键鼠操作 · 100% 绿色合规<br/>
-  <strong>官方玩家交流与反馈 QQ 群：<code>1051977533</code></strong>
-  支持作者：https://ifdian.net/a/NekodakeRise
+  <strong>官方玩家交流与反馈 QQ 群：<code>1051977533</code></strong><br/>
+  <strong><a href="https://ifdian.net/a/NekodakeRise">爱发电随缘支持（永久免费开源 · 纯自愿赞助）</a></strong><br/>
+  <sub>特别鸣谢赞助者：<strong>AAA直升机批发科比</strong>、<strong>六百个提莫</strong>（以及 2 位不留名支持者 · 发电后欢迎私信或进群补充署名）</sub>
 </p>
 
 ---
@@ -144,6 +145,19 @@ TFT_Decision_Engine/
 
 - **官方 QQ 交流群**：`1051977533`（最新版本同步、问题排查、S19 阵容/机制讨论与新需求建议）
 - **GitHub Issues / PR**：欢迎直接提交 Issue 反馈问题或发起 Pull Request 共同完善 TDE！
+
+---
+
+## 赞助与致谢
+
+TDE 全部核心功能**永久免费开源**，无付费墙、不强制付费。如果助手帮你在云顶里多吃了一把鸡，欢迎前往爱发电随缘支持项目长期更新：
+
+- **爱发电主页**：https://ifdian.net/a/NekodakeRise （单次发电不会自动续费，发电后可在爱发电私信或在官方 QQ 群 `1051977533` 告知希望展示的昵称）
+
+### 特别鸣谢赞助者
+- **AAA直升机批发科比**
+- **六百个提莫**
+- 以及 **2 位默默支持的不留名赞助者**（随时欢迎私信或进群补充署名）
 
 ---
 

@@ -2,8 +2,10 @@
 from datetime import datetime
 import json
 from pathlib import Path
+import threading
+import urllib.request
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout,
@@ -12,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 from .localized import QComboBox, QDialog, QLabel, QLineEdit, QPushButton
 
-from .. import APP_VERSION, ISSUES_URL, RELEASES_URL, diagnostics as debug
+from .. import AIFADIAN_URL, APP_VERSION, GITHUB_REPO, ISSUES_URL, RELEASES_URL, diagnostics as debug
 from ..comp_library import CompLibrary
 from ..data import DATA, atomic_json
 from ..hotkeys import (
@@ -910,6 +912,17 @@ class QtSettingsDialog(QDialog):
 
         self._sync_toggle_dependencies()
         self.tabs.addTab(toggles_tab, "商店高亮与提醒开关")
+
+        # Tab 3: Dedicated Sponsor Thank-You & Voluntary Support Tab
+        self.sponsors_panel = SponsorsPanel(fetch_remote=False)
+        self._sponsors_tab_idx = self.tabs.addTab(self.sponsors_panel, "赞助与致谢")
+        self._sponsors_refreshed = False
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
+    def _on_tab_changed(self, idx: int):
+        if idx == self._sponsors_tab_idx and not self._sponsors_refreshed:
+            self._sponsors_refreshed = True
+            self.sponsors_panel.refresh_remote()
 
     def _sync_toggle_dependencies(self):
         hl_on = bool(self.pref_toggles["shop_highlight"].isChecked())
@@ -1936,6 +1949,258 @@ class QtChangelogDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         footer.addWidget(close_btn)
         root.addLayout(footer)
+
+
+def _normalize_sponsors_payload(raw: object) -> dict:
+    data = raw if isinstance(raw, dict) else {}
+    sponsors: list[dict[str, str]] = []
+    for item in data.get("sponsors") or []:
+        if isinstance(item, str) and item.strip():
+            sponsors.append({"name": item.strip(), "note": ""})
+        elif isinstance(item, dict):
+            name = str(item.get("name") or "").strip()
+            if name:
+                sponsors.append({"name": name, "note": str(item.get("note") or "").strip()})
+    try:
+        anon = max(0, int(data.get("anonymous_count") or 0))
+    except (TypeError, ValueError):
+        anon = 0
+    return {
+        "aifadian_url": str(data.get("aifadian_url") or AIFADIAN_URL).strip() or AIFADIAN_URL,
+        "qq_group": str(data.get("qq_group") or "1051977533").strip() or "1051977533",
+        "updated_at": str(data.get("updated_at") or "").strip(),
+        "anonymous_count": anon,
+        "sponsors": sponsors,
+    }
+
+
+def load_local_sponsors() -> dict:
+    """Load bundled offline sponsor thank-you list from tft_assistant/assets/sponsors.json."""
+    from ..data import ASSETS
+
+    path = ASSETS / "sponsors.json"
+    if not path.is_file():
+        return _normalize_sponsors_payload({})
+    try:
+        return _normalize_sponsors_payload(json.loads(path.read_text(encoding="utf-8")))
+    except Exception:
+        return _normalize_sponsors_payload({})
+
+
+def fetch_remote_sponsors(timeout: float = 4.0) -> dict | None:
+    """Fetch latest sponsors.json from China-accessible CDN/raw mirrors without blocking UI."""
+    raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/tft_assistant/assets/sponsors.json"
+    urls = (
+        f"https://edgeone.gh-proxy.com/{raw_url}",
+        f"https://gh-proxy.org/{raw_url}",
+        f"https://fastly.jsdelivr.net/gh/{GITHUB_REPO}@main/tft_assistant/assets/sponsors.json",
+        raw_url,
+    )
+    for url in urls:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": f"TDE/{APP_VERSION}"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("sponsors"), list):
+                return _normalize_sponsors_payload(raw)
+        except Exception:
+            continue
+    return None
+
+
+class SponsorsPanel(QWidget):
+    """Reusable obsidian-gold sponsor thank-you wall & voluntary Aifadian support panel."""
+
+    _remote_loaded = Signal(dict)
+    _remote_failed = Signal()
+
+    def __init__(self, *, parent=None, fetch_remote: bool = False):
+        super().__init__(parent)
+        self.setObjectName("sponsorsPanel")
+        self.setStyleSheet("#sponsorsPanel { background: transparent; }")
+        self._payload = load_local_sponsors()
+        self._loading = False
+        self._remote_loaded.connect(self._apply_remote_payload)
+        self._remote_failed.connect(self._on_remote_failed)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(6, 10, 6, 6)
+        root.setSpacing(12)
+
+        top = QHBoxLayout()
+        title = QLabel("TDE 赞助致谢名单")
+        title.setFont(qfont(13, True))
+        title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        top.addWidget(title)
+        top.addStretch(1)
+        self._status_lbl = QLabel("免费开源 · 纯自愿支持")
+        self._status_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        top.addWidget(self._status_lbl)
+        root.addLayout(top)
+
+        intro_card = GlassCard(radius=11, clickable=False)
+        il = QVBoxLayout(intro_card)
+        il.setContentsMargins(14, 12, 14, 12)
+        il.setSpacing(6)
+        intro_lbl = QLabel(
+            "TDE 全部核心功能永久免费开源，无付费墙、不读取或修改游戏内存。"
+            "如果助手帮你多吃了一把鸡，欢迎在爱发电随缘发电支持项目长期维护与新赛季适配。"
+        )
+        intro_lbl.setWordWrap(True)
+        intro_lbl.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px; line-height: 1.45;")
+        il.addWidget(intro_lbl)
+        self._hint_lbl = QLabel("")
+        self._hint_lbl.setWordWrap(True)
+        self._hint_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._hint_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        il.addWidget(self._hint_lbl)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+        self._afd_btn = QPushButton("前往爱发电支持作者")
+        self._afd_btn.setProperty("variant", "gold")
+        self._afd_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl(self._payload.get("aifadian_url") or AIFADIAN_URL))
+        )
+        action_row.addWidget(self._afd_btn)
+        self._refresh_btn = QPushButton("同步最新名单")
+        self._refresh_btn.setProperty("variant", "ghost")
+        self._refresh_btn.setToolTip("从项目仓库拉取最新赞助致谢名单（无需更新安装包）")
+        self._refresh_btn.clicked.connect(self.refresh_remote)
+        action_row.addWidget(self._refresh_btn)
+        action_row.addStretch(1)
+        il.addLayout(action_row)
+        root.addWidget(intro_card)
+
+        sec_hdr = QLabel("特别鸣谢赞助者")
+        sec_hdr.setFont(qfont(10.5, True))
+        sec_hdr.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; padding-left: 2px;")
+        root.addWidget(sec_hdr)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        host = QWidget()
+        host.setObjectName("sponsorsScrollHost")
+        host.setStyleSheet("#sponsorsScrollHost { background: transparent; }")
+        self._list_lay = QVBoxLayout(host)
+        self._list_lay.setContentsMargins(0, 0, 6, 0)
+        self._list_lay.setSpacing(8)
+        scroll.setWidget(host)
+        root.addWidget(scroll, 1)
+
+        self._render_sponsors()
+
+        if fetch_remote:
+            self.refresh_remote()
+
+    def refresh_remote(self):
+        if self._loading:
+            return
+        self._loading = True
+        self._refresh_btn.setEnabled(False)
+        self._status_lbl.setText("正在同步最新名单...")
+
+        def _worker():
+            remote = fetch_remote_sponsors(timeout=3.5)
+            try:
+                if remote:
+                    self._remote_loaded.emit(remote)
+                else:
+                    self._remote_failed.emit()
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_remote_payload(self, payload: dict):
+        self._loading = False
+        self._refresh_btn.setEnabled(True)
+        self._payload = payload
+        self._render_sponsors()
+
+    def _on_remote_failed(self):
+        self._loading = False
+        self._refresh_btn.setEnabled(True)
+        self._render_sponsors()
+
+    def _render_sponsors(self):
+        _clear_layout(self._list_lay)
+        qq = self._payload.get("qq_group") or "1051977533"
+        updated = self._payload.get("updated_at") or ""
+        self._hint_lbl.setText(
+            f"发电后可在爱发电私信或在官方 QQ 群 {qq} 告知希望展示的昵称，将同步写入致谢名单。"
+        )
+        if updated:
+            self._status_lbl.setText(f"免费开源 · 名单更新于 {updated}")
+        else:
+            self._status_lbl.setText("免费开源 · 纯自愿支持")
+
+        sponsors = self._payload.get("sponsors") or []
+        anon = int(self._payload.get("anonymous_count") or 0)
+
+        if sponsors:
+            for idx, item in enumerate(sponsors, start=1):
+                card = GlassCard(radius=10, clickable=False)
+                row = QHBoxLayout(card)
+                row.setContentsMargins(14, 10, 14, 10)
+                row.setSpacing(10)
+                row.addWidget(pill_badge(f"#{idx}", GOLD_BRIGHT_HEX))
+                name_lbl = QLabel(item["name"])
+                name_lbl.setFont(qfont(11.5, True))
+                name_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                name_lbl.setStyleSheet(f"color: {FG_HEX};")
+                row.addWidget(name_lbl)
+                if item.get("note"):
+                    note_lbl = QLabel(item["note"])
+                    note_lbl.setWordWrap(True)
+                    note_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+                    row.addWidget(note_lbl, 1)
+                else:
+                    row.addStretch(1)
+                self._list_lay.addWidget(card)
+        else:
+            empty = QLabel("感谢每一位使用和反馈建议的玩家，期待首位署名赞助者。")
+            empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 12px;")
+            self._list_lay.addWidget(empty)
+
+        if anon > 0:
+            anon_lbl = QLabel(f"以及 {anon} 位默默支持的不留名赞助者（随时欢迎私信或进群补充署名）。")
+            anon_lbl.setWordWrap(True)
+            anon_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px; padding: 4px 2px;")
+            self._list_lay.addWidget(anon_lbl)
+
+        self._list_lay.addStretch(1)
+
+
+class QtSponsorsDialog(QDialog):
+    """Standalone dialog wrapper around SponsorsPanel."""
+
+    def __init__(self, *, parent=None, fetch_remote: bool = True):
+        super().__init__(parent)
+        self.setWindowTitle("赞助致谢与支持作者 — TDE")
+        self.resize(580, 480)
+        self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
+        apply_dark_titlebar(self)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(14, 10, 14, 14)
+        root.setSpacing(10)
+        self.panel = SponsorsPanel(parent=self, fetch_remote=fetch_remote)
+        root.addWidget(self.panel, 1)
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        close_btn = QPushButton("关闭")
+        close_btn.setProperty("variant", "ghost")
+        close_btn.clicked.connect(self.accept)
+        footer.addWidget(close_btn)
+        root.addLayout(footer)
+
+    @property
+    def _payload(self) -> dict:
+        return self.panel._payload
 
 
 class QtUpdateDialog(QDialog):

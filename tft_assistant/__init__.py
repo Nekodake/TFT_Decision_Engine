@@ -10,6 +10,7 @@ GITHUB_REPO = "Nekodake/TFT_Decision_Engine"
 RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 ISSUES_URL = f"https://github.com/{GITHUB_REPO}/issues"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+AIFADIAN_URL = "https://ifdian.net/a/NekodakeRise"
 
 
 def parse_version_tuple(tag: str) -> tuple[int, ...]:

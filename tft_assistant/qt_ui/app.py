@@ -50,8 +50,8 @@ from .calibration_dialog import QtCalibrationDialog
 from .custom_comp_editor import QtCustomCompEditorDialog
 from .dialogs import (
     QtAugmentHelperDialog, QtChangelogDialog, QtCompDetailDialog, QtCompPoolDialog,
-    QtDiagnosticsDialog, QtQuickAddAugmentDialog, QtSettingsDialog, QtTimelineDialog,
-    QtUpdateDialog, QtWelcomeGuideDialog,
+    QtDiagnosticsDialog, QtQuickAddAugmentDialog, QtSettingsDialog, QtSponsorsDialog,
+    QtTimelineDialog, QtUpdateDialog, QtWelcomeGuideDialog,
 )
 from .overlay import QtAdviceOverlay
 from .quick_lookup import QUICK_LOOKUP_TITLE, QtQuickLookupOverlay, QtQuickLookupPanel
@@ -2845,6 +2845,12 @@ class QtApp(QMainWindow):
             on_check_update=lambda: self.open_update_dialog(self._latest_release_info),
             parent=parent or self,
         )
+        dlg.exec()
+
+    def open_sponsors_dialog(self, *, parent=None):
+        if self.closed:
+            return
+        dlg = QtSponsorsDialog(parent=parent or self)
         dlg.exec()
 
     def open_update_dialog(self, release_info=None, *, parent=None):
