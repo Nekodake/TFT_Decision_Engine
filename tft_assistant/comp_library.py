@@ -296,15 +296,21 @@ class CompLibrary:
             seen.add(unit)
             global_ids = [row.get("itemName") for row in self.unit_items.get(unit, {}).get("items", [])]
             hand_authored = self.source in ("academy", "custom")
-            choices = self._known_items(build.get("items", []) if hand_authored else global_ids)
-            source = ("玩家自建配装" if self.source == "custom"
-                      else ("TFT Academy 该阵容示例配装" if self.source == "academy" else "该英雄跨阵容装备清单"))
+            prefer_comp = bool(comp.get("prefer_comp_builds"))
+            if prefer_comp:
+                merged_ids = list(dict.fromkeys([*(build.get("items") or []), *global_ids]))
+                choices = self._known_items(merged_ids)
+                source = "金铲铲阵容推荐配装"
+            else:
+                choices = self._known_items(build.get("items", []) if hand_authored else global_ids)
+                source = ("玩家自建配装" if self.source == "custom"
+                          else ("TFT Academy 该阵容示例配装" if self.source == "academy" else "该英雄跨阵容装备清单"))
             if not choices:
                 choices = self._known_items(build.get("items", []))
                 source = "该阵容来源配装"
             ordinary = [item for item in choices if not item["condition"]]
             conditional = [item for item in choices if item["condition"]]
-            result.append({"unit": self.unit(unit), "primary": hand_authored and not result,
+            result.append({"unit": self.unit(unit), "primary": (hand_authored or prefer_comp) and (bool(build.get("primary")) or not result),
                            "choices": ordinary[:10] if self.source == "metatft" else ordinary[:6],
                            "conditional": conditional[:4],
                            "summary": (ordinary or conditional)[:3], "source": source})
@@ -421,14 +427,16 @@ class CompLibrary:
         return {"id": str(comp["id"]), "name": display_name,
                 "english_name": raw_name if raw_name != display_name else "",
                 "units": units, "gear": gear,
-                "provider": self.scope["provider"], "tier": comp.get("tier") if (academy or custom) else None,
+                "provider": self.scope["provider"], "tier": comp.get("tier") if (academy or custom or comp.get("prefer_comp_builds")) else None,
                 "stats": {key: None if (academy or custom) else comp.get(key) for key in ("count", "avg", "top4", "win")},
                 "levelling": levelling, "pace_badge": pace_badge,
                 "guide_title": title, "guide": guide, "difficulty": comp.get("difficulty", raw.get("difficulty", "")),
                 "traits": self._traits(comp, raw), "three_star_targets": [self.unit(key) for key in stars],
                 "required_conditions": conditions, "special_condition": special,
                 "primary": primary, "chinese_subtitle": self._subtitle(comp, primary, display_name),
-                "tips": comp.get("tips", []), "augments_tip": comp.get("augments_tip", "")}
+                "tips": comp.get("tips", []), "augments_tip": comp.get("augments_tip", ""),
+                "game_code": comp.get("game_code", ""),
+                "position_units": comp.get("position_units") or []}
 
     def _search_text(self, entry):
         comp = self.comps[entry["id"]]

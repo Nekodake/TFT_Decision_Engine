@@ -254,8 +254,10 @@ def normalize(catalog, guides, items, augments, patch, item_assets=None):
 
 
 def reference(catalog):
-    data = catalog.pack.get("academy", {})
-    return data if data.get("season") == catalog.season and same_patch(data.get("source_patch"), catalog.patch) and data.get("comps") else {}
+    if catalog.pack.get("client_mode") == "jcc":
+        return {}
+    data = catalog.pack.get("academy") or {}
+    return data if isinstance(data, dict) and data.get("season") == catalog.season and same_patch(data.get("source_patch"), catalog.patch) and data.get("comps") else {}
 
 
 def active_comps(catalog):
@@ -263,6 +265,11 @@ def active_comps(catalog):
 
 
 def augment_rating(catalog, identifier, stage=None):
+    if catalog.pack.get("client_mode") == "jcc":
+        jt = catalog.pack.get("jcc_augment_tiers") or {}
+        val = (jt.get(stage) or {}).get(identifier) or (jt.get("All") or {}).get(identifier)
+        if val:
+            return {**val, "stage": stage if identifier in (jt.get(stage) or {}) else "All"}
     data = reference(catalog)
     if data:
         tiers = data.get("augment_tiers", {})

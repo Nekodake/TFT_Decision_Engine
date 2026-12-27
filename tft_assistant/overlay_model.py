@@ -55,6 +55,7 @@ DEFAULT_OVERLAY_PREFS = {
     "welcome_seen": False,
     "overlay_font_scale": "normal",
     "language": "zh_CN",
+    "game_client": "tft",
 }
 _FONT_SCALE_MODES = ("normal", "large", "xlarge")
 _BOOL_PREF_KEYS = (
@@ -110,6 +111,9 @@ def load_overlay_prefs(path=OVERLAY_PREFS_PATH):
             if saved.get("language"):
                 from .i18n import _normalize_lang
                 prefs["language"] = _normalize_lang(saved.get("language"))
+            gc = str(saved.get("game_client") or "").strip().lower()
+            if gc in ("tft", "jcc"):
+                prefs["game_client"] = gc
     except (OSError, ValueError, TypeError):
         pass
     return prefs
@@ -146,6 +150,8 @@ def save_overlay_prefs(prefs, path=OVERLAY_PREFS_PATH):
         except (OSError, ValueError, TypeError):
             existing_lang = None
         clean["language"] = existing_lang or get_language()
+    gc = str(prefs.get("game_client", DEFAULT_OVERLAY_PREFS["game_client"]) or "tft").strip().lower()
+    clean["game_client"] = gc if gc in ("tft", "jcc") else "tft"
     try:
         atomic_json(path, clean)
     except OSError:
@@ -1861,6 +1867,16 @@ def resolve_positioning(details, catalog):
             cost = known_champs.get(cid, {}).get("cost") if cid else None
             enriched.append({**cell, "is_three_star": is_three, "cost": cost})
         return enriched
+
+    direct_pos = details.get("position_units")
+    if isinstance(direct_pos, list) and direct_pos:
+        cells = enrich(direct_pos)
+        if cells:
+            return {
+                "cells": cells,
+                "source_label": "金铲铲推荐站位 · 上方朝向敌方（金框 ★★★ 优先追三）",
+                "comp_name": details["name"],
+            }
 
     if details.get("provider") in ("TFT Academy", CUSTOM_PROVIDER):
         board = positioning(catalog, details["id"])

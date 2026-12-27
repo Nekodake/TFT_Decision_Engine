@@ -14,7 +14,7 @@ class TestAutoResetGuard(unittest.TestCase):
         # Single-frame OCR glitch: 4-1 misread as 1-1 while player is clearly Level 8
         glitch_lv8 = {
             "stage": "1-1", "level": 8, "gold": 28,
-            "traits": [{"id": "guard", "name": "护卫", "count": 4, "active": True}, {"id": "mage", "name": "法师", "count": 2, "active": True}],
+            "traits": [{"name": "护卫", "active": True}, {"name": "法师", "active": True}],
             "equipped_items": ["DA_GuinsoosRageblade"],
         }
         self.assertFalse(is_new_match_transition(prev, glitch_lv8))
@@ -22,7 +22,7 @@ class TestAutoResetGuard(unittest.TestCase):
         # Even if level OCR also missed (None), completed items + 2 active traits proves it's NOT Stage 1
         glitch_no_lv = {
             "stage": "1-2", "level": None, "gold": 12,
-            "traits": [{"id": "guard", "name": "护卫", "count": 4, "active": True}, {"id": "mage", "name": "法师", "count": 2, "active": True}],
+            "traits": [{"name": "护卫", "active": True}, {"name": "法师", "active": True}],
             "equipped_items": ["DA_InfinityEdge"],
         }
         self.assertFalse(is_new_match_transition(prev, glitch_no_lv))
@@ -39,6 +39,7 @@ class TestAutoResetGuard(unittest.TestCase):
         win = QtApp(start_hotkeys=False)
         try:
             cat = DataStore().load()
+            win.set_game_client("tft")
             win.set_catalog(cat)
             comp_id = str(cat.pack["comps"][0]["id"])
             win.set_target_comp(comp_id)

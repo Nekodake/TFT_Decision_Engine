@@ -34,6 +34,10 @@ from ..custom_comps import clone_from_existing_comp, delete_custom_comp, upsert_
 from ..daily_update import DailyCompUpdater
 from ..data import DATA, DataStore, atomic_json
 from ..hotkeys import CaptureHotkey, load_hotkey_config
+from ..jcc_data import (
+    JCC_PROVIDER, apply_jcc_snapshot, fetch_dataj_snapshot,
+    fetch_jcc_rankings_mirror, load_local_jcc_snapshot, save_local_jcc_snapshot,
+)
 from ..lookup import compare_augments, find_comp
 from ..match_timeline import MatchTimeline
 from ..model_api import ModelSettings
@@ -63,7 +67,7 @@ from .theme import (
     apply_overlay_capture_visibility, brand_pixmap,
     qfont, set_overlay_allow_capture, set_windows_app_id,
 )
-from .widgets import PillToggle
+from .widgets import PillToggle, SegmentedSwitch
 
 
 ASSISTANT_TITLES = ("云顶决策助手", "云顶即时建议", QUICK_LOOKUP_TITLE)
@@ -207,6 +211,9 @@ class QtApp(QMainWindow):
         self.overlay_compat_mode = bool(prefs.get("overlay_compat_mode", False))
         self.hover_detail_popup = bool(prefs.get("hover_detail_popup", True))
         self.overlay_font_scale = str(prefs.get("overlay_font_scale") or "normal").strip().lower()
+        self.game_client = "jcc" if str(prefs.get("game_client") or "tft").strip().lower() == "jcc" else "tft"
+        self._tft_catalog = None
+        self._jcc_snapshot = None
         self.minimize_to_tray = bool(prefs.get("minimize_to_tray", False))
         self.launch_at_startup = bool(prefs.get("launch_at_startup", False) or is_autostart_enabled())
         self.overlay_prefs["launch_at_startup"] = self.launch_at_startup
@@ -286,6 +293,8 @@ class QtApp(QMainWindow):
         self.comp_updater = DailyCompUpdater(self.store)
         self.comp_update_results = queue.Queue()
         self.comp_update_running = False
+        self.jcc_sync_results = queue.Queue()
+        self.jcc_sync_running = False
         self.asset_sync_results = queue.Queue()
         self.asset_sync_running = False
         self.release_check_results = queue.Queue()
@@ -413,6 +422,11 @@ class QtApp(QMainWindow):
         )
         self.version_log_btn.clicked.connect(lambda: self.open_changelog_dialog())
         hl.addWidget(self.version_log_btn)
+
+        self.client_switch = SegmentedSwitch({"tft": "云顶", "jcc": "铲铲"}, initial=self.game_client)
+        self.client_switch.setToolTip("一键切换数据源：云顶之弈 PC 端 / 金铲铲之战国服端（dataj.cc）")
+        self.client_switch.changed.connect(self.set_game_client)
+        hl.addWidget(self.client_switch)
 
         self.update_badge_btn = QPushButton("")
         self.update_badge_btn.setProperty("variant", "gold")
@@ -653,6 +667,15 @@ class QtApp(QMainWindow):
         )
 
     def set_catalog(self, catalog):
+        if catalog.pack.get("client_mode") != "jcc":
+            self._tft_catalog = catalog
+            if self.game_client == "jcc":
+                snap = self._jcc_snapshot or load_local_jcc_snapshot(catalog.season)
+                if snap is not None:
+                    self._jcc_snapshot = snap
+                    catalog = apply_jcc_snapshot(catalog, snap)
+                else:
+                    QTimer.singleShot(150, lambda: self.sync_jcc_rankings(manual=False))
         self.catalog = catalog
         self.ranking_catalog = catalog
         self.recap_recognizer = None
@@ -669,13 +692,81 @@ class QtApp(QMainWindow):
         # Do not auto-relock a previous match's saved target on fresh startup; keep every new session unlocked.
         self.saved_target = None
         self.state.catalog_snapshot = catalog.snapshot
-        debug.record("catalog.loaded", season=catalog.season, patch=catalog.patch, snapshot=catalog.snapshot)
+        debug.record("catalog.loaded", season=catalog.season, patch=catalog.patch, snapshot=catalog.snapshot,
+                     client_mode=catalog.pack.get("client_mode", "tft"))
         self.quick_lookup.replace_catalog(catalog)
         self.quick_lookup_overlay.replace_catalog(catalog)
         self.comp_pool = load_comp_pool(season=catalog.season)
         self._refresh_pool_button()
-        self.set_update_status(self.comp_updater.describe(catalog))
+        if catalog.pack.get("client_mode") == "jcc":
+            self.set_update_status(f"金铲铲端 S{catalog.season} ({catalog.patch}) · {JCC_PROVIDER}")
+        else:
+            self.set_update_status(self.comp_updater.describe(catalog))
         self._ensure_visual_assets(catalog)
+
+    def set_game_client(self, mode):
+        mode = "jcc" if str(mode or "").strip().lower() == "jcc" else "tft"
+        self.game_client = mode
+        if hasattr(self, "client_switch") and self.client_switch.value() != mode:
+            self.client_switch.set_value(mode, emit=False)
+        self.overlay_prefs["game_client"] = mode
+        self._persist_overlay_flags()
+        base = self._tft_catalog or self.catalog
+        if not base:
+            return
+        if mode == "tft":
+            self.set_catalog(base)
+            self.set_status("已切换至云顶之弈端（MetaTFT + TFT Academy）。")
+            debug.record("client_mode.switched", mode="tft")
+            return
+        snap = self._jcc_snapshot or load_local_jcc_snapshot(base.season)
+        if snap is not None:
+            self._jcc_snapshot = snap
+            self.set_catalog(apply_jcc_snapshot(base, snap))
+            self.set_status(
+                f"已切换至金铲铲端 · S{snap.get('season', base.season)} ({snap.get('patch', base.patch)}) · {JCC_PROVIDER}。"
+            )
+            debug.record("client_mode.switched", mode="jcc", patch=snap.get("patch"))
+        else:
+            self.set_status("正在拉取国服金铲铲榜单数据…")
+            self.sync_jcc_rankings(manual=True)
+
+    def sync_jcc_rankings(self, manual=False):
+        base = self._tft_catalog or self.catalog
+        if not base or self.closed or self.jcc_sync_running:
+            return
+        self.jcc_sync_running = True
+        self.set_update_status("正在后台更新金铲铲国服榜单（国内 CDN / dataj.cc）…")
+        season = base.season
+
+        def run():
+            try:
+                snap = fetch_jcc_rankings_mirror(season=season, timeout=6.0)
+                if snap is None:
+                    snap = fetch_dataj_snapshot(base)
+                save_local_jcc_snapshot(snap, season=season)
+                self.jcc_sync_results.put((snap, None))
+            except Exception as err:
+                self.jcc_sync_results.put((None, str(err)))
+
+        threading.Thread(target=run, name="jcc.rankings_sync", daemon=True).start()
+
+    def drain_jcc_sync(self):
+        try:
+            snap, error = self.jcc_sync_results.get_nowait()
+        except queue.Empty:
+            return
+        self.jcc_sync_running = False
+        if error or not snap:
+            self.set_update_status(f"金铲铲榜单拉取失败：{error or '未知错误'}")
+            return
+        self._jcc_snapshot = snap
+        base = self._tft_catalog or self.catalog
+        if self.game_client == "jcc" and base:
+            self.set_catalog(apply_jcc_snapshot(base, snap))
+            self.set_status(
+                f"金铲铲榜单已更新 · S{snap.get('season', base.season)} ({snap.get('patch', base.patch)}) · {len(snap.get('comps') or [])} 套阵容。"
+            )
 
     def _ensure_visual_assets(self, catalog):
         """On fresh installs without cached icons, fetch Data Dragon portraits & item icons in background."""
@@ -856,6 +947,7 @@ class QtApp(QMainWindow):
         prefs["recording_mode"] = self.recording_mode
         prefs["hover_detail_popup"] = self.hover_detail_popup
         prefs["overlay_font_scale"] = self.overlay_font_scale
+        prefs["game_client"] = self.game_client
         self.overlay_prefs = save_overlay_prefs(prefs)
 
     def set_overlay_font_scale(self, mode):
@@ -1092,7 +1184,10 @@ class QtApp(QMainWindow):
 
     def copy_team_code(self, code, name=""):
         QApplication.clipboard().setText(code)
-        self.set_status(f"已复制「{name}」小队规划器阵容码（切回游戏 Ctrl+V 直接导入）。")
+        if str(code or "").startswith("【阵容码】"):
+            self.set_status(f"已复制「{name}」金铲铲原生阵容码（切回金铲铲直接粘贴导入）。")
+        else:
+            self.set_status(f"已复制「{name}」小队规划器阵容码（切回游戏 Ctrl+V 直接导入）。")
         debug.record("team_planner.copied", name=name, code=code)
 
     def set_target_comp(self, identifier):
@@ -3018,6 +3113,9 @@ class QtApp(QMainWindow):
             self.update_comp_rankings(manual=False)
 
     def update_comp_rankings(self, manual=False):
+        if self.game_client == "jcc":
+            self.sync_jcc_rankings(manual=manual)
+            return
         if not self.ranking_catalog or self.closed or self.comp_update_running:
             return
         catalog = self.ranking_catalog
@@ -3099,6 +3197,7 @@ class QtApp(QMainWindow):
         self.drain_aug_reroll_scan()
         self.drain_armory_scan()
         self.drain_comp_updates()
+        self.drain_jcc_sync()
         self.drain_asset_sync()
         self.drain_release_check()
         self.update_overlay()

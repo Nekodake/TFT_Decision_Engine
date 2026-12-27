@@ -11,7 +11,9 @@ PRIOR_SAMPLES = 1000
 
 def comp_metrics(comp):
     n = comp.get("count")
-    if type(n) is not int or n < MIN_SAMPLES:
+    min_req = comp.get("min_samples")
+    min_n = min_req if type(min_req) is int and min_req > 0 else MIN_SAMPLES
+    if type(n) is not int or n < min_n:
         return None
     values = [comp.get(key) for key in ("avg", "top4", "win")]
     if any(type(v) not in (int, float) or not math.isfinite(v) for v in values):
@@ -86,7 +88,7 @@ def data_scope(catalog, source="auto"):
         age_hours = (datetime.now(timezone.utc) - datetime.fromisoformat(updated or catalog.updated_at)).total_seconds() / 3600
     except (ValueError, TypeError):
         age_hours = None
-    return {"provider": "MetaTFT", "cluster_id": metadata.get("cluster_id", raw.get("cluster_id")),
+    return {"provider": metadata.get("provider") or "MetaTFT", "cluster_id": metadata.get("cluster_id", raw.get("cluster_id")),
             "updated_at": updated, "fetched_at": catalog.updated_at, "patch": catalog.patch,
             "queue_id": metadata.get("queue_id", raw.get("queue_id")),
             "scope": "公开接口默认样本；分段、地区、统计时间窗口未确认，不视为国服大师数据",
