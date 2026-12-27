@@ -944,6 +944,30 @@ class QtApp(QMainWindow):
             self.set_status("已关闭「最小化到系统托盘」：点击关闭按钮将直接退出程序。")
         debug.record("prefs.minimize_to_tray_changed", enabled=val)
 
+    def _build_tray_menu(self):
+        menu = QMenu(self)
+        act_show = QAction("打开主窗口", self)
+        act_show.triggered.connect(self.restore_from_tray)
+        menu.addAction(act_show)
+
+        act_ov = QAction("显示 / 隐藏游戏内悬浮窗", self)
+        act_ov.triggered.connect(self.toggle_advice_overlay)
+        menu.addAction(act_ov)
+
+        act_rank = QAction("立即更新今日榜单", self)
+        act_rank.triggered.connect(lambda: self.update_comp_rankings(manual=True))
+        menu.addAction(act_rank)
+
+        act_upd = QAction("检查软件更新", self)
+        act_upd.triggered.connect(lambda: (self.restore_from_tray(), self.open_update_dialog()))
+        menu.addAction(act_upd)
+
+        menu.addSeparator()
+        act_quit = QAction("彻底退出 TDE", self)
+        act_quit.triggered.connect(self.force_quit)
+        menu.addAction(act_quit)
+        return menu
+
     def _init_system_tray(self):
         if self._tray_icon is not None:
             if not self._tray_icon.isVisible():
@@ -953,31 +977,11 @@ class QtApp(QMainWindow):
             return
         tray = QSystemTrayIcon(app_icon(), self)
         tray.setToolTip(f"云顶决策助手 · TDE v{APP_VERSION}")
-        menu = QMenu(self)
-        act_show = QAction("打开主窗口", self)
-        act_show.triggered.connect(self.restore_from_tray)
-        menu.addAction(act_show)
-
-        act_ov = QAction("显示 / 隐藏游戏内悬浮窗", self)
-        act_ov.triggered.connect(self.toggle_overlay_manual)
-        menu.addAction(act_ov)
-
-        act_rank = QAction("立即更新今日榜单", self)
-        act_rank.triggered.connect(lambda: self.update_comp_rankings(manual=True))
-        menu.addAction(act_rank)
-
-        act_upd = QAction("检查软件更新", self)
-        act_upd.triggered.connect(lambda: (self.restore_from_tray(), self.show_update_dialog()))
-        menu.addAction(act_upd)
-
-        menu.addSeparator()
-        act_quit = QAction("彻底退出 TDE", self)
-        act_quit.triggered.connect(self.force_quit)
-        menu.addAction(act_quit)
-
+        menu = self._build_tray_menu()
         tray.setContextMenu(menu)
         tray.activated.connect(self._on_tray_activated)
         tray.show()
+        self._tray_menu = menu
         self._tray_icon = tray
 
     def _on_tray_activated(self, reason):
@@ -985,6 +989,8 @@ class QtApp(QMainWindow):
             self.restore_from_tray()
 
     def restore_from_tray(self):
+        self.setWindowState((self.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive)
+        self.show()
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -1588,7 +1594,7 @@ class QtApp(QMainWindow):
             return
         self.aug_reroll_busy = True
         generation = self.capture_generation
-        cal = dict(self.calibration)
+        cal = dict(self._effective_calibration())
         context = contextvars.copy_context()
 
         def run():
@@ -3461,6 +3467,7 @@ def main(resume=None, auto_capture=False, start_minimized=False):
         pass
     set_windows_app_id()
     app = QApplication.instance() or QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
     app.setWindowIcon(app_icon())
     app.setStyleSheet(APP_QSS)
     window = QtApp(resume=resume, auto_capture=auto_capture)

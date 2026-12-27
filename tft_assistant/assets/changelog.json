@@ -1,5 +1,14 @@
 [
   {
+    "version": "1.4.9",
+    "date": "2026-12-27",
+    "title": "紧急修复开启系统托盘/自启动后无法关闭最小化与重启崩溃的问题",
+    "items": [
+      "紧急修复开启「关闭后最小化到系统托盘」或「开机自动启动」后，托盘菜单绑定方法名错误（toggle_overlay_manual / show_update_dialog）导致的点击关闭仍直接退出、以及重启时报错 AttributeError 无法打开软件的问题；同时禁用隐藏至托盘期间子弹窗关闭引发的误退出（setQuitOnLastWindowClosed(False)）并加固托盘恢复焦点逻辑。",
+      "顺带修复海克斯三选一期间点击刷新按钮触发极速重扫时，读取校准配置引用不存在属性（self.calibration -> self._effective_calibration()）的潜在报错。"
+    ]
+  },
+  {
     "version": "1.4.8",
     "date": "2026-12-26",
     "title": "彻底修复对局中途偶发自动解锁阵容 + 新增右下角赞助致谢弹窗",
