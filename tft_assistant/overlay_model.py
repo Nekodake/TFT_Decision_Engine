@@ -2644,26 +2644,44 @@ def resolve_early_board(details, catalog, *, collab_units=None):
                 early_traits = ["3 合奏", *early_traits]
             mid_traits = list(lv6["traits"])
             holder_transfers = [
-                f"{lv6['carry_name']} 带琴女法装打工 → 10级换给 娑娜",
-                f"{lv6['tank_name']} 穿肉装扛前排稳血叠满 20 层合奏",
+                {
+                    "holder_id": lv6["carry_id"],
+                    "holder_name": lv6["carry_name"],
+                    "items": [],
+                    "target_id": SONA_ID,
+                    "target_name": "娑娜",
+                    "same_unit": False,
+                    "text": f"{lv6['carry_name']} 带法装打工 → 10级换给 娑娜",
+                },
+                {
+                    "holder_id": lv6["tank_id"],
+                    "holder_name": lv6["tank_name"],
+                    "items": [],
+                    "target_id": None,
+                    "target_name": None,
+                    "same_unit": False,
+                    "text": f"{lv6['tank_name']} 穿肉装扛前排稳血叠满 20 层合奏",
+                },
             ]
             lv8 = plans.get("lv8")
-            mid_tip = lv6["tip"]
+            stage2_tip = f"优先开 3 合奏（{' / '.join(catalog.name(u) for u in lv6['opener'])}）配前排稳血叠层，2-3选秀可优先拿眼泪。"
+            stage3_tip = lv6["tip"]
             if lv8:
-                mid_tip += f" 叠满后 8 级可转 {lv8['carry_name']}主C + {lv8['tank_name']}主T（{lv8['non_unique_count']}/9非单人）存钱上 9。"
+                stage3_tip += f" · 8级谁先二星用谁稳血（2星{lv6['carry_name']}保底 → 双羁绊悠米/2星阿狸·梅尔接班），存钱拉 9。"
             return {
                 "source_label": "本局合奏池专属过渡",
                 "synthesized": False,
                 "early_units": early_units,
                 "mid_units": mid_units,
                 "flex_units": [],
+                "item_holders": [],
                 "early_cells": early_cells,
                 "mid_cells": mid_cells,
                 "early_traits": early_traits[:4],
                 "mid_traits": mid_traits[:5],
                 "holder_transfers": holder_transfers,
-                "early_tip": f"2阶段优先开 3 合奏（{' / '.join(catalog.name(u) for u in lv6['opener'])}）早叠灵光一闪，配前排稳血存钱。",
-                "mid_tip": mid_tip,
+                "stage2_tip": stage2_tip,
+                "stage3_tip": stage3_tip,
                 "early_shop_ids": list(lv6["units"]),
             }
 

@@ -411,6 +411,22 @@ class TestJccMode(unittest.TestCase):
         self.assertEqual(eb["source_label"], "本局合奏池专属过渡")
         self.assertEqual(len(eb["mid_units"]), 6)
         self.assertIn("卡尔萨斯", pl_lv6["sona_plan"]["tip"])
+        self.assertTrue(all(isinstance(tr, dict) and tr.get("text") for tr in eb["holder_transfers"]))
+        self.assertTrue(eb.get("stage2_tip") and eb.get("stage3_tip"))
+
+        # Verify QtDetailPopup renders BOTH early & mid Collab hex boards without crashing
+        app_p = QApplication.instance() or QApplication([])
+        from tft_assistant.qt_ui.overlay import QtAdviceOverlay
+        ov_p = QtAdviceOverlay(lambda: None)
+        try:
+            ov_p.update_structured(pl_lv6, True, catalog=jcc_cat)
+            ov_p.detail_popup.show_for(None, ov_p, pl_lv6["detail"], jcc_cat, pinned=True)
+            ov_p.detail_popup._switch_board_tab(sona_comp["id"], "early")
+            ov_p.detail_popup._switch_board_tab(sona_comp["id"], "mid")
+            self.assertGreater(ov_p.detail_popup.height(), 360)
+            app_p.processEvents()
+        finally:
+            ov_p.close_overlay()
 
         # 4) Frozen Smeech snapshot stays 100% stable across noisy recap_units fluctuations & protects Mel/Leona
         snap_board = ["DA_Mel19", "DA_Swain19", "DA_Jax19", "DA_Bard19", "DA_Yone19", "DA_Leona19", "DA_Galio19"]
