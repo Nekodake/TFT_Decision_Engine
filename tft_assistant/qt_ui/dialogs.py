@@ -1134,7 +1134,7 @@ class QtWelcomeGuideDialog(QDialog):
         self.app_ref = app_ref
         self.on_open_calibration = on_open_calibration
         self.on_open_pool = on_open_pool
-        self.setWindowTitle(f"欢迎使用云顶决策助手 · TDE v{APP_VERSION}")
+        self.setWindowTitle(f"欢迎使用云铲决策助手 · TDE v{APP_VERSION}")
         self.resize(590, 480)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
         apply_dark_titlebar(self)

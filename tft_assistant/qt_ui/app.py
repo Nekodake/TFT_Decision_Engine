@@ -18,7 +18,7 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QCursor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout,
-    QMenu, QProgressBar, QSystemTrayIcon, QVBoxLayout, QWidget,
+    QMenu, QProgressBar, QSizePolicy, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 from .localized import QComboBox, QLabel, QMainWindow, QPushButton, refresh_all_qt_i18n
 from ..i18n import LANGUAGE_CHOICES, LANGUAGE_ORDER, get_language, set_language, ui_text
@@ -70,7 +70,7 @@ from .theme import (
 from .widgets import PillToggle, SegmentedSwitch
 
 
-ASSISTANT_TITLES = ("云顶决策助手", "云顶即时建议", QUICK_LOOKUP_TITLE)
+ASSISTANT_TITLES = ("云铲决策助手", "云顶决策助手", "云顶即时建议", QUICK_LOOKUP_TITLE)
 
 
 def _parse_stage_tuple(stage):
@@ -188,7 +188,7 @@ class QtApp(QMainWindow):
 
     def __init__(self, resume=None, auto_capture=False, *, start_hotkeys=True):
         super().__init__()
-        self.setWindowTitle("云顶决策助手 · TDE")
+        self.setWindowTitle("云铲决策助手 · TDE")
         self.setWindowIcon(app_icon())
         self.resize(1280, 840)
         self.setMinimumSize(1060, 680)
@@ -408,36 +408,43 @@ class QtApp(QMainWindow):
 
         # Header Bar
         header_frame = QFrame()
+        header_frame.setObjectName("MainHeaderBar")
         header_frame.setStyleSheet(
-            f"QFrame {{ background-color: {SURFACE_HEX}; border-bottom: 1px solid rgba(229, 197, 122, 0.22); }}"
+            f"QFrame#MainHeaderBar {{ background-color: {SURFACE_HEX}; border-bottom: 1px solid rgba(229, 197, 122, 0.22); }}"
         )
         hl = QHBoxLayout(header_frame)
-        hl.setContentsMargins(18, 10, 18, 10)
-        hl.setSpacing(8)
+        hl.setContentsMargins(14, 9, 14, 9)
+        hl.setSpacing(6)
 
-        logo_pix = brand_pixmap(28)
+        logo_pix = brand_pixmap(26)
         if logo_pix:
             logo_lbl = QLabel()
             logo_lbl.setPixmap(logo_pix)
-            logo_lbl.setFixedSize(28, 28)
+            logo_lbl.setFixedSize(26, 26)
             hl.addWidget(logo_lbl)
 
-        brand = QLabel("云顶决策助手" if logo_pix else "◆  云顶决策助手")
-        brand.setFont(qfont(14, True))
-        brand.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        brand = QLabel("云铲决策助手" if logo_pix else "◆ 云铲决策助手")
+        brand.setFont(qfont(13, True))
+        brand.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; border: none; background: transparent;")
+        brand.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         hl.addWidget(brand)
 
-        self.version_log_btn = QPushButton(f"TDE v{APP_VERSION} · 更新日志")
+        self.version_log_btn = QPushButton(f"v{APP_VERSION}")
         self.version_log_btn.setProperty("variant", "ghost")
-        self.version_log_btn.setToolTip("查看各版本更新日志（本地内置，无需访问 GitHub）")
+        self.version_log_btn.setToolTip(f"TDE v{APP_VERSION} · 点击查看各版本更新日志（本地内置，无需访问 GitHub）")
         self.version_log_btn.setStyleSheet(
-            f"color: {MUTED_HEX}; font-size: 11px; padding: 3px 8px; border-radius: 7px;"
+            f"color: {MUTED_HEX}; font-size: 11px; padding: 3px 7px; border-radius: 7px;"
         )
+        self.version_log_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.version_log_btn.clicked.connect(lambda: self.open_changelog_dialog())
         hl.addWidget(self.version_log_btn)
 
-        self.client_switch = SegmentedSwitch({"tft": "云顶", "jcc": "铲铲"}, initial=self.game_client)
-        self.client_switch.setToolTip("一键切换数据源：云顶之弈 PC 端 / 金铲铲之战国服端（dataj.cc）")
+        self.client_switch = SegmentedSwitch({"tft": "云", "jcc": "铲"}, initial=self.game_client, verbatim=True)
+        self.client_switch.setToolTip("一键切换端游/手游数据源：云 = 云顶之弈 PC 端 / 铲 = 金铲铲之战 PC 端（dataj.cc + DataTFT）")
+        self.client_switch.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        for _k, _b in self.client_switch._buttons.items():
+            _b.setMinimumWidth(30)
+            _b.setStyleSheet("padding: 4px 10px; font-weight: 700;")
         self.client_switch.changed.connect(self.set_game_client)
         hl.addWidget(self.client_switch)
 
@@ -449,48 +456,59 @@ class QtApp(QMainWindow):
         hl.addWidget(self.update_badge_btn)
         hl.addStretch(1)
 
-        self.overlay_toggle = PillToggle("小建议悬浮窗 (F7)")
+        self.overlay_toggle = PillToggle("悬浮窗")
+        self.overlay_toggle.setToolTip("显示 / 隐藏游戏内小建议悬浮窗（快捷键 F7）")
         self.overlay_toggle.setChecked(True)
         self.overlay_toggle.toggled.connect(self.overlay_toggled)
         hl.addWidget(self.overlay_toggle)
 
-        self.opacity_button = QPushButton(f"透明 {int(round(self.overlay_opacity * 100))}%")
+        self.opacity_button = QPushButton(f"透明{int(round(self.overlay_opacity * 100))}%")
         self.opacity_button.setProperty("variant", "ghost")
+        self.opacity_button.setToolTip("循环切换游戏内悬浮窗透明度")
+        self.opacity_button.setStyleSheet("padding: 4px 7px;")
         self.opacity_button.clicked.connect(self.cycle_overlay_opacity)
         hl.addWidget(self.opacity_button)
 
-        s19_btn = QPushButton("S19工具箱")
+        s19_btn = QPushButton("工具箱")
         s19_btn.setProperty("variant", "gold")
-        s19_btn.setToolTip("史密奇 9 羁绊 / 琴女合奏 / 32 解锁表 / 神器·光明·成装双源榜 / 纹章转阵模拟器")
+        s19_btn.setStyleSheet("padding: 4px 9px;")
+        s19_btn.setToolTip("S19 赛季机制工具箱：史密奇 9 羁绊 / 琴女合奏 / 32 解锁表 / 神器·光明·成装双源榜 / 纹章转阵")
         s19_btn.clicked.connect(lambda: self.show_s19_tools("artifacts"))
         hl.addWidget(s19_btn)
 
         self.pool_button = QPushButton("推荐池")
+        self.pool_button.setStyleSheet("padding: 4px 8px;")
         self.pool_button.setToolTip("自由调整盘面推荐池（只从你挑好的常用阵容中推荐）")
         self.pool_button.clicked.connect(self.show_comp_pool)
         hl.addWidget(self.pool_button)
 
-        custom_btn = QPushButton("自建阵容")
-        custom_btn.setToolTip("像金铲铲一样自由摆 4×7 蜂巢站位、配装并填写运营笔记")
+        custom_btn = QPushButton("自建")
+        custom_btn.setStyleSheet("padding: 4px 8px;")
+        custom_btn.setToolTip("自建阵容：像金铲铲一样自由摆 4×7 蜂巢站位、配装并填写运营笔记")
         custom_btn.clicked.connect(lambda: self.show_custom_comp_editor())
         hl.addWidget(custom_btn)
 
-        timeline_btn = QPushButton("本局复盘")
+        timeline_btn = QPushButton("复盘")
+        timeline_btn.setStyleSheet("padding: 4px 8px;")
+        timeline_btn.setToolTip("查看本局复盘时间线")
         timeline_btn.clicked.connect(self.show_timeline)
         hl.addWidget(timeline_btn)
 
-        aug_btn = QPushButton("海克斯自查")
+        aug_btn = QPushButton("海克斯")
+        aug_btn.setStyleSheet("padding: 4px 8px;")
+        aug_btn.setToolTip("海克斯自查与三选一对比工具")
         aug_btn.clicked.connect(self.show_augment_helper)
         hl.addWidget(aug_btn)
 
         set_btn = QPushButton("设置")
+        set_btn.setStyleSheet("padding: 4px 8px;")
         set_btn.clicked.connect(self.show_settings)
         hl.addWidget(set_btn)
 
         self.server_combo = QComboBox()
         self.server_combo._i18n_verbatim = True
-        self.server_combo.setMinimumWidth(100)
-        self.server_combo.setMaximumWidth(116)
+        self.server_combo.setMinimumWidth(88)
+        self.server_combo.setMaximumWidth(98)
         self.server_combo.setCursor(Qt.CursorShape.PointingHandCursor)
         for code, label in LANGUAGE_CHOICES.items():
             self.server_combo.addItem(label, code)
@@ -506,6 +524,7 @@ class QtApp(QMainWindow):
 
         log_btn = QPushButton("日志")
         log_btn.setProperty("variant", "ghost")
+        log_btn.setStyleSheet("padding: 4px 7px;")
         log_btn.clicked.connect(self.show_diagnostics)
         hl.addWidget(log_btn)
         main_lay.addWidget(header_frame)
@@ -623,7 +642,8 @@ class QtApp(QMainWindow):
     def _apply_hotkey_labels(self):
         cap = self.hotkey_config.get("capture", "F8")
         ql = self.hotkey_config.get("quick_lookup", "F7")
-        self.overlay_toggle.setText(f"小建议悬浮窗 ({ql})")
+        self.overlay_toggle.setText("悬浮窗")
+        self.overlay_toggle.setToolTip(f"显示 / 隐藏游戏内小建议悬浮窗（快捷键 {ql}）")
         self.quick_lookup.set_hotkey_labels(cap)
         self.quick_lookup_overlay.panel.set_hotkey_labels(cap)
         self.set_status(f"按 {ql} 显/隐小建议悬浮窗 · 按 {cap} 扫描当前盘面")
@@ -1153,7 +1173,7 @@ class QtApp(QMainWindow):
 
     def _refresh_tray_i18n(self):
         if getattr(self, "_tray_icon", None) is not None:
-            self._tray_icon.setToolTip(ui_text(f"云顶决策助手 · TDE v{APP_VERSION}"))
+            self._tray_icon.setToolTip(ui_text(f"云铲决策助手 · TDE v{APP_VERSION}"))
         for act, raw_label in getattr(self, "_tray_action_raw", ()):
             act.setText(ui_text(raw_label))
 
@@ -1165,7 +1185,7 @@ class QtApp(QMainWindow):
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(app_icon(), self)
-        tray.setToolTip(ui_text(f"云顶决策助手 · TDE v{APP_VERSION}"))
+        tray.setToolTip(ui_text(f"云铲决策助手 · TDE v{APP_VERSION}"))
         menu = self._build_tray_menu()
         tray.setContextMenu(menu)
         tray.activated.connect(self._on_tray_activated)
@@ -1390,7 +1410,7 @@ class QtApp(QMainWindow):
         cu_cnt = len(self.comp_pool.get("custom") or ())
         total = mt_cnt + ac_cnt + cu_cnt
         if enabled and total > 0:
-            self.pool_button.setText(f"推荐池 ({total})")
+            self.pool_button.setText(f"推荐池({total})")
             self.pool_button.setProperty("variant", "gold")
         else:
             self.pool_button.setText("推荐池")
@@ -1532,7 +1552,7 @@ class QtApp(QMainWindow):
         self.overlay_opacity = round(min(1.0, max(0.65, float(opacity))), 2)
         if self.overlay:
             self.overlay.set_opacity(self.overlay_opacity)
-        self.opacity_button.setText(f"透明 {int(round(self.overlay_opacity * 100))}%")
+        self.opacity_button.setText(f"透明{int(round(self.overlay_opacity * 100))}%")
 
     def cycle_overlay_opacity(self):
         steps = (0.94, 0.85, 0.76, 1.0)
@@ -3788,7 +3808,7 @@ class QtApp(QMainWindow):
                 if not self._tray_hint_shown:
                     self._tray_hint_shown = True
                     self._tray_icon.showMessage(
-                        "云顶决策助手 · TDE",
+                        "云铲决策助手 · TDE",
                         "已最小化到系统托盘继续后台运行，点击托盘图标可随时恢复，右键可彻底退出。",
                         QSystemTrayIcon.MessageIcon.Information,
                         2800,
@@ -3828,7 +3848,7 @@ class QtApp(QMainWindow):
 def main(resume=None, auto_capture=False, start_minimized=False):
     guard = SingleInstanceGuard()
     if not guard.acquire():
-        activate_existing_window("云顶决策助手")
+        activate_existing_window("云铲决策助手")
         recorder = debug.get_log()
         if recorder:
             debug.record("app.duplicate_instance_blocked")
