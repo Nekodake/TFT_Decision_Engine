@@ -408,7 +408,7 @@ class TestJccMode(unittest.TestCase):
             collab_units=g8_units, collab_group_id=8,
         )
         eb = pl_lv6["detail"]["early_board"]
-        self.assertEqual(eb["source_label"], "本局合奏池专属过渡")
+        self.assertIn("本局合奏池专属过渡", eb["source_label"])
         self.assertEqual(len(eb["mid_units"]), 6)
         self.assertIn("卡尔萨斯", pl_lv6["sona_plan"]["tip"])
         self.assertTrue(all(isinstance(tr, dict) and tr.get("text") for tr in eb["holder_transfers"]))
@@ -452,15 +452,44 @@ class TestJccMode(unittest.TestCase):
         self.assertNotIn("DA_Mel19", pl_a["smeech_live"]["drop_units"])
         self.assertNotIn("DA_Leona19", pl_a["smeech_live"]["drop_units"])
 
-        # 5) Manual Smeech unlocked jumps straight to Lv9->10 endgame roster (empty phase_roster -> full 10-unit grid)
-        pl_u = build_overlay_payload(
-            dict(scan_a, stage="5-1", level=9), jcc_cat, target_comp=sona_comp["id"],
+        # 5) Manual Smeech unlocked at Lv9 shows 9-unit TF+Smeech bridge (highlighting TF!),
+        #    and leveling to Lv10 auto-advances to ④10级 (full 10-unit Sona endgame)
+        from tft_assistant.s19_mechanics import TF_ID, ZERI_ID, detect_sona_track
+        pl_u9 = build_overlay_payload(
+            dict(scan_a, stage="5-1", level=9, shop_units=[TF_ID, None, None, None, None]),
+            jcc_cat, target_comp=sona_comp["id"],
             collab_units=g8_units, collab_group_id=8,
             smeech_manual_unlocked=True,
         )
-        self.assertEqual(pl_u["sona_plan"]["active_phase"], "lv9")
-        self.assertTrue(pl_u["sona_plan"]["smeech_unlocked"])
-        self.assertEqual(pl_u["sona_plan"]["phase_roster"], [])
+        self.assertEqual(pl_u9["sona_plan"]["active_phase"], "lv9")
+        self.assertEqual(pl_u9["sona_plan"]["track"], "ap")
+        self.assertTrue(pl_u9["sona_plan"]["smeech_unlocked"])
+        self.assertEqual(len(pl_u9["sona_plan"]["phase_roster"]), 9)
+        self.assertTrue(any(s["id"] == TF_ID for s in pl_u9["shop_highlight_slots"]))
+        self.assertIn("洛+佛耶戈", pl_u9["sona_plan"]["tip"])
+
+        pl_u10 = build_overlay_payload(
+            dict(scan_a, stage="6-1", level=10, in_combat=True, recap_units=[{"id": SONA_ID}]),
+            jcc_cat, target_comp=sona_comp["id"],
+            collab_units=g8_units, collab_group_id=8,
+            smeech_manual_unlocked=True,
+        )
+        self.assertEqual(pl_u10["sona_plan"]["active_phase"], "lv10")
+        self.assertEqual(pl_u10["sona_plan"]["phase_roster"], [])
+        self.assertIsNone(pl_u10["roster_progress_line"])
+
+        # 5b) Dual-track AD pool (#09 Yunara) auto-selects AD Zeri track, and #29/#31/#35 mark no_early_carry
+        g9 = next(g for g in mech["collab_groups"] if g["id"] == 9)
+        self.assertEqual(detect_sona_track(g9["units"]), "ad")
+        self.assertEqual(detect_sona_track(g9["units"], completed_items=["DA_BlueBuff", "DA_JeweledGauntlet"]), "ap")
+        p_ad9 = build_collab_transition_plans(g9["units"], track="ad", mechanics=mech)
+        self.assertEqual(p_ad9["lv6"]["carry_name"], "芸阿娜")
+        self.assertEqual(p_ad9["lv9"]["carry_id"], ZERI_ID)
+        no_carry_ids = [
+            g["id"] for g in mech["collab_groups"]
+            if build_collab_transition_plans(g["units"], track=detect_sona_track(g["units"]), mechanics=mech)["lv6"]["no_early_carry"]
+        ]
+        self.assertEqual(no_carry_ids, [29, 31, 35])
 
         # 6) Floating snapshot editor dialog opens non-modal & stay-on-top and edits board cleanly
         app = QApplication.instance() or QApplication([])

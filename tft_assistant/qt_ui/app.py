@@ -320,6 +320,7 @@ class QtApp(QMainWindow):
         self.active_collab_group_id = None
         self.collab_shop_highlight = False
         self.sona_phase_override = None
+        self.sona_track_override = None
         self.smeech_highlight_units = []
         self.smeech_snapshot_units = []
         self.smeech_manual_unlocked = False
@@ -696,6 +697,7 @@ class QtApp(QMainWindow):
             on_edit_smeech_snapshot=self.open_smeech_snapshot_editor,
             on_clear_smeech_snapshot=self.clear_smeech_snapshot,
             on_toggle_smeech_unlocked=self.toggle_smeech_manual_unlocked,
+            on_toggle_sona_track=self.toggle_sona_track,
             on_exit_augment=self.exit_augment_view,
             on_reset_initial=self.reset_overlay_to_initial,
             on_refresh=lambda: self.scan_current_board(trigger="overlay"),
@@ -1297,6 +1299,7 @@ class QtApp(QMainWindow):
     def set_overlay_lock_comp(self, comp_id):
         if str(comp_id or "") != str(self.state.target_comp or ""):
             self.sona_phase_override = None
+            self.sona_track_override = None
             self.smeech_highlight_units = []
             self.smeech_snapshot_units = []
             self.smeech_manual_unlocked = False
@@ -1358,13 +1361,36 @@ class QtApp(QMainWindow):
             hl_txt = " · 商店高亮补牌：" + " + ".join(cat.name(u) for u in self.smeech_highlight_units[:4])
         self.set_status(f"已锁定史密奇盘面快照（{len(self.smeech_snapshot_units)}人）{hl_txt}。")
 
+    def toggle_sona_track(self):
+        from ..s19_mechanics import detect_sona_track
+        if self.sona_track_override in ("ap", "ad"):
+            cur = self.sona_track_override
+        else:
+            scan = self.last_board_scan or {}
+            comp_items = [
+                iid for iid in (
+                    list(scan.get("equipped_items") or [])
+                    + list(scan.get("bench_equipped_items") or [])
+                    + list(scan.get("inventory_items") or [])
+                )
+                if iid and "component" not in str(iid).casefold()
+            ]
+            cur = detect_sona_track(self.active_collab_units, completed_items=comp_items)
+        nxt = "ad" if cur == "ap" else "ap"
+        self.sona_track_override = nxt
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        lbl = "物理·泽丽轨（借合奏过渡泽丽95）" if nxt == "ad" else "法系·卡牌轨（9级卡牌+史密奇）"
+        self.set_status(f"琴女路线已切换为「{lbl}」，6级过渡与9级商店高亮已同步更新。")
+
     def toggle_smeech_manual_unlocked(self):
         self.smeech_manual_unlocked = not self.smeech_manual_unlocked
         if self.smeech_manual_unlocked:
             self.smeech_snapshot_units = []
             self.smeech_highlight_units = []
-            self.sona_phase_override = "lv9"
-            self.set_status("已标记史密奇解锁！已切入「9级拼5费 → 10级大成」视图。")
+            # Keep phase_override=None so Lv9 auto-shows ③9级 and leveling to Lv10 auto-advances to ④10级!
+            self.sona_phase_override = None
+            self.set_status("已标记史密奇解锁！9级自动显示过桥阵，升10级自动切换琴女大成。")
         else:
             self.sona_phase_override = None
             self.set_status("已取消史密奇手动解锁标记。")
@@ -3088,6 +3114,7 @@ class QtApp(QMainWindow):
             smeech_highlight_units=self.smeech_highlight_units,
             smeech_snapshot_units=self.smeech_snapshot_units,
             smeech_manual_unlocked=self.smeech_manual_unlocked,
+            sona_track_override=self.sona_track_override,
         )
 
     def update_overlay(self):
@@ -3846,6 +3873,7 @@ class QtApp(QMainWindow):
         self.active_collab_group_id = None
         self.collab_shop_highlight = False
         self.sona_phase_override = None
+        self.sona_track_override = None
         self.smeech_highlight_units = []
         self.smeech_snapshot_units = []
         self.smeech_manual_unlocked = False

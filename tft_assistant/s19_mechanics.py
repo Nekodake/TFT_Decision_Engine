@@ -588,9 +588,36 @@ SONA_AP_CARRY_IDS = (
     "DA_Ziggs19", "DA_Zoe19", "DA_Neeko19",
 )
 _SONA_AP_CARRY_SET = frozenset(SONA_AP_CARRY_IDS)
-_SONA_LV8_AP_CARRIES = ("DA_Mel19", "DA_19_Ahri", "DA_Malzahar19", "DA_Aurora19", "DA_Syndra19", "DA_Swain19", "DA_Bard19")
+# Curated 1-2 cost non-unlockable Collab carries (37/40 pools covered; Varus excluded)
+COLLAB_AP_CARRY_12 = ("DA_Karthus19", "DA_Zoe19", "DA_Lux19", "DA_RenataGlasc19")
+COLLAB_AD_CARRY_12 = ("DA_Yunara19", "DA_Gnar19", "DA_Ezreal19")
+COLLAB_LUCKY_3COST_CARRY = ("DA_Malzahar19", "DA_Senna19", "DA_Draven19")
+_COLLAB_AP_12_SET = frozenset(COLLAB_AP_CARRY_12)
+_COLLAB_AD_12_SET = frozenset(COLLAB_AD_CARRY_12)
 _SONA_TANK_TRAITS = frozenset({"DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"})
-_SONA_LV8_TANKS = ("DA_Leona19", "DA_Swain19", "DA_Galio19", "DA_Yorick19", "DA_Shyvana19", "DA_KSante19", "DA_Braum19", "DA_Jax19", "DA_Garen19")
+_SONA_AD_ONLY_TRAITS = frozenset({"DA_Trickshot19", "DA_Swiftstriker19", "DA_Encore19"})
+
+_AP_COMPLETED_ITEM_HINTS = (
+    "bluebuff", "adaptivehelm", "jeweledgauntlet", "rabadon", "archangel",
+    "morello", "voidstaff", "nashor", "statikk", "ionic", "hextechgunblade",
+)
+_AD_COMPLETED_ITEM_HINTS = (
+    "infinityedge", "lastwhisper", "deathblade", "giantslayer", "runaan",
+    "kraken", "guinsoo", "redbuff", "bloodthirster", "sterak", "titansresolve",
+)
+
+SONA_LV9_TF_UNITS = (
+    "DA_TwistedFate19", "DA_Smeech19", "DA_DrMundo19", "DA_Nunu19",
+    "DA_Leona19", "DA_Galio19", "DA_Bard19", "DA_Vi19", "DA_Jax19",
+)
+SONA_LV9_ZERI_UNITS = (
+    "DA_Zeri19", "DA_Smeech19", "DA_DrMundo19", "DA_Nunu19",
+    "DA_Leona19", "DA_Galio19", "DA_Bard19", "DA_Vi19", "DA_Jax19",
+)
+RAKAN_ID = "DA_Rakan19"
+TF_ID = "DA_TwistedFate19"
+ZERI_ID = "DA_Zeri19"
+VIEGO_ID = "DA_Viego19"
 
 
 def _is_tank_unit(uid: str, champs_meta: dict[str, Any]) -> bool:
@@ -602,28 +629,66 @@ def _is_ap_carry(uid: str) -> bool:
     return uid in _SONA_AP_CARRY_SET
 
 
-_SONA_AD_ONLY_TRAITS = frozenset({"DA_Trickshot19", "DA_Swiftstriker19", "DA_Encore19"})
+def detect_sona_track(
+    collab_units: list[str] | None,
+    completed_items: list[str] | None = None,
+    *,
+    mechanics: dict[str, Any] | None = None,
+) -> str:
+    """Choose 'ap' (TF+Smeech -> Sona) or 'ad' (Zeri+Smeech -> Sona) from Collab pool + crafted items."""
+    pool = set(collab_units or ())
+    has_ap_12 = bool(pool & _COLLAB_AP_12_SET)
+    has_ad_12 = bool(pool & _COLLAB_AD_12_SET)
+
+    ap_items = 0
+    ad_items = 0
+    for iid in (completed_items or ()):
+        low = str(iid or "").casefold()
+        if not low or "component" in low:
+            continue
+        is_ap = any(k in low for k in _AP_COMPLETED_ITEM_HINTS)
+        is_ad = any(k in low for k in _AD_COMPLETED_ITEM_HINTS)
+        if is_ap and not is_ad:
+            ap_items += 1
+        elif is_ad and not is_ap:
+            ad_items += 1
+
+    # Pure AD 1-2 cost Collab pool -> AD Zeri track unless player clearly slammed 2+ AP items
+    if has_ad_12 and not has_ap_12:
+        return "ap" if ap_items >= 2 and ap_items > ad_items else "ad"
+    # Pure AP 1-2 cost Collab pool -> AP TF track unless player clearly slammed 2+ AD items
+    if has_ap_12 and not has_ad_12:
+        return "ad" if ad_items >= 2 and ad_items > ap_items else "ap"
+    # Dual-carry or no-1/2-cost-carry pool -> follow crafted items (default AP TF track)
+    return "ad" if ad_items > ap_items else "ap"
 
 
 def _pick_best_collab_opener(
     pool_units: list[str],
     champs_meta: dict[str, Any],
     mech: dict[str, Any],
+    *,
+    track: str = "ap",
 ) -> list[str]:
     if len(pool_units) < 3:
         return list(pool_units)
-    low_pool = [u for u in pool_units if int(champs_meta[u].get("cost") or 1) <= 3]
-    opener_pool = low_pool if len(low_pool) >= 3 else pool_units
+    # Exclude unlockable units since they are unavailable in Stage 2-3 shops
+    buyable = [u for u in pool_units if not (champs_meta.get(u) or {}).get("unlock")]
+    low_pool = [u for u in buyable if int((champs_meta.get(u) or {}).get("cost") or 1) <= 3]
+    opener_pool = low_pool if len(low_pool) >= 3 else (buyable if len(buyable) >= 3 else pool_units)
+    pref_carries = _COLLAB_AD_12_SET if track == "ad" else _COLLAB_AP_12_SET
+    alt_carries = _COLLAB_AP_12_SET if track == "ad" else _COLLAB_AD_12_SET
     best_opener = list(opener_pool[:3])
     best_op_score = -9999
     for comb in combinations(opener_pool, 3):
         ev = evaluate_board_traits(list(comb), collab_units=pool_units, mechanics=mech)
         extra_act = len([t for t in ev["non_unique_active"] if t["id"] != COLLAB_TRAIT_ID])
         extra_pend = len([t for t in ev["non_unique_pending"] if t["id"] != COLLAB_TRAIT_ID])
-        has_ap = 1 if any(_is_ap_carry(u) for u in comb) else 0
+        has_pref_c = 1 if any(u in pref_carries for u in comb) else 0
+        has_alt_c = 1 if any(u in alt_carries for u in comb) else 0
         has_tank = 1 if any(_is_tank_unit(u, champs_meta) for u in comb) else 0
-        total_cost = sum(int(champs_meta[u].get("cost") or 1) for u in comb)
-        sc = extra_act * 28 + extra_pend * 10 + has_ap * 14 + has_tank * 10 - total_cost * 4
+        total_cost = sum(int((champs_meta.get(u) or {}).get("cost") or 1) for u in comb)
+        sc = extra_act * 28 + extra_pend * 10 + has_pref_c * 22 + has_alt_c * 8 + has_tank * 10 - total_cost * 4
         if sc > best_op_score:
             best_op_score = sc
             best_opener = list(comb)
@@ -633,21 +698,47 @@ def _pick_best_collab_opener(
 def build_collab_transition_plans(
     collab_units: list[str],
     *,
+    track: str = "ap",
     mechanics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Generate match-specific Lv6 Collab transition and Lv8 AP-carry Smeech-ready bridge for a Collab pool."""
+    """Generate match-specific Lv6, Lv8, and Lv9 (TF or Zeri + Smeech) plans for a Collab pool."""
     mech = mechanics or load_s19_mechanics()
     champs_meta = mech.get("champions") or {}
     traits_meta = mech.get("traits") or {}
+    eff_track = "ad" if track == "ad" else "ap"
+
+    lv9_units = list(SONA_LV9_ZERI_UNITS if eff_track == "ad" else SONA_LV9_TF_UNITS)
+    lv9_plan = {
+        "track": eff_track,
+        "units": lv9_units,
+        "carry_id": ZERI_ID if eff_track == "ad" else TF_ID,
+        "carry_name": champs_meta.get(ZERI_ID if eff_track == "ad" else TF_ID, {}).get("name", "泽丽" if eff_track == "ad" else "崔斯特"),
+        "rakan_swap": (
+            "解锁洛：下蔚+贾克斯 → 上洛+佛耶戈（不掉羁绊，拉满11羁绊）"
+            if eff_track == "ad"
+            else "解锁洛：下蔚+贾克斯 → 上洛+佛耶戈（若2星蔚舍不得卖，可改下巴德+贾克斯）"
+        ),
+        "tip": (
+            "9级泽丽+史密奇（借合奏过渡的泽丽95）：血量健康、经济有余裕可酌情直冲10开琴女，否则9级搜二星保血量 · 解锁洛下蔚+贾克斯上洛+佛耶戈"
+            if eff_track == "ad"
+            else "9级卡牌+史密奇锁血（没来蔚可先用奎桑提）：血量健康、经济有余裕可酌情直冲10开琴女，否则9级搜二星保血量 · 解锁洛下蔚+贾克斯上洛+佛耶戈"
+        ),
+    }
 
     pool_units = list(dict.fromkeys(u for u in (collab_units or []) if u in champs_meta and u != SONA_ID))
     if len(pool_units) < 3:
-        return {"lv6": None, "lv8": None}
+        return {"track": eff_track, "lv6": None, "lv8": None, "lv9": lv9_plan}
 
-    # 1) Pick best 3-Collab early opener (consistent with Collab toolbox)
-    best_opener = _pick_best_collab_opener(pool_units, champs_meta, mech)
+    # Check if this pool has any curated 1-2 cost carry (37/40 groups; #29/#31/#35 have none!)
+    ap12_in_pool = [u for u in COLLAB_AP_CARRY_12 if u in pool_units]
+    ad12_in_pool = [u for u in COLLAB_AD_CARRY_12 if u in pool_units]
+    lucky3_in_pool = [u for u in COLLAB_LUCKY_3COST_CARRY if u in pool_units]
+    no_early_carry = not ap12_in_pool and not ad12_in_pool
 
-    # 2) Build Lv6 transition (3 Collab + 3 accessible 1~3 cost non-unlockable fillers)
+    # 1) Pick best 3-Collab early opener matching the active track
+    best_opener = _pick_best_collab_opener(pool_units, champs_meta, mech, track=eff_track)
+
+    # 2) Build Lv6 transition (3 Collab + 3 accessible 1~3 cost bridge/frontline fillers)
     lv6_cands = [
         cid for cid, c in champs_meta.items()
         if cid not in best_opener
@@ -660,7 +751,10 @@ def build_collab_transition_plans(
         cur_ev = evaluate_board_traits(lv6_board, collab_units=pool_units, mechanics=mech)
         cur_counts = cur_ev["counts"]
         cur_active = {t["id"] for t in cur_ev["non_unique_active"]}
-        has_ap_now = any(_is_ap_carry(u) for u in lv6_board)
+        has_track_carry = any(
+            (u in _COLLAB_AD_12_SET) if eff_track == "ad" else (u in _COLLAB_AP_12_SET or _is_ap_carry(u))
+            for u in lv6_board
+        )
         tank_cnt_now = sum(1 for u in lv6_board if _is_tank_unit(u, champs_meta))
         slots_left = 6 - len(lv6_board)
 
@@ -688,16 +782,20 @@ def build_collab_transition_plans(
                     bps = tm.get("breakpoints") or []
                     if any(cur < bp <= cur + 1 for bp in bps):
                         sc += 26
-            if not has_ap_now and _is_ap_carry(cid):
-                sc += 48 if slots_left == 1 else 32
-            elif has_ap_now and _is_ap_carry(cid) and cost >= 2:
-                sc += 6
-            # Strongly prefer sturdy 3-unit frontline over random non-collab AD carries
+            if eff_track == "ad":
+                if not has_track_carry and cid in _COLLAB_AD_12_SET:
+                    sc += 42 if slots_left == 1 else 28
+            else:
+                if not has_track_carry and _is_ap_carry(cid):
+                    sc += 42 if slots_left == 1 else 28
+                elif has_track_carry and _is_ap_carry(cid) and cost >= 2:
+                    sc += 5
+                if cid not in pool_units and not _is_tank_unit(cid, champs_meta) and not _is_ap_carry(cid):
+                    if set(c.get("traits") or ()) & _SONA_AD_ONLY_TRAITS:
+                        sc -= 20
+            # Strongly prefer sturdy 3-unit frontline (bridges: Swain / Olaf / Annie / Viego)
             if tank_cnt_now < 3 and _is_tank_unit(cid, champs_meta):
                 sc += 42 if (tank_cnt_now == 0 and slots_left <= 2) else (28 if tank_cnt_now < 2 else 16)
-            if cid not in pool_units and not _is_tank_unit(cid, champs_meta) and not _is_ap_carry(cid):
-                if set(c.get("traits") or ()) & _SONA_AD_ONLY_TRAITS:
-                    sc -= 20
             if cid in pool_units:
                 sc += 6
             sc += 5 if cost in (2, 3) else 0
@@ -709,39 +807,62 @@ def build_collab_transition_plans(
         lv6_board.append(best_u)
 
     lv6_ev = evaluate_board_traits(lv6_board, collab_units=pool_units, mechanics=mech)
-    lv6_ap = [u for u in lv6_board if _is_ap_carry(u)]
-    # Prefer pure backline AP carriers (not tanky frontliners like Swain) when choosing the AP item holder
-    lv6_ap.sort(key=lambda u: (
-        1 if _is_tank_unit(u, champs_meta) else 0,
-        -int(champs_meta[u].get("cost") or 1),
-        SONA_AP_CARRY_IDS.index(u) if u in SONA_AP_CARRY_IDS else 99,
-    ))
-    lv6_carry = lv6_ap[0] if lv6_ap else max(lv6_board, key=lambda u: int(champs_meta[u].get("cost") or 1))
+    if no_early_carry:
+        lv6_carry = None
+        lv6_carry_name = "自由外挂2星打工C"
+    elif eff_track == "ad":
+        ad_hits = [u for u in COLLAB_AD_CARRY_12 if u in lv6_board]
+        ap_fb = [u for u in COLLAB_AP_CARRY_12 if u in lv6_board]
+        lv6_carry = ad_hits[0] if ad_hits else (ap_fb[0] if ap_fb else lv6_board[0])
+        lv6_carry_name = champs_meta[lv6_carry]["name"]
+    else:
+        ap_hits = [u for u in COLLAB_AP_CARRY_12 if u in lv6_board]
+        if not ap_hits:
+            ap_hits = [u for u in lv6_board if _is_ap_carry(u)]
+            ap_hits.sort(key=lambda u: (1 if _is_tank_unit(u, champs_meta) else 0, -int(champs_meta[u].get("cost") or 1)))
+        lv6_carry = ap_hits[0] if ap_hits else max(lv6_board, key=lambda u: int(champs_meta[u].get("cost") or 1))
+        lv6_carry_name = champs_meta[lv6_carry]["name"]
+
     lv6_tanks = [u for u in lv6_board if _is_tank_unit(u, champs_meta) and u != lv6_carry]
     lv6_tanks.sort(key=lambda u: -int(champs_meta[u].get("cost") or 1))
     lv6_tank = lv6_tanks[0] if lv6_tanks else next((u for u in lv6_board if u != lv6_carry), lv6_board[0])
     lv6_traits = [f"{t['count']}{t['name']}" for t in lv6_ev["non_unique_active"] if int(t.get("min_units") or 2) >= 2 or t["id"] == COLLAB_TRAIT_ID]
 
+    if no_early_carry:
+        lucky_s = (
+            f"（若野怪爆出3费{'/'.join(champs_meta[u]['name'] for u in lucky3_in_pool)}算天胡可直接用）"
+            if lucky3_in_pool else ""
+        )
+        lv6_tip = f"本局无1~2费合奏主C：3合奏当挂件，主C自由外挂胡牌2星打工C，{champs_meta[lv6_tank]['name']}扛前排{lucky_s}"
+    elif eff_track == "ad":
+        lv6_tip = (
+            f"6级物理过渡（{' / '.join(lv6_traits[:4])}）：{lv6_carry_name} 带羊刀/物理装、"
+            f"{champs_meta[lv6_tank]['name']} 扛前排（走合奏泽丽95，保留10级琴女上限）"
+        )
+    else:
+        lv6_tip = (
+            f"6级法系过渡（{' / '.join(lv6_traits[:4])}）：{lv6_carry_name} 带法装、"
+            f"{champs_meta[lv6_tank]['name']} 扛前排，2-3选秀可优先拿眼泪"
+        )
+
     lv6_plan = {
+        "track": eff_track,
+        "no_early_carry": no_early_carry,
         "units": lv6_board,
         "opener": best_opener,
         "carry_id": lv6_carry,
-        "carry_name": champs_meta[lv6_carry]["name"],
+        "carry_name": lv6_carry_name,
         "tank_id": lv6_tank,
         "tank_name": champs_meta[lv6_tank]["name"],
         "traits": lv6_traits[:6],
         "non_unique_count": lv6_ev["smeech_count"],
-        "tip": (
-            f"6级过渡（{' / '.join(lv6_traits[:4])}）：{champs_meta[lv6_carry]['name']} 带法装、"
-            f"{champs_meta[lv6_tank]['name']} 扛前排，2-3选秀可优先拿眼泪"
-        ),
+        "tip": lv6_tip,
     }
 
     # 3) Build Lv8 stabilization + Smeech-ready bridge preserving the Lv6 free 2-star Collab core
-    #    (never force replacing a free 2-star Karthus/Zoe with a 1-star 3/4-cost!)
-    lv8_carry = lv6_carry
+    lv8_carry = lv6_carry or lv6_board[0]
     lv8_tank = lv6_tank
-    lv8_board = list(dict.fromkeys([lv8_carry, lv8_tank, *lv6_board[:4]]))
+    lv8_board = list(dict.fromkeys([u for u in (lv6_carry, lv8_tank, *lv6_board[:4]) if u]))
 
     # Fill remaining slots up to 8 using non-unlockable 1~4 cost cards maximizing non-unique traits + tankiness
     lv8_cands = [
@@ -802,22 +923,31 @@ def build_collab_transition_plans(
     lv9_add_names = [champs_meta[u]["name"] for u in lv9_add if u in champs_meta]
     lv8_traits = [f"{t['count']}{t['name']}" for t in lv8_ev["non_unique_active"]][:6]
 
+    if eff_track == "ad":
+        lv8_tip = (
+            f"8级谁先二星用谁稳血（2星{lv6_carry_name if not no_early_carry else '物理C'}保底，不必硬D四费），存钱拉 9 找泽丽+史密奇"
+            + (f"；参考上9补【{'+'.join(lv9_add_names)}】" if lv9_add_names else "；缺羁绊可挂巴德+贾克斯")
+        )
+    else:
+        lv8_tip = (
+            f"8级谁先二星用谁稳血（2星{lv6_carry_name if not no_early_carry else '法系C'}保底 → 双羁绊悠米/2星阿狸·梅尔可接班），存钱拉 9 找卡牌+史密奇"
+            + (f"；参考上9补【{'+'.join(lv9_add_names)}】" if lv9_add_names else "；缺羁绊可挂巴德+贾克斯")
+        )
+
     lv8_plan = {
+        "track": eff_track,
         "units": lv8_board,
         "carry_id": lv8_carry,
-        "carry_name": champs_meta[lv8_carry]["name"],
+        "carry_name": lv6_carry_name,
         "tank_id": lv8_tank,
         "tank_name": champs_meta[lv8_tank]["name"],
         "traits": lv8_traits,
         "non_unique_count": lv8_ev["smeech_count"],
         "lv9_add_units": lv9_add,
         "lv9_add_names": lv9_add_names,
-        "tip": (
-            f"8级谁先二星用谁稳血（2星{champs_meta[lv8_carry]['name']}保底 → 双羁绊悠米/2星阿狸·梅尔可接班），存钱拉 9"
-            + (f"；参考上9补【{'+'.join(lv9_add_names)}】" if lv9_add_names else "；缺羁绊可顺手挂巴德+贾克斯")
-        ),
+        "tip": lv8_tip,
     }
-    return {"lv6": lv6_plan, "lv8": lv8_plan}
+    return {"track": eff_track, "lv6": lv6_plan, "lv8": lv8_plan, "lv9": lv9_plan}
 
 
 def list_unlockable_champions(

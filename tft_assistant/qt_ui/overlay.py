@@ -1064,7 +1064,7 @@ class QtAdviceOverlay(QWidget):
                  on_open_s19_tab=None, on_scale_changed=None,
                  on_capture_smeech_snapshot=None, on_edit_smeech_snapshot=None,
                  on_clear_smeech_snapshot=None, on_toggle_smeech_unlocked=None,
-                 compat_mode=None):
+                 on_toggle_sona_track=None, compat_mode=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -1111,6 +1111,7 @@ class QtAdviceOverlay(QWidget):
         self.on_edit_smeech_snapshot = on_edit_smeech_snapshot
         self.on_clear_smeech_snapshot = on_clear_smeech_snapshot
         self.on_toggle_smeech_unlocked = on_toggle_smeech_unlocked
+        self.on_toggle_sona_track = on_toggle_sona_track
 
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
@@ -2243,6 +2244,14 @@ class QtAdviceOverlay(QWidget):
                         tooltip="切换琴女阶段视图（再次点击当前阶段恢复自动跟随等级）",
                     ))
                 phase_row.addStretch(1)
+                if self.on_toggle_sona_track:
+                    t_lbl = sona_plan.get("track_label") or "卡牌轨"
+                    phase_row.addWidget(_mini_btn(
+                        t_lbl,
+                        self.on_toggle_sona_track,
+                        active=bool(sona_plan.get("track_manual")),
+                        tooltip="点击一键切换「卡牌轨（法系过渡→9级卡牌史密奇）」/「泽丽轨（物理过渡→9级泽丽史密奇）」",
+                    ))
                 if self.on_open_s19_tab or self.on_open_s19_tools:
                     phase_row.addWidget(_mini_btn(
                         "定合奏池",
