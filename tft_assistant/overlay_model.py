@@ -1,6 +1,7 @@
 """UI-agnostic view models for the in-game overlay, focus mode, early board, item slams and shop highlights."""
 from collections import Counter
 import json
+from pathlib import Path
 
 from .academy import reference as academy_reference
 from .board_directions import detect_held_emblems, recommend_directions
@@ -53,6 +54,7 @@ DEFAULT_OVERLAY_PREFS = {
     "minimize_to_tray": False,
     "welcome_seen": False,
     "overlay_font_scale": "normal",
+    "language": "zh_CN",
 }
 _FONT_SCALE_MODES = ("normal", "large", "xlarge")
 _BOOL_PREF_KEYS = (
@@ -105,12 +107,16 @@ def load_overlay_prefs(path=OVERLAY_PREFS_PATH):
             fs = str(saved.get("overlay_font_scale") or "").strip().lower()
             if fs in _FONT_SCALE_MODES:
                 prefs["overlay_font_scale"] = fs
+            if saved.get("language"):
+                from .i18n import _normalize_lang
+                prefs["language"] = _normalize_lang(saved.get("language"))
     except (OSError, ValueError, TypeError):
         pass
     return prefs
 
 
 def save_overlay_prefs(prefs, path=OVERLAY_PREFS_PATH):
+    from .i18n import _normalize_lang, get_language
     cx = _clamp_coord(prefs.get("x", DEFAULT_OVERLAY_PREFS["x"]))
     cy = _clamp_coord(prefs.get("y", DEFAULT_OVERLAY_PREFS["y"]))
     ccx = _clamp_coord(prefs.get("compact_x", DEFAULT_OVERLAY_PREFS["compact_x"]))
@@ -126,6 +132,20 @@ def save_overlay_prefs(prefs, path=OVERLAY_PREFS_PATH):
         clean[key] = bool(prefs.get(key, DEFAULT_OVERLAY_PREFS[key]))
     fs = str(prefs.get("overlay_font_scale", DEFAULT_OVERLAY_PREFS["overlay_font_scale"]) or "normal").strip().lower()
     clean["overlay_font_scale"] = fs if fs in _FONT_SCALE_MODES else "normal"
+    raw_lang = prefs.get("language")
+    if raw_lang:
+        clean["language"] = _normalize_lang(raw_lang)
+    else:
+        existing_lang = None
+        prefs_path = Path(path)
+        try:
+            if prefs_path.is_file():
+                existing = json.loads(prefs_path.read_text(encoding="utf-8"))
+                if isinstance(existing, dict) and existing.get("language"):
+                    existing_lang = _normalize_lang(existing.get("language"))
+        except (OSError, ValueError, TypeError):
+            existing_lang = None
+        clean["language"] = existing_lang or get_language()
     try:
         atomic_json(path, clean)
     except OSError:

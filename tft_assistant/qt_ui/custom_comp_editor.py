@@ -14,6 +14,7 @@ from ..custom_comps import (
     PACE_CHOICES, clone_from_existing_comp, normalize_custom_comp,
 )
 from ..data import normalized
+from ..i18n import ui_text
 from ..s19_mechanics import evaluate_board_traits, load_s19_mechanics
 from ..team_planner import encode_team_code
 from .theme import (
@@ -290,7 +291,7 @@ class InteractiveHexBoardWidget(QWidget):
                 painter.fillPath(path, QColor(36, 44, 62))
                 painter.setPen(QColor(FG_HEX))
                 painter.setFont(qfont(8, True))
-                name = self.catalog.name(uid) if self.catalog else uid
+                name = ui_text(self.catalog.name(uid) if self.catalog else uid)
                 painter.drawText(QRectF(cx - r, cy - 10, r * 2, 20), Qt.AlignmentFlag.AlignCenter, name[:3])
             painter.restore()
 

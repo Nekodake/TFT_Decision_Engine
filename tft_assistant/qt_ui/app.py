@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QMenu, QProgressBar, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 from .localized import QComboBox, QLabel, QMainWindow, QPushButton, refresh_all_qt_i18n
-from ..i18n import get_language, is_traditional, set_language
+from ..i18n import LANGUAGE_CHOICES, LANGUAGE_ORDER, get_language, set_language, ui_text
 
 from .. import APP_VERSION, RELEASES_URL, capture, check_latest_release, diagnostics as debug
 from ..augment_pillar import augment_icon_directory, fetch_augment_icons
@@ -460,12 +460,22 @@ class QtApp(QMainWindow):
         set_btn.clicked.connect(self.show_settings)
         hl.addWidget(set_btn)
 
-        self.lang_button = QPushButton("简体" if is_traditional() else "繁體")
-        self.lang_button._i18n_verbatim = True
-        self.lang_button.setProperty("variant", "ghost")
-        self.lang_button.setToolTip("一键切换界面语言：简体中文 / 繁體中文（台服官方譯名 · 即時生效）")
-        self.lang_button.clicked.connect(self.toggle_language)
-        hl.addWidget(self.lang_button)
+        self.server_combo = QComboBox()
+        self.server_combo._i18n_verbatim = True
+        self.server_combo.setMinimumWidth(100)
+        self.server_combo.setMaximumWidth(116)
+        self.server_combo.setCursor(Qt.CursorShape.PointingHandCursor)
+        for code, label in LANGUAGE_CHOICES.items():
+            self.server_combo.addItem(label, code)
+        cur_lang = get_language()
+        cur_idx = self.server_combo.findData(cur_lang)
+        if cur_idx >= 0:
+            self.server_combo.setCurrentIndex(cur_idx)
+        self.server_combo.setToolTip("切换区服与术语显示：国服简中 / 台服简中（如 亚索→犽宿）/ 台服繁中 · 即时生效")
+        self.server_combo.currentIndexChanged.connect(
+            lambda idx: self.set_language_mode(self.server_combo.itemData(idx))
+        )
+        hl.addWidget(self.server_combo)
 
         log_btn = QPushButton("日志")
         log_btn.setProperty("variant", "ghost")
@@ -986,27 +996,30 @@ class QtApp(QMainWindow):
 
     def _build_tray_menu(self):
         menu = QMenu(self)
-        act_show = QAction("打开主窗口", self)
-        act_show.triggered.connect(self.restore_from_tray)
-        menu.addAction(act_show)
-
-        act_ov = QAction("显示 / 隐藏游戏内悬浮窗", self)
-        act_ov.triggered.connect(self.toggle_advice_overlay)
-        menu.addAction(act_ov)
-
-        act_rank = QAction("立即更新今日榜单", self)
-        act_rank.triggered.connect(lambda: self.update_comp_rankings(manual=True))
-        menu.addAction(act_rank)
-
-        act_upd = QAction("检查软件更新", self)
-        act_upd.triggered.connect(lambda: (self.restore_from_tray(), self.open_update_dialog()))
-        menu.addAction(act_upd)
+        self._tray_action_raw = []
+        for raw_label, slot in (
+            ("打开主窗口", self.restore_from_tray),
+            ("显示 / 隐藏游戏内悬浮窗", self.toggle_advice_overlay),
+            ("立即更新今日榜单", lambda: self.update_comp_rankings(manual=True)),
+            ("检查软件更新", lambda: (self.restore_from_tray(), self.open_update_dialog())),
+        ):
+            act = QAction(ui_text(raw_label), self)
+            act.triggered.connect(slot)
+            menu.addAction(act)
+            self._tray_action_raw.append((act, raw_label))
 
         menu.addSeparator()
-        act_quit = QAction("彻底退出 TDE", self)
+        act_quit = QAction(ui_text("彻底退出 TDE"), self)
         act_quit.triggered.connect(self.force_quit)
         menu.addAction(act_quit)
+        self._tray_action_raw.append((act_quit, "彻底退出 TDE"))
         return menu
+
+    def _refresh_tray_i18n(self):
+        if getattr(self, "_tray_icon", None) is not None:
+            self._tray_icon.setToolTip(ui_text(f"云顶决策助手 · TDE v{APP_VERSION}"))
+        for act, raw_label in getattr(self, "_tray_action_raw", ()):
+            act.setText(ui_text(raw_label))
 
     def _init_system_tray(self):
         if self._tray_icon is not None:
@@ -1016,7 +1029,7 @@ class QtApp(QMainWindow):
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(app_icon(), self)
-        tray.setToolTip(f"云顶决策助手 · TDE v{APP_VERSION}")
+        tray.setToolTip(ui_text(f"云顶决策助手 · TDE v{APP_VERSION}"))
         menu = self._build_tray_menu()
         tray.setContextMenu(menu)
         tray.activated.connect(self._on_tray_activated)
@@ -1041,7 +1054,10 @@ class QtApp(QMainWindow):
 
     def reset_overlay_prefs(self):
         for k, v in DEFAULT_OVERLAY_PREFS.items():
-            if k in ("x", "y", "opacity", "collapsed", "welcome_seen", "launch_at_startup", "minimize_to_tray"):
+            if k in (
+                "x", "y", "opacity", "collapsed", "welcome_seen",
+                "launch_at_startup", "minimize_to_tray", "language",
+            ):
                 continue
             self.overlay_prefs[k] = v
         self.shop_highlight_enabled = bool(DEFAULT_OVERLAY_PREFS["shop_highlight"])
@@ -2265,14 +2281,18 @@ class QtApp(QMainWindow):
             self._save_active_match_state()
             debug.record("match.champions_unlocked", unlocked=newly)
 
-    def toggle_language(self):
-        """Toggle UI presentation language live between Simplified Chinese (zh_CN) and Taiwan Traditional (zh_TW)."""
-        nxt = "zh_CN" if is_traditional() else "zh_TW"
-        set_language(nxt, persist=True)
-        if hasattr(self, "lang_button") and self.lang_button is not None:
-            self.lang_button._i18n_verbatim = True
-            self.lang_button.setText("简体" if nxt == "zh_TW" else "繁體")
+    def set_language_mode(self, lang: str):
+        """Switch UI presentation language live among zh_CN / zh_MY (TW Simplified) / zh_TW."""
+        norm = set_language(lang, persist=True)
+        self.overlay_prefs["language"] = norm
+        if hasattr(self, "server_combo") and self.server_combo is not None:
+            idx = self.server_combo.findData(norm)
+            if idx >= 0 and self.server_combo.currentIndex() != idx:
+                self.server_combo.blockSignals(True)
+                self.server_combo.setCurrentIndex(idx)
+                self.server_combo.blockSignals(False)
         refresh_all_qt_i18n()
+        self._refresh_tray_i18n()
         # Force live re-render of overlay, detail popup, shop highlights, and quick lookup list
         if self.overlay is not None:
             self.overlay.structured_signature = None
@@ -2283,7 +2303,22 @@ class QtApp(QMainWindow):
         if getattr(self, "quick_lookup_overlay", None) is not None and self.quick_lookup_overlay.isVisible():
             self.quick_lookup_overlay.panel.render_list(keep_selection=True)
         self.update_overlay()
-        self.set_status("已切換為繁體中文（台服官方譯名）" if nxt == "zh_TW" else "已切换为简体中文")
+        status_map = {
+            "zh_MY": "已切换为台服简中（官方台服简体术语，如 亚索→犽宿）",
+            "zh_TW": "已切換為台服繁中（官方繁體譯名）",
+            "zh_CN": "已切换为国服简中",
+        }
+        self.set_status(status_map.get(norm, "已切换为国服简中"))
+
+    def toggle_language(self):
+        """Cycle UI presentation language live: zh_CN -> zh_MY -> zh_TW -> zh_CN."""
+        cur = get_language()
+        try:
+            pos = LANGUAGE_ORDER.index(cur)
+        except ValueError:
+            pos = 0
+        nxt = LANGUAGE_ORDER[(pos + 1) % len(LANGUAGE_ORDER)]
+        self.set_language_mode(nxt)
 
     def set_worth_wait_unit(self, unit_id):
         """Pin or clear the champion granted by 'Worth the Wait' / 'Worth the Wait II'."""
