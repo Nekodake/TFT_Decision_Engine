@@ -514,20 +514,20 @@ class QtSchemeBTests(unittest.TestCase):
                 self.assertIn(aug_ids[0], win.owned_augments)
                 self.assertNotEqual((win.overlay._last_payload or {}).get("mode"), "augments")
 
-                # Entering next match (5-2 -> 1-2) auto-clears owned augments & locked target
+                # Entering next match (5-2 -> 1-2) without lobby gap requires 2 confirming scans (debounce OCR glitches)
                 first_comp = cat.pack["comps"][0]["id"]
                 win.set_target_comp(first_comp)
                 win.last_board_scan["stage"] = "5-2"
                 win.last_board_scan["level"] = 8
-                win._apply_board_scan(
-                    {
-                        "stage": "1-2", "level": 2, "gold": 4,
-                        "traits": [], "equipped_items": [], "inventory_items": [],
-                        "inventory_components": {}, "recap_units": [], "shop_units": [None] * 5,
-                        "elapsed_ms": 90.0,
-                    },
-                    cat, restore=False, trigger="auto",
-                )
+                next_match_scan = {
+                    "stage": "1-2", "level": 2, "gold": 4,
+                    "traits": [], "equipped_items": [], "inventory_items": [],
+                    "inventory_components": {}, "recap_units": [], "shop_units": [None] * 5,
+                    "elapsed_ms": 90.0,
+                }
+                win._apply_board_scan(next_match_scan, cat, restore=False, trigger="auto")
+                self.assertEqual(win.state.target_comp, first_comp)
+                win._apply_board_scan(next_match_scan, cat, restore=False, trigger="auto")
                 self.qapp.processEvents()
                 self.assertIsNone(win.state.target_comp)
                 self.assertEqual(win.owned_augments, [])

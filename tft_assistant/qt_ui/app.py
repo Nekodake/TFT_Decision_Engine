@@ -117,6 +117,23 @@ def _is_suspected_scout_frame(prev_scan, new_scan):
     return False
 
 
+def _has_mid_late_board_evidence(scan):
+    """Return True when a frame clearly belongs to a mid/late board (cannot be Stage 1 of a new match)."""
+    if not isinstance(scan, dict):
+        return False
+    lv = scan.get("level")
+    if isinstance(lv, int) and lv >= 5:
+        return True
+    has_completed_eq = any(
+        x and "Component_" not in str(x)
+        for x in (scan.get("equipped_items") or ())
+    )
+    active_traits = sum(1 for t in (scan.get("traits") or ()) if t.get("active"))
+    if active_traits >= 3 or (has_completed_eq and active_traits >= 2):
+        return True
+    return False
+
+
 def is_new_match_transition(prev_scan, new_scan):
     """Return True when a live scan clearly indicates the player entered a new TFT match."""
     if not prev_scan or not new_scan:
@@ -125,12 +142,17 @@ def is_new_match_transition(prev_scan, new_scan):
     new_st = _parse_stage_tuple(new_scan.get("stage"))
     prev_lv = prev_scan.get("level")
     new_lv = new_scan.get("level")
-    # Returning to Stage 1-x after reaching Stage 2-1+ or Level 5+ is unambiguously a new match.
+    # Returning to Stage 1-x after reaching Stage 2-1+ or Level 5+ is a new match,
+    # ONLY when the frame has no mid/late board evidence (blocks single-frame 4-1 -> 1-1 OCR misreads!).
     if new_st is not None and new_st[0] == 1:
+        if _has_mid_late_board_evidence(new_scan):
+            return False
         if (prev_st is not None and prev_st >= (2, 1)) or (isinstance(prev_lv, int) and prev_lv >= 5):
             return True
     # Jumping from Stage 3-1+ / Level 6+ directly to Stage 2-1 / 2-2 at low level (<=4) also means a new match.
     if new_st in ((2, 1), (2, 2)) and isinstance(new_lv, int) and new_lv <= 4:
+        if _has_mid_late_board_evidence(new_scan):
+            return False
         if (prev_st is not None and prev_st >= (3, 1)) or (isinstance(prev_lv, int) and prev_lv >= 6):
             return True
     # Even if Stage 1 OCR missed "1-1"/"1-2", dropping from Stage 2-2+ / Level 5+ to Level 1-3 is a new match,
@@ -624,8 +646,12 @@ class QtApp(QMainWindow):
         self.recap_recognizer = None
         self.item_icons = None
         self.board_scanner = None
+        prev_target = self.state.target_comp
+        prev_season = self.state.season
         if self.state.season != catalog.season or self.state.patch != catalog.patch:
             self.state = GameState(season=catalog.season, patch=catalog.patch)
+            if prev_season == catalog.season and prev_target and find_comp(catalog, prev_target):
+                self.state.target_comp = prev_target
         if self.state.target_comp and not find_comp(catalog, self.state.target_comp):
             self.state.target_comp = None
         # Do not auto-relock a previous match's saved target on fresh startup; keep every new session unlocked.
@@ -2276,6 +2302,7 @@ class QtApp(QMainWindow):
         pending_new_hwnd = bool(getattr(self, "_pending_new_hwnd", False))
         lobby_returned_early = bool(
             (self._saw_lobby_gap or pending_new_hwnd)
+            and not _has_mid_late_board_evidence(scan)
             and (
                 (new_st_now is not None and new_st_now[0] == 1)
                 or (isinstance(new_lv_now, int) and 1 <= new_lv_now <= 3)
@@ -2289,9 +2316,18 @@ class QtApp(QMainWindow):
         )
         if raw_new_match:
             reset_reason = "new_game_window" if pending_new_hwnd else "auto_new_match"
-            # When stage OCR missed (None), require 2 consecutive confirming scans before wiping a live match.
-            if new_st_now is None and not lobby_returned_early:
+            # Without an explicit lobby gap or new OS game window handle, ALWAYS require 2 consecutive
+            # confirming scans before wiping a live locked match (prevents single-frame Stage OCR glitches
+            # such as 4-1 -> 1-1 while rolling the shop from unexpectedly unlocking the player's comp!).
+            if not lobby_returned_early:
                 self._pending_new_match_streak += 1
+                debug.record(
+                    "match.auto_reset_pending",
+                    streak=self._pending_new_match_streak,
+                    stage=scan.get("stage"),
+                    level=scan.get("level"),
+                    target_comp=self.state.target_comp,
+                )
                 if self._pending_new_match_streak >= 2:
                     self._pending_new_match_streak = 0
                     self._pending_new_hwnd = False
