@@ -60,11 +60,14 @@ def _metrics(entry):
     if _is_guide_provider(entry["provider"]):
         stats = entry.get("stats") or {}
         if type(stats.get("avg")) in (float, int):
+            t4 = f"{stats['top4']:.1%}" if type(stats.get("top4")) in (float, int) else "—"
+            wr = f"{stats['win']:.1%}" if type(stats.get("win")) in (float, int) else "—"
+            pr = f"{stats['pick_rate']:.2f}" if type(stats.get("pick_rate")) in (float, int) else "—"
             return [
                 ("专家评级", entry["tier"] or "—"),
                 ("均名", f"{stats['avg']:.2f}"),
-                ("前四率", f"{stats['top4']:.1%}" if type(stats.get("top4")) in (float, int) else "—"),
-                ("吃鸡率", f"{stats['win']:.1%}" if type(stats.get("win")) in (float, int) else "—"),
+                ("前四 / 吃鸡", f"{t4} / {wr}"),
+                ("登场率", pr),
             ]
         difficulty = str(entry["difficulty"] or "")
         difficulty = {"EASY": "简单", "MEDIUM": "中等", "HARD": "困难"}.get(difficulty.upper(), difficulty)
@@ -706,7 +709,12 @@ class QtQuickLookupPanel(QWidget):
             m1.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 12px; font-weight: 700;")
             mrow.addWidget(m1)
             mrow.addStretch(1)
-            m2 = QLabel(entry.get("chinese_subtitle") or entry.get("provider") or "TFT Academy")
+            m2_text = (
+                f"登场 {stats['pick_rate']:.2f}"
+                if type(stats.get("pick_rate")) in (float, int)
+                else (entry.get("chinese_subtitle") or entry.get("provider") or "TFT Academy")
+            )
+            m2 = QLabel(m2_text)
             m2.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
             mrow.addWidget(m2)
         else:

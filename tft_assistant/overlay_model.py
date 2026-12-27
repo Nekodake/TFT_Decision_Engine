@@ -3642,7 +3642,8 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
             win = f"{stats['win']:.1%}" if type(stats.get("win")) in (int, float) else "—"
             top4 = f"{stats['top4']:.1%}" if type(stats.get("top4")) in (int, float) else "—"
             avg = f"{stats['avg']:.2f}"
-            metrics_line = f"{provider} {tier}级 · 均名 {avg} · 前四 {top4} · 吃鸡 {win}"
+            pr = f" · 登场 {stats['pick_rate']:.2f}" if type(stats.get("pick_rate")) in (int, float) else ""
+            metrics_line = f"{provider} {tier}级 · 均名 {avg} · 前四 {top4} · 吃鸡 {win}{pr}"
             sub_bottom = f"{tier}级 · 均名 {avg} · 前四 {top4}"
         else:
             metrics_line = f"{provider} 专家评级 {tier}级" + (f" · 难度 {diff}" if diff else "")

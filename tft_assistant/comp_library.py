@@ -428,7 +428,7 @@ class CompLibrary:
                 "english_name": raw_name if raw_name != display_name else "",
                 "units": units, "gear": gear,
                 "provider": self.scope["provider"], "tier": comp.get("tier") if (academy or custom or comp.get("prefer_comp_builds")) else None,
-                "stats": {key: None if custom else comp.get(key) for key in ("count", "avg", "top4", "win")},
+                "stats": {key: None if custom else comp.get(key) for key in ("count", "avg", "top4", "win", "pick_rate")},
                 "levelling": levelling, "pace_badge": pace_badge,
                 "guide_title": title, "guide": guide, "difficulty": comp.get("difficulty", raw.get("difficulty", "")),
                 "traits": self._traits(comp, raw), "three_star_targets": [self.unit(key) for key in stars],

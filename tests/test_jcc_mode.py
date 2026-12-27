@@ -55,7 +55,7 @@ class TestJccMode(unittest.TestCase):
 
         for goal in ("win", "top4", "placement"):
             entries = lib.entries(goal=goal, limit=15)
-            self.assertGreaterEqual(len(entries), 8, f"Expected >=8 qualified JCC comps for goal={goal}")
+            self.assertEqual(len(entries), 15, f"Expected full 15 qualified JCC comps for goal={goal}")
         self.assertGreaterEqual(len(lib.entries(goal="win", all_comps=True)), 25)
 
         first = lib.entries(goal="win", limit=15)[0]
@@ -80,6 +80,7 @@ class TestJccMode(unittest.TestCase):
         self.assertGreaterEqual(len(guide_entries), 20)
         g_det = guide_lib.details(guide_entries[0]["id"])
         self.assertEqual(g_det["provider"], JCC_GUIDE_PROVIDER)
+        self.assertIsNotNone(g_det["stats"].get("pick_rate"))
         self.assertTrue(g_det["tips"], "Expected Chinese strategy tips from jcc.datatft.com")
         g_pos = resolve_positioning(g_det, jcc_cat)
         self.assertIsNotNone(g_pos)

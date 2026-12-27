@@ -306,6 +306,8 @@ def stats_text(comp):
             parts.append(f"前四 {comp['top4']:.1%}")
         if isinstance(comp.get("win"), (int, float)):
             parts.append(f"吃鸡 {comp['win']:.1%}")
+        if isinstance(comp.get("pick_rate"), (int, float)):
+            parts.append(f"登场 {comp['pick_rate']:.2f}")
         if len(parts) == 1:
             parts.append("未提供该阵容的胜率与样本量")
         return " · ".join(parts) + "。"

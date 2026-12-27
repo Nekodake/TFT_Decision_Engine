@@ -61,9 +61,20 @@ def strength_table(catalog, goal="placement", source="auto"):
             row["strength"] = sum(ranks[key] * weight for key, weight in zip(
                 ("adjusted_avg", "adjusted_top4", "adjusted_win"), (.60, .25, .15)))
         row["qualified"] = row["adjusted_avg"] < 4.5
+    is_jcc = catalog.pack.get("client_mode") == "jcc"
+    if is_jcc:
+        cur_qual = [row for row in rows if row["qualified"]]
+        if len(cur_qual) < 15:
+            extras = sorted(
+                [row for row in rows if not row["qualified"] and row["avg"] < 5.0],
+                key=lambda row: (row["avg"], -(row["count"] or 0), -row["strength"], row["comp"]["id"]),
+            )
+            for row in extras[: max(0, 15 - len(cur_qual))]:
+                row["qualified"] = True
     qualified = sorted([row for row in rows if row["qualified"]], key=lambda row: (-row["strength"], row["comp"]["id"]))
     # Limit current-direction candidates to the stronger part of the qualified pool.
-    pool_ids = {row["comp"]["id"] for row in qualified[:max(3, math.ceil(len(qualified) * .5))]}
+    pool_cap = max(10, math.ceil(len(qualified) * .75)) if is_jcc else max(3, math.ceil(len(qualified) * .5))
+    pool_ids = {row["comp"]["id"] for row in qualified[:pool_cap]}
     for row in rows:
         row["in_pool"] = row["comp"]["id"] in pool_ids
     if goal == "top4":
