@@ -1,28 +1,28 @@
 {
-  "version": "1.5.0",
-  "tag": "v1.5.0",
-  "name": "云顶决策助手 TDE v1.5.0",
+  "version": "1.5.1",
+  "tag": "v1.5.1",
+  "name": "云顶决策助手 TDE v1.5.1",
   "published_at": "2026-12-27",
-  "size": 152354400,
-  "sha256": "31e11ae5a3c8c4c14c3ee587c8ba6bf06689ce3f24d874d67fbc7dea6179c56c",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.5.0",
+  "size": 152393976,
+  "sha256": "e479103a8ad68f41775fae569042cccfa099753b316fe77120654ecf2fa9981a",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.5.1",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.5.0/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.5.1/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "f6e472ed31d59067",
-    "size": 9151626,
-    "sha256": "31a52a0f9c7021818a4ac5f0dafc4389361fd5ecad9a6d7c5cffa6bc0a0f5fcb",
+    "size": 9191702,
+    "sha256": "9bcae7d27aa45c3e9e692848e2aadde23672c6104c6118d5caad064c0114ad45",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.5.0/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.5.0/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.5.0/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.5.0/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.5.0/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.5.1/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.5.1/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.5.1/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.5.1/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.5.1/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 新增「悬浮窗字号大小」三档一键调节（设置 → 悬浮窗字号大小：标准 / 舒适大字 118% / 超大字 135%），悬浮窗与右侧详情弹窗字号与窗宽联动放大、即时生效并自动记住；同时对主悬浮窗与详情弹窗启用屏幕边界与滚动高度上限保护，超大字号下超长解锁列表也绝不顶出屏幕。\n2. 彻底加固悬浮窗位置记忆：主窗口改任何设置不再覆盖拖拽保存好的悬浮窗坐标；「精简建议」小窗独立记忆位置（compact_x / compact_y）；取消负坐标限制，双屏左侧/上方副屏重启后可准确还原到原显示器。\n3. 修复 Win11 浅色主题下装备悬停提示框（QToolTip）变成白底白字看不清的问题，统一为曜石黑金高对比卡片；修复神器推荐中「巨型九头蛇」与「恶火小斧」未优先推荐卡莎的问题；加固 3D 海克斯底座双胞胎银骰子图标差值防线与 OCR 别名，修复「轻量魔法投掷」被误识别为「装备百宝袋」的问题。\n4. 仓库开源协议正式更新为 MIT + NO CLAUDE License (MITNC-1.0)。"
+  "notes": "1. 新增「台服简中 (zh_MY)」官方术语支持与三档区服切换开关（衷心感谢社区贡献者 @Shiqiyan330 提交 PR #6）：支持在「国服简中 / 台服简中 / 台服繁中」之间即时切换（顶栏下拉框与设置页分段开关双向同步），台服简中模式保持简体中文界面文案并将英雄、羁绊、装备、海克斯实时映射为 Riot 官方台服简体术语（如 亚索→犽宿、心之钢→雄心之钢、海克斯→增幅装置），同时补齐 OCR 模糊匹配、窗口标题识别与区服设置持久化修复。\n2. 设置中新增「鼠标悬浮展开详情」开关（默认开启，设置主页与细粒度开关页同步）：关闭后鼠标经过悬浮窗卡片不再自动弹出右侧详情窗，仅通过右键点击卡片或点击悬浮窗顶部「展开详情」按钮展开/收起，彻底避免操作时误触发。\n3. 更新社区赞助致谢名单（特别鸣谢：馒头、六百个提莫、波奇、黑山老妖、AAA直升机批发科比以及不留名支持者）。"
 }
