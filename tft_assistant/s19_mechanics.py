@@ -462,10 +462,12 @@ def evaluate_collab_group(
     mid_cost_units = [u for u in units if int(champs_meta[u]["cost"]) == 3]
     high_cost_units = [u for u in units if int(champs_meta[u]["cost"]) >= 4]
 
-    # 2. Match against live MetaTFT top comps
+    # 2. Match against live MetaTFT top comps (skip Hero Augment gated comps!)
     matched_comps: list[dict[str, Any]] = []
     unit_set = set(units)
     for comp in (pack or {}).get("comps") or []:
+        if comp.get("required_augments"):
+            continue
         c_units = set(comp.get("units") or [])
         overlap = sorted(unit_set & c_units, key=lambda u: int(champs_meta.get(u, {}).get("cost", 1)))
         if len(overlap) >= 2:
@@ -484,19 +486,8 @@ def evaluate_collab_group(
     matched_comps.sort(key=lambda c: (-c["overlap_count"], c["avg"]))
     top_comps = matched_comps[:4]
 
-    # 3. Recommend best 3-Collab early opener (lowest cost + most shared traits)
-    best_opener: list[str] = units[:3]
-    best_opener_score = -999
-    if len(units) >= 3:
-        for comb in combinations(units, 3):
-            total_cost = sum(int(champs_meta[u]["cost"]) for u in comb)
-            c_ev = evaluate_board_traits(list(comb), collab_units=units, mechanics=mech)
-            extra_active = len([t for t in c_ev["non_unique_active"] if t["id"] != COLLAB_TRAIT_ID])
-            extra_pending = len([t for t in c_ev["non_unique_pending"] if t["id"] != COLLAB_TRAIT_ID])
-            score = extra_active * 25 + extra_pending * 8 - total_cost * 5
-            if score > best_opener_score:
-                best_opener_score = score
-                best_opener = list(comb)
+    # 3. Recommend best 3-Collab early opener (shared with build_collab_transition_plans for 100% consistency)
+    best_opener = _pick_best_collab_opener(units, champs_meta, mech)
 
     # 4. Suggest best 10-level Sona band (from the 5 official Producer bands)
     band_counts: dict[str, int] = {}
@@ -611,21 +602,16 @@ def _is_ap_carry(uid: str) -> bool:
     return uid in _SONA_AP_CARRY_SET
 
 
-def build_collab_transition_plans(
-    collab_units: list[str],
-    *,
-    mechanics: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Generate match-specific Lv6 Collab transition and Lv8 AP-carry Smeech-ready bridge for a Collab pool."""
-    mech = mechanics or load_s19_mechanics()
-    champs_meta = mech.get("champions") or {}
-    traits_meta = mech.get("traits") or {}
+_SONA_AD_ONLY_TRAITS = frozenset({"DA_Trickshot19", "DA_Swiftstriker19", "DA_Encore19"})
 
-    pool_units = list(dict.fromkeys(u for u in (collab_units or []) if u in champs_meta and u != SONA_ID))
+
+def _pick_best_collab_opener(
+    pool_units: list[str],
+    champs_meta: dict[str, Any],
+    mech: dict[str, Any],
+) -> list[str]:
     if len(pool_units) < 3:
-        return {"lv6": None, "lv8": None}
-
-    # 1) Pick best 3-Collab early opener (cost <= 3 preferred, valuing AP carry + shared traits)
+        return list(pool_units)
     low_pool = [u for u in pool_units if int(champs_meta[u].get("cost") or 1) <= 3]
     opener_pool = low_pool if len(low_pool) >= 3 else pool_units
     best_opener = list(opener_pool[:3])
@@ -641,6 +627,25 @@ def build_collab_transition_plans(
         if sc > best_op_score:
             best_op_score = sc
             best_opener = list(comb)
+    return best_opener
+
+
+def build_collab_transition_plans(
+    collab_units: list[str],
+    *,
+    mechanics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate match-specific Lv6 Collab transition and Lv8 AP-carry Smeech-ready bridge for a Collab pool."""
+    mech = mechanics or load_s19_mechanics()
+    champs_meta = mech.get("champions") or {}
+    traits_meta = mech.get("traits") or {}
+
+    pool_units = list(dict.fromkeys(u for u in (collab_units or []) if u in champs_meta and u != SONA_ID))
+    if len(pool_units) < 3:
+        return {"lv6": None, "lv8": None}
+
+    # 1) Pick best 3-Collab early opener (consistent with Collab toolbox)
+    best_opener = _pick_best_collab_opener(pool_units, champs_meta, mech)
 
     # 2) Build Lv6 transition (3 Collab + 3 accessible 1~3 cost non-unlockable fillers)
     lv6_cands = [
@@ -680,7 +685,6 @@ def build_collab_transition_plans(
                     elif cur + 1 == min_u - 1 and slots_left >= 2:
                         sc += 11
                 else:
-                    # Bonus for reaching next breakpoint (e.g. 3 Pentakill / 3 Ionic)
                     bps = tm.get("breakpoints") or []
                     if any(cur < bp <= cur + 1 for bp in bps):
                         sc += 26
@@ -688,11 +692,14 @@ def build_collab_transition_plans(
                 sc += 48 if slots_left == 1 else 32
             elif has_ap_now and _is_ap_carry(cid) and cost >= 2:
                 sc += 6
-            if tank_cnt_now < 2 and _is_tank_unit(cid, champs_meta):
-                sc += 36 if (tank_cnt_now == 0 and slots_left <= 2) else 22
+            # Strongly prefer sturdy 3-unit frontline over random non-collab AD carries
+            if tank_cnt_now < 3 and _is_tank_unit(cid, champs_meta):
+                sc += 42 if (tank_cnt_now == 0 and slots_left <= 2) else (28 if tank_cnt_now < 2 else 16)
+            if cid not in pool_units and not _is_tank_unit(cid, champs_meta) and not _is_ap_carry(cid):
+                if set(c.get("traits") or ()) & _SONA_AD_ONLY_TRAITS:
+                    sc -= 20
             if cid in pool_units:
-                sc += 4
-            # Slight preference for sturdy 2-3 cost units at Lv6
+                sc += 6
             sc += 5 if cost in (2, 3) else 0
             if sc > best_sc:
                 best_sc = sc

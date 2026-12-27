@@ -4234,8 +4234,7 @@ def build_sona_and_smeech_plan(
             grade_s = f"· 评级 {collab_eval.get('grade', '?')}" if collab_eval else ""
             phase_headline = f"① 6级专属合奏过渡 · {gid_s}合奏池{grade_s}"
             phase_tip = lv6_plan["tip"]
-            star_set = {lv6_plan["carry_id"], lv6_plan["tank_id"]}
-            phase_roster = [_unit_tile(u, is_star=(u in star_set)) for u in lv6_plan["units"]]
+            phase_roster = [_unit_tile(u, is_star=False) for u in lv6_plan["units"]]
             phase_shop_ids = list(dict.fromkeys([*lv6_plan["units"], *collab_list]))
         elif collab_eval:
             opener = list(collab_eval.get("best_opener") or collab_list[:3])
@@ -4244,7 +4243,7 @@ def build_sona_and_smeech_plan(
             phase_headline = f"① 合奏叠层期 · 本局 {gid_s}合奏池（评级 {collab_eval.get('grade', '?')}）"
             phase_tip = f"优先上 3 合奏【{opener_names}】叠满 20 层灵光一闪，配法系主C与前排稳血存钱"
             ordered_ids = list(dict.fromkeys([*opener, *collab_list]))[:8]
-            phase_roster = [_unit_tile(u, is_star=(u in opener)) for u in ordered_ids]
+            phase_roster = [_unit_tile(u, is_star=False) for u in ordered_ids]
             phase_shop_ids = list(ordered_ids)
         else:
             phase_headline = "① 3 合奏叠层保血期（Lv4~7）"
@@ -4265,7 +4264,7 @@ def build_sona_and_smeech_plan(
             phase_tip = ((smeech_live or {}).get("summary") or "") + " · 8级稳血存钱拉9即可"
             add_ids = list((smeech_live or {}).get("add_units") or [])
             show_ids = list(dict.fromkeys([*add_ids, *snapshot_list]))[:9]
-            phase_roster = [_unit_tile(u, is_star=(u in add_ids)) for u in show_ids]
+            phase_roster = [_unit_tile(u, is_star=False) for u in show_ids]
             phase_shop_ids = list(dict.fromkeys(add_ids))
         else:
             cnt = (smeech_live or {}).get("count", 0)
@@ -4284,15 +4283,14 @@ def build_sona_and_smeech_plan(
                     )
                 else:
                     phase_tip = f"{lv8_plan['tip']}（点「📸拍快照/✎改棋子」固定盘面）"
-                star_ids = {lv8_plan["carry_id"], lv8_plan["tank_id"], *lv8_plan.get("lv9_add_units", ())}
                 show_ids = list(dict.fromkeys([*lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))[:9]
-                phase_roster = [_unit_tile(u, is_star=(u in star_ids)) for u in show_ids]
+                phase_roster = [_unit_tile(u, is_star=False) for u in show_ids]
                 phase_shop_ids = list(dict.fromkeys([*add_ids, *lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))
             else:
                 phase_headline = f"② 史密奇9羁绊备战（当前 {cnt}/9 非单人）"
                 phase_tip = ((smeech_live or {}).get("summary") or "缺羁绊可顺手挂巴德+贾克斯") + " · 点「📸拍快照」固定方案"
                 show_ids = list(dict.fromkeys([*add_ids, *((smeech_live or {}).get("snapshot_units") or []), *collab_list[:4]]))[:9]
-                phase_roster = [_unit_tile(u, is_star=(u in add_ids)) for u in show_ids]
+                phase_roster = [_unit_tile(u, is_star=False) for u in show_ids]
                 phase_shop_ids = list(dict.fromkeys([*add_ids, *collab_list[:3]]))
     elif active_phase == "lv9":
         if smeech_unlocked:
@@ -4701,7 +4699,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             owned_cnt = sum(1 for u in roster_status if u["owned"])
             total_cnt = len(roster_status)
             missing_roster = [u["name"] for u in roster_status if not u["owned"]]
-            if owned_roster_ids and total_cnt:
+            if owned_roster_ids and total_cnt and not (sona_plan and sona_plan.get("phase_roster")):
                 roster_progress_line = (
                     f"成型 {owned_cnt}/{total_cnt} · 缺：" + " / ".join(missing_roster[:4])
                     + ("…" if len(missing_roster) > 4 else "")

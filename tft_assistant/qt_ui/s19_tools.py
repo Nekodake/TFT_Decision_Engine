@@ -971,7 +971,10 @@ class QtS19ToolsDialog(QDialog):
                 chosen_group = matches[0]
                 self.active_collab_group_id = chosen_group["id"]
 
-            for g in matches[:8]:
+            shown = list(matches[:8])
+            if chosen_group and all(g["id"] != chosen_group["id"] for g in shown):
+                shown = [chosen_group, *shown[:7]]
+            for g in shown:
                 names = " · ".join(champs[u]["name"] for u in g["units"] if u in champs)
                 is_cur = chosen_group and g["id"] == chosen_group["id"]
                 btn = QPushButton(f"#{g['id']:02d}  {names}")
