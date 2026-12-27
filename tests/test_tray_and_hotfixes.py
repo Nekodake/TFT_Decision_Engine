@@ -340,6 +340,84 @@ class TrayAndHotfixTests(unittest.TestCase):
         self.assertTrue(bool(win._quick_aug_dlg.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
         win._quick_aug_dlg.close()
 
+    def test_overlay_free_resize_drag_grip_and_settings_slider(self):
+        import tempfile
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QLabel, QWidget
+        from tft_assistant.overlay_model import clamp_overlay_scale, load_overlay_prefs, save_overlay_prefs
+        from tft_assistant.qt_ui.dialogs import QtSettingsDialog
+        from tft_assistant.qt_ui.overlay import _apply_font_scale_recursive
+
+        # 1) Prefs clamping & roundtrip
+        self.assertEqual(clamp_overlay_scale(0.5), 0.75)
+        self.assertEqual(clamp_overlay_scale(2.5), 1.60)
+        self.assertEqual(clamp_overlay_scale("bad"), 1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "overlay.json"
+            save_overlay_prefs({"overlay_scale": 1.25}, path=p)
+            self.assertAlmostEqual(load_overlay_prefs(path=p)["overlay_scale"], 1.25, places=2)
+            save_overlay_prefs({"overlay_scale": 0.40}, path=p)
+            self.assertAlmostEqual(load_overlay_prefs(path=p)["overlay_scale"], 0.75, places=2)
+
+        # 2) Font shrink + restore works cleanly without compounding
+        root = QWidget()
+        lbl = QLabel("缩放测试", root)
+        lbl.setStyleSheet("color: #FFFFFF; font-size: 10px;")
+        _apply_font_scale_recursive(root, 0.80)
+        self.assertIn("font-size: 8px", lbl.styleSheet())
+        _apply_font_scale_recursive(root, 1.0)
+        self.assertIn("font-size: 10px", lbl.styleSheet())
+
+        # 3) Live overlay drag-resize grip + double-click reset + settings slider sync
+        win = self._make_app()
+        orig_scale = win.overlay_scale
+        try:
+            ov = win._create_overlay()
+            self.addCleanup(ov.close_overlay)
+            ov.set_font_scale("normal")
+            ov.set_overlay_scale(1.0, persist=False)
+            ov.update_structured(
+                {"signature": "test-free-resize", "mode": "comps", "hud_badge": "3-2", "items": [], "footer": "页脚"},
+                True,
+                win.catalog,
+            )
+            self.assertEqual(ov.width(), 416)
+            self.assertFalse(ov._resize_grip.isHidden())
+
+            # Drag bottom-right grip outward (+25%)
+            base_w = ov.width()
+            ov._on_resize_press(QPoint(500, 500))
+            ov._on_resize_move(QPoint(500 + round(base_w * 0.25), 500))
+            ov._on_resize_release(QPoint(500 + round(base_w * 0.25), 500))
+            self.assertAlmostEqual(ov.overlay_scale, 1.25, places=2)
+            self.assertGreater(ov.width(), 500)
+            self.assertGreater(ov.detail_popup.width(), 480)
+
+            # Drag inward to shrink below 100%
+            ov.set_overlay_scale(0.80, persist=False)
+            self.assertAlmostEqual(ov.overlay_scale, 0.80, places=2)
+            self.assertLess(ov.width(), 350)
+
+            # Collapsed capsule hides grip
+            ov.toggle_collapsed()
+            self.assertTrue(ov._resize_grip.isHidden())
+            ov.toggle_collapsed()
+            self.assertFalse(ov._resize_grip.isHidden())
+
+            # Double-click reset snaps back to 1.0
+            ov.reset_overlay_scale()
+            self.assertAlmostEqual(ov.overlay_scale, 1.0, places=2)
+            self.assertEqual(ov.width(), 416)
+
+            # Settings slider roundtrip
+            dlg = QtSettingsDialog(win)
+            self.addCleanup(dlg.close)
+            dlg.overlay_scale_slider.setValue(120)
+            self.assertEqual(dlg.overlay_scale_val.text(), "120%")
+            self.assertAlmostEqual(win.overlay_scale, 1.20, places=2)
+        finally:
+            win.set_overlay_scale(orig_scale)
+
 
 if __name__ == "__main__":
     unittest.main()

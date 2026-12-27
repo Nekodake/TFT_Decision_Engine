@@ -58,9 +58,24 @@ DEFAULT_OVERLAY_PREFS = {
     "minimize_to_tray": False,
     "welcome_seen": False,
     "overlay_font_scale": "normal",
+    "overlay_scale": 1.0,
     "language": "zh_CN",
     "game_client": "tft",
 }
+OVERLAY_SCALE_MIN = 0.75
+OVERLAY_SCALE_MAX = 1.60
+
+
+def clamp_overlay_scale(val) -> float:
+    try:
+        if isinstance(val, bool):
+            return 1.0
+        f = float(val)
+        if f != f:  # NaN
+            return 1.0
+        return round(min(OVERLAY_SCALE_MAX, max(OVERLAY_SCALE_MIN, f)), 2)
+    except (TypeError, ValueError):
+        return 1.0
 _FONT_SCALE_MODES = ("normal", "large", "xlarge")
 _BOOL_PREF_KEYS = (
     "collapsed",
@@ -117,6 +132,8 @@ def load_overlay_prefs(path=OVERLAY_PREFS_PATH):
             fs = str(saved.get("overlay_font_scale") or "").strip().lower()
             if fs in _FONT_SCALE_MODES:
                 prefs["overlay_font_scale"] = fs
+            if isinstance(saved.get("overlay_scale"), (int, float)) and not isinstance(saved.get("overlay_scale"), bool):
+                prefs["overlay_scale"] = clamp_overlay_scale(saved.get("overlay_scale"))
             if saved.get("language"):
                 from .i18n import _normalize_lang
                 prefs["language"] = _normalize_lang(saved.get("language"))
@@ -145,6 +162,7 @@ def save_overlay_prefs(prefs, path=OVERLAY_PREFS_PATH):
         clean[key] = bool(prefs.get(key, DEFAULT_OVERLAY_PREFS[key]))
     fs = str(prefs.get("overlay_font_scale", DEFAULT_OVERLAY_PREFS["overlay_font_scale"]) or "normal").strip().lower()
     clean["overlay_font_scale"] = fs if fs in _FONT_SCALE_MODES else "normal"
+    clean["overlay_scale"] = clamp_overlay_scale(prefs.get("overlay_scale", DEFAULT_OVERLAY_PREFS["overlay_scale"]))
     raw_lang = prefs.get("language")
     if raw_lang:
         clean["language"] = _normalize_lang(raw_lang)

@@ -220,6 +220,7 @@ class QtApp(QMainWindow):
         self.overlay_compat_mode = bool(prefs.get("overlay_compat_mode", False))
         self.hover_detail_popup = bool(prefs.get("hover_detail_popup", True))
         self.overlay_font_scale = str(prefs.get("overlay_font_scale") or "normal").strip().lower()
+        self.overlay_scale = float(prefs.get("overlay_scale", 1.0))
         self.game_client = "jcc" if str(prefs.get("game_client") or "tft").strip().lower() == "jcc" else "tft"
         self._tft_catalog = None
         self._jcc_snapshot = None
@@ -667,6 +668,7 @@ class QtApp(QMainWindow):
             on_open_s19_tools=lambda: self.show_s19_tools("smeech", from_overlay=True),
             on_open_s19_tab=lambda tab: self.show_s19_tools(tab, from_overlay=True),
             on_set_sona_phase=self.set_sona_phase,
+            on_scale_changed=lambda s: self.set_overlay_scale(s, from_overlay=True),
             on_exit_augment=self.exit_augment_view,
             on_reset_initial=self.reset_overlay_to_initial,
             on_refresh=lambda: self.scan_current_board(trigger="overlay"),
@@ -977,8 +979,20 @@ class QtApp(QMainWindow):
         prefs["recording_mode"] = self.recording_mode
         prefs["hover_detail_popup"] = self.hover_detail_popup
         prefs["overlay_font_scale"] = self.overlay_font_scale
+        prefs["overlay_scale"] = self.overlay_scale
         prefs["game_client"] = self.game_client
         self.overlay_prefs = save_overlay_prefs(prefs)
+
+    def set_overlay_scale(self, scale, *, from_overlay=False):
+        from ..overlay_model import clamp_overlay_scale
+        val = clamp_overlay_scale(scale)
+        self.overlay_scale = val
+        self.overlay_prefs["overlay_scale"] = val
+        self._persist_overlay_flags()
+        if not from_overlay and self.overlay is not None:
+            self.overlay.set_overlay_scale(val, persist=False)
+        self.set_status(f"悬浮窗大小已调整为 {round(val * 100)}%（可拖拽悬浮窗右下角自由缩放，双击恢复 100%）。")
+        debug.record("overlay.scale_changed", scale=val, from_overlay=bool(from_overlay))
 
     def set_overlay_font_scale(self, mode):
         val = str(mode or "normal").strip().lower()
