@@ -29,6 +29,7 @@ _NON_GAME_CLASSES = frozenset({
     "WeChatMainWndForPC",
 })
 _GAME_WINDOW_CLASSES = frozenset({"RiotWindowClass", "UnrealWindow"})
+_JCC_WINDOW_CLASSES = frozenset({"UnityWndClass"})
 _NON_GAME_TITLE_MARKERS = (
     "google chrome",
     "microsoft edge",
@@ -47,17 +48,15 @@ _NON_GAME_TITLE_MARKERS = (
 )
 
 
-def is_likely_game_window(window: Window) -> bool:
-    """Return True when window looks like a real TFT/LoL game client, never a browser/IDE/chat app."""
+def is_tft_game_window(window: Window) -> bool:
+    """Return True when window looks like the official TFT / LoL PC client."""
     if window is None:
         return False
     cls = str(getattr(window, "class_name", "") or "").strip()
     if cls in _NON_GAME_CLASSES or cls.startswith("Qt"):
         return False
     title_low = str(getattr(window, "title", "") or "").strip().casefold()
-    if not title_low:
-        return False
-    if any(marker in title_low for marker in _NON_GAME_TITLE_MARKERS):
+    if not title_low or any(marker in title_low for marker in _NON_GAME_TITLE_MARKERS):
         return False
     if cls in _GAME_WINDOW_CLASSES:
         return True
@@ -71,23 +70,64 @@ def is_likely_game_window(window: Window) -> bool:
     )
 
 
-def game_window_priority(window: Window) -> tuple[int, int, str]:
-    """Lower tuple sorts first: real Riot/Unreal game windows > exact TFT title > other windows."""
-    likely = is_likely_game_window(window)
+def is_jcc_game_window(window: Window) -> bool:
+    """Return True when window looks like the Golden Spatula (金铲铲之战) official PC client."""
+    if window is None:
+        return False
+    cls = str(getattr(window, "class_name", "") or "").strip()
+    if cls in _NON_GAME_CLASSES or cls.startswith("Qt"):
+        return False
+    title_low = str(getattr(window, "title", "") or "").strip().casefold()
+    if not title_low or any(marker in title_low for marker in _NON_GAME_TITLE_MARKERS):
+        return False
+    if any(k in title_low for k in ("金铲铲之战", "金铲铲", "golden spatula")):
+        return True
+    return cls in _JCC_WINDOW_CLASSES and ("铲" in title_low or "jk" in title_low or "spatula" in title_low)
+
+
+def is_likely_game_window(window: Window, client_mode: str = "any") -> bool:
+    """Return True when window looks like a real TFT or Golden Spatula game client."""
+    mode = str(client_mode or "any").strip().lower()
+    if mode == "jcc":
+        return is_jcc_game_window(window)
+    if mode == "tft":
+        return is_tft_game_window(window)
+    return is_tft_game_window(window) or is_jcc_game_window(window)
+
+
+def game_window_priority(window: Window, client_mode: str = "tft") -> tuple[int, int, str]:
+    """Lower tuple sorts first; prioritizes the active client_mode ('tft' or 'jcc')."""
+    mode = str(client_mode or "tft").strip().lower()
     cls = str(getattr(window, "class_name", "") or "").strip()
     title_low = str(getattr(window, "title", "") or "").strip().casefold()
-    if likely and cls in _GAME_WINDOW_CLASSES:
+    tft_hit = is_tft_game_window(window)
+    jcc_hit = is_jcc_game_window(window)
+    if mode == "jcc":
+        if jcc_hit and cls in _JCC_WINDOW_CLASSES:
+            rank = 0
+        elif jcc_hit:
+            rank = 1
+        elif tft_hit:
+            rank = 2
+        else:
+            rank = 3
+        kw_rank = 0 if any(w in title_low for w in ("金铲铲", "spatula")) else 1
+        return (rank, kw_rank, window.title)
+
+    if tft_hit and cls in _GAME_WINDOW_CLASSES:
         rank = 0
-    elif likely and (title_low == "tft" or title_low == "league of legends (tm) client"):
+    elif tft_hit and (title_low == "tft" or title_low == "league of legends (tm) client"):
         rank = 1
-    elif likely:
+    elif tft_hit:
         rank = 2
-    else:
+    elif jcc_hit:
         rank = 3
+    else:
+        rank = 4
     return (rank, 0 if any(w in title_low for w in ("league", "云顶", "联盟战棋", "聯盟戰棋", "teamfight", "tft")) else 1, window.title)
 
 
-def windows() -> list[Window]:
+def windows(client_mode: str = "tft") -> list[Window]:
     user = ctypes.windll.user32
     result = []
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -108,7 +148,7 @@ def windows() -> list[Window]:
         return True
 
     user.EnumWindows(visit, 0)
-    return sorted(result, key=game_window_priority)
+    return sorted(result, key=lambda w: game_window_priority(w, client_mode=client_mode))
 
 
 def foreground_handle():

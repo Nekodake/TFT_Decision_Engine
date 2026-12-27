@@ -4,7 +4,14 @@ from __future__ import annotations
 import os
 import unittest
 
+from tft_assistant import capture
 from tft_assistant.academy import augment_rating
+from tft_assistant.calibration import (
+    calibration_path_for,
+    compute_preview_boxes,
+    get_geometry,
+    shop_strip_rect,
+)
 from tft_assistant.comp_library import CompLibrary
 from tft_assistant.data import DataStore
 from tft_assistant.jcc_data import (
@@ -91,6 +98,35 @@ class TestJccMode(unittest.TestCase):
         finally:
             win.closed = True
             win.close()
+
+    def test_jcc_official_pc_window_detection_and_calibration_isolation(self):
+        jcc_win = capture.Window(101, "金铲铲之战", 1920, 1080, "UnityWndClass")
+        tft_win = capture.Window(102, "League of Legends (TM) Client", 1920, 1080, "RiotWindowClass")
+        chrome_win = capture.Window(103, "金铲铲之战 - 哔哩哔哩 - Google Chrome", 1920, 1080, "Chrome_WidgetWin_1")
+
+        self.assertTrue(capture.is_jcc_game_window(jcc_win))
+        self.assertFalse(capture.is_jcc_game_window(tft_win))
+        self.assertFalse(capture.is_jcc_game_window(chrome_win))
+        self.assertTrue(capture.is_likely_game_window(jcc_win, client_mode="jcc"))
+        self.assertFalse(capture.is_likely_game_window(tft_win, client_mode="jcc"))
+        self.assertFalse(capture.is_likely_game_window(chrome_win, client_mode="any"))
+
+        self.assertLess(
+            capture.game_window_priority(jcc_win, client_mode="jcc"),
+            capture.game_window_priority(tft_win, client_mode="jcc"),
+        )
+        self.assertLess(
+            capture.game_window_priority(tft_win, client_mode="tft"),
+            capture.game_window_priority(jcc_win, client_mode="tft"),
+        )
+
+        # Calibration files & geometry profiles stay cleanly isolated per client
+        self.assertNotEqual(calibration_path_for("tft"), calibration_path_for("jcc"))
+        self.assertIsNot(get_geometry("tft"), get_geometry("jcc"))
+        self.assertTrue(compute_preview_boxes(1920, 1080, client_mode="jcc"))
+        sx, sy, sw, sh = shop_strip_rect(0, 0, 1920, 1080, client_mode="jcc")
+        self.assertGreater(sw, 500)
+        self.assertGreater(sh, 80)
 
 
 if __name__ == "__main__":

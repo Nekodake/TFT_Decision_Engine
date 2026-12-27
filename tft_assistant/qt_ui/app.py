@@ -716,6 +716,7 @@ class QtApp(QMainWindow):
             return
         if mode == "tft":
             self.set_catalog(base)
+            self.refresh_windows()
             self.set_status("已切换至云顶之弈端（MetaTFT + TFT Academy）。")
             debug.record("client_mode.switched", mode="tft")
             return
@@ -723,11 +724,13 @@ class QtApp(QMainWindow):
         if snap is not None:
             self._jcc_snapshot = snap
             self.set_catalog(apply_jcc_snapshot(base, snap))
+            self.refresh_windows()
             self.set_status(
                 f"已切换至金铲铲端 · S{snap.get('season', base.season)} ({snap.get('patch', base.patch)}) · {JCC_PROVIDER}。"
             )
             debug.record("client_mode.switched", mode="jcc", patch=snap.get("patch"))
         else:
+            self.refresh_windows()
             self.set_status("正在拉取国服金铲铲榜单数据…")
             self.sync_jcc_rankings(manual=True)
 
@@ -1984,12 +1987,15 @@ class QtApp(QMainWindow):
         self.set_status("已清空本局已选海克斯记录。")
 
     def refresh_windows(self):
-        self.windows = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
+        mode = getattr(self, "game_client", "tft")
+        self.windows = [w for w in capture.windows(client_mode=mode) if not w.title.startswith(ASSISTANT_TITLES)]
         self.window_picker.clear()
         for w in self.windows:
             self.window_picker.addItem(f"{w.title.strip()} · {w.width}×{w.height}")
         fg = capture.foreground_handle()
-        candidates = [i for i, w in enumerate(self.windows) if capture.is_likely_game_window(w)]
+        candidates = [i for i, w in enumerate(self.windows) if capture.is_likely_game_window(w, client_mode=mode)]
+        if not candidates:
+            candidates = [i for i, w in enumerate(self.windows) if capture.is_likely_game_window(w)]
         if candidates:
             fg_hit = next((i for i in candidates if self.windows[i].handle == fg), None)
             self.window_picker.setCurrentIndex(fg_hit if fg_hit is not None else candidates[0])
@@ -1997,7 +2003,8 @@ class QtApp(QMainWindow):
             self.window_picker.setCurrentIndex(-1)
 
     def resolve_capture_target(self, selected):
-        available = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
+        mode = getattr(self, "game_client", "tft")
+        available = [w for w in capture.windows(client_mode=mode) if not w.title.startswith(ASSISTANT_TITLES)]
         target = capture.resolve_target(selected, available, capture.foreground_handle())
         if target:
             self.windows = available
@@ -2288,7 +2295,7 @@ class QtApp(QMainWindow):
         return None
 
     def _effective_calibration(self):
-        return load_calibration()
+        return load_calibration(client_mode=getattr(self, "game_client", "tft"))
 
     def _track_stage1_shop_purchases(self, stage, shop_units):
         """Infer bought 1-2 cost bench/board units in Stage 1 via flicker-proof shop-slot diffs.
@@ -2837,6 +2844,7 @@ class QtApp(QMainWindow):
                     sound=self.shop_sound_enabled,
                     game_active=bool(active and self.overlay_enabled and not hiding_for_capture),
                     calibration=self._effective_calibration(),
+                    client_mode=getattr(self, "game_client", "tft"),
                 )
         else:
             cap = self.hotkey_config.get("capture", "F8")
@@ -3316,7 +3324,7 @@ class QtApp(QMainWindow):
         if not win_obj or not capture.is_foreground(win_obj):
             return
 
-        cal = load_calibration()
+        cal = self._effective_calibration()
         shop_dy = cal["shop_dy"]
         # Capture lower card artwork + bottom name bar so buying/rolling even 1 card triggers an immediate diff.
         rel_box = (0.18, max(0.0, 0.875 + shop_dy), 0.82, min(1.0, 0.998 + shop_dy))
@@ -3467,8 +3475,9 @@ class QtApp(QMainWindow):
                 # automatically reattach without forcing the player to open the main window dropdown.
                 fg = capture.foreground_handle()
                 if fg and fg != win_obj.handle:
-                    avail = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
-                    if any(w.handle == fg and capture.is_likely_game_window(w) for w in avail):
+                    mode = getattr(self, "game_client", "tft")
+                    avail = [w for w in capture.windows(client_mode=mode) if not w.title.startswith(ASSISTANT_TITLES)]
+                    if any(w.handle == fg and capture.is_likely_game_window(w, client_mode=mode) for w in avail):
                         need_refresh = True
             if need_refresh:
                 self._last_window_refresh = clock

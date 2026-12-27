@@ -24,6 +24,7 @@ from .calibration import (
     SHOP_CENTER_CX,
     SHOP_NAME_W_H,
     SHOP_STEP_H,
+    get_geometry,
     load_calibration,
 )
 from .data import BUNDLE_ROOT, normalized
@@ -688,10 +689,11 @@ def _find_player_hp_crops(image):
     return out
 
 
-def _text_crops(image, calibration=None, scan_augments=True):
+def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft"):
     """Use relative HUD slots (optionally shifted by user calibration). All crops go through one BGR batch."""
     w, h = image.size
-    cal = calibration if calibration is not None else load_calibration()
+    g = get_geometry(client_mode)
+    cal = calibration if calibration is not None else load_calibration(client_mode=client_mode)
     hud_dx, hud_dy = cal["hud_dx"], cal["hud_dy"]
     shop_dx, shop_dy, shop_sc = cal["shop_dx"], cal["shop_dy"], cal["shop_w_scale"]
     aug_dy, trait_dx = cal["aug_dy"], cal["trait_dx"]
@@ -706,31 +708,35 @@ def _text_crops(image, calibration=None, scan_augments=True):
                 min(w, round(w / 2 + cx1 * h)), min(h, round(y1 * h)))
         return cv2.cvtColor(np.asarray(image.crop(rect)), cv2.COLOR_RGB2BGR)
 
+    st_r = g["stage_rect"]
+    lv_r = g["level_hrect"]
+    gd_r = g["gold_hrect"]
     crops = {
-        "stage": _trim_title_crop(crop(.400, .008, .440, .038)),
-        "level": _trim_hud_text(hcrop(-.665 + hud_dx, .802 + hud_dy, -.555 + hud_dx, .854 + hud_dy), gold=False),
-        "gold": _trim_hud_text(hcrop(-.055 + hud_dx, .802 + hud_dy, .048 + hud_dx, .854 + hud_dy), gold=True),
+        "stage": _trim_title_crop(crop(*st_r)),
+        "level": _trim_hud_text(hcrop(lv_r[0] + hud_dx, lv_r[1] + hud_dy, lv_r[2] + hud_dx, lv_r[3] + hud_dy), gold=False),
+        "gold": _trim_hud_text(hcrop(gd_r[0] + hud_dx, gd_r[1] + hud_dy, gd_r[2] + hud_dx, gd_r[3] + hud_dy), gold=True),
     }
-    stage_alt_raw = crop(.358, .008, .405, .038)
+    stage_alt_raw = crop(*g["stage_alt_rect"])
     if _has_bright_text(stage_alt_raw):
         crops["stage_alt"] = _trim_title_crop(stage_alt_raw)
     # Stage 1 (1-1~1-4) top bar only has 4 round pips and is center-aligned, shifting "1-2"/"1-3" rightward.
-    stage_s1_raw = crop(.426, .008, .490, .038)
+    stage_s1_raw = crop(*g["stage_s1_rect"])
     if _has_bright_text(stage_s1_raw):
         crops["stage_s1"] = _trim_title_crop(stage_s1_raw)
-    level_alt_raw = hcrop(-.610 + hud_dx, .802 + hud_dy, -.475 + hud_dx, .854 + hud_dy)
+    lva = g["level_alt_hrect"]
+    level_alt_raw = hcrop(lva[0] + hud_dx, lva[1] + hud_dy, lva[2] + hud_dx, lva[3] + hud_dy)
     if _has_bright_text(level_alt_raw):
         crops["level_alt"] = _trim_hud_text(level_alt_raw, gold=False)
 
-    step_h = SHOP_STEP_H * shop_sc
-    start_cx = SHOP_CENTER_CX - (2.0 * step_h + (SHOP_CARD_W_H / 2.0) * shop_sc)
+    step_h = g["shop_step_h"] * shop_sc
+    start_cx = g["shop_center_cx"] - (2.0 * step_h + (g["shop_card_w_h"] / 2.0) * shop_sc)
     dx_px = shop_dx * w
-    y0_shop = max(0, round((0.963 + shop_dy) * h))
-    y1_shop = min(h, round((0.994 + shop_dy) * h))
+    y0_shop = max(0, round((g["shop_name_y0"] + shop_dy) * h))
+    y1_shop = min(h, round((g["shop_name_y1"] + shop_dy) * h))
     for i in range(5):
         cx0 = start_cx + i * step_h
         x0 = max(0, round(w / 2.0 + cx0 * h + dx_px))
-        x1 = min(w, round(w / 2.0 + (cx0 + SHOP_NAME_W_H * shop_sc) * h + dx_px))
+        x1 = min(w, round(w / 2.0 + (cx0 + g["shop_name_w_h"] * shop_sc) * h + dx_px))
         label = cv2.cvtColor(np.asarray(image.crop((x0, y0_shop, x1, y1_shop))), cv2.COLOR_RGB2BGR)
         enhanced = _enhance_shop_label(label)
         crops[f"shop_{i+1}"] = enhanced if enhanced.size else label
@@ -739,11 +745,11 @@ def _text_crops(image, calibration=None, scan_augments=True):
     # than active traits because they lack a count box, so start label at 0.090*h/w to capture full
     # inactive names, while dedicated full-height tcnt_i captures authoritative active counts (e.g. '3', '9').
     for i in range(10):
-        y = .2595 + .0487*i
-        label = crop(.090*h/w + trait_dx, y-.0155, .206*h/w + trait_dx, y+.0065)
+        y = g["trait_y0"] + g["trait_step_y"] * i
+        label = crop(g["trait_x0_h"]*h/w + trait_dx, y-.0155, g["trait_x1_h"]*h/w + trait_dx, y+.0065)
         if np.mean(label.min(axis=2) > 90) >= .020:
             crops[f"trait_{i}"] = label
-            cnt_box = crop(.080*h/w + trait_dx, y-.0145, .114*h/w + trait_dx, y+.0155)
+            cnt_box = crop(g["trait_cnt_x0_h"]*h/w + trait_dx, y-.0145, g["trait_cnt_x1_h"]*h/w + trait_dx, y+.0155)
             # Active trait count badges have crisp bright white digits (min_rgb > 160); grey inactive names do not.
             if np.mean(cnt_box.min(axis=2) > 160) >= .018:
                 crops[f"tcnt_{i}"] = cnt_box
@@ -751,17 +757,19 @@ def _text_crops(image, calibration=None, scan_augments=True):
     # Include augment title slots only when needed (skipping ~9 OCR crops on non-augment rounds saves ~40% OCR time).
     if scan_augments:
         aug_regions = load_augment_regions(image.size)
-        aug_centers = (-0.385, 0.0, 0.385)
+        aug_centers = g["aug_centers"]
+        aug_hw = g["aug_half_w"]
         for idx, field in enumerate(("choice_1", "choice_2", "choice_3")):
-            rx, ry, rw, rh = aug_regions[field]
-            patch = crop(rx, ry + aug_dy, rx + rw, ry + rh + aug_dy)
-            if _has_bright_text(patch):
-                crops[field] = _extract_title_line(patch)
+            if client_mode == "tft":
+                rx, ry, rw, rh = aug_regions[field]
+                patch = crop(rx, ry + aug_dy, rx + rw, ry + rh + aug_dy)
+                if _has_bright_text(patch):
+                    crops[field] = _extract_title_line(patch)
             cx = aug_centers[idx]
-            p_up = hcrop(cx - 0.155, 0.402 + aug_dy, cx + 0.155, 0.484 + aug_dy)
+            p_up = hcrop(cx - aug_hw, g["aug_up_y0"] + aug_dy, cx + aug_hw, g["aug_up_y1"] + aug_dy)
             if _has_bright_text(p_up):
                 crops[f"{field}_u"] = _extract_title_line(p_up)
-            p_lo = hcrop(cx - 0.155, 0.472 + aug_dy, cx + 0.155, 0.532 + aug_dy)
+            p_lo = hcrop(cx - aug_hw, g["aug_lo_y0"] + aug_dy, cx + aug_hw, g["aug_lo_y1"] + aug_dy)
             if _has_bright_text(p_lo):
                 crops[f"{field}_l"] = _extract_title_line(p_lo)
     # Right-sidebar player HP chevron badge (0-2 tiny crops, ~0.5ms inside the single batch)
@@ -785,6 +793,7 @@ class FastBoardScanner:
 
     def __init__(self, catalog, ocr=None, icons=None, recap=None, pillar=None, anvil=None):
         self.catalog = catalog
+        self.client_mode = str((catalog.pack or {}).get("client_mode") or "tft").strip().lower()
         self.ocr = ocr
         self._lock = Lock()
         self.icons = icons if icons is not None else ItemIcons(catalog)
@@ -826,7 +835,7 @@ class FastBoardScanner:
         return _timed(self._recognize, [np.zeros((32, 72, 3), np.uint8)])[1]
 
     def _read_text(self, image, calibration=None, scan_augments=True):
-        crops = _text_crops(image, calibration=calibration, scan_augments=scan_augments)
+        crops = _text_crops(image, calibration=calibration, scan_augments=scan_augments, client_mode=self.client_mode)
         batch = self._recognize(list(crops.values()))
         values = {"stage": None, "level": None, "gold": None, "hp": None}
         stage_alt_val = None
@@ -919,7 +928,7 @@ class FastBoardScanner:
                             for i in (1, 2, 3)] if augment_choices else []
         aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
                    for k, v in raw_choices.items() if v.get("raw")}
-        cal_u = calibration if calibration is not None else load_calibration()
+        cal_u = calibration if calibration is not None else load_calibration(client_mode=self.client_mode)
         shop_upgrade_ready = _detect_shop_upgrade_ready(
             np.asarray(image.convert("RGB")), 0, 0, image.size[0], image.size[1],
             cal_u["shop_dx"], cal_u["shop_dy"], cal_u["shop_w_scale"],
@@ -1039,23 +1048,24 @@ class FastBoardScanner:
             strip_image = strip_image.convert("RGB")
         cw, ch = client_size
         rx0, ry0, _, _ = rel_box
-        cal = calibration if calibration is not None else load_calibration()
+        g = get_geometry(self.client_mode)
+        cal = calibration if calibration is not None else load_calibration(client_mode=self.client_mode)
         shop_dx, shop_dy, shop_sc = cal["shop_dx"], cal["shop_dy"], cal["shop_w_scale"]
         sw, sh = strip_image.size
         ox_px = max(0, round(rx0 * cw))
         oy_px = max(0, round(ry0 * ch))
-        y0_px = max(0, round((0.963 + shop_dy) * ch) - oy_px)
-        y1_px = min(sh, round((0.994 + shop_dy) * ch) - oy_px)
+        y0_px = max(0, round((g["shop_name_y0"] + shop_dy) * ch) - oy_px)
+        y1_px = min(sh, round((g["shop_name_y1"] + shop_dy) * ch) - oy_px)
 
-        step_h = SHOP_STEP_H * shop_sc
-        start_cx = SHOP_CENTER_CX - (2.0 * step_h + (SHOP_CARD_W_H / 2.0) * shop_sc)
+        step_h = g["shop_step_h"] * shop_sc
+        start_cx = g["shop_center_cx"] - (2.0 * step_h + (g["shop_card_w_h"] / 2.0) * shop_sc)
         dx_px = shop_dx * cw
         items = []
         if y1_px > y0_px + 4:
             for i in range(5):
                 cx0 = start_cx + i * step_h
                 x0_px = max(0, round(cw / 2.0 + cx0 * ch + dx_px) - ox_px)
-                x1_px = min(sw, round(cw / 2.0 + (cx0 + SHOP_NAME_W_H * shop_sc) * ch + dx_px) - ox_px)
+                x1_px = min(sw, round(cw / 2.0 + (cx0 + g["shop_name_w_h"] * shop_sc) * ch + dx_px) - ox_px)
                 if x1_px <= x0_px + 6:
                     continue
                 bgr = cv2.cvtColor(np.asarray(strip_image.crop((x0_px, y0_px, x1_px, y1_px))), cv2.COLOR_RGB2BGR)
@@ -1089,9 +1099,10 @@ class FastBoardScanner:
 
     def scan_shop_only(self, image, calibration=None):
         """Fast shop-only OCR from a full game frame."""
-        cal = calibration if calibration is not None else load_calibration()
+        cal = calibration if calibration is not None else load_calibration(client_mode=self.client_mode)
+        g = get_geometry(self.client_mode)
         shop_dy = cal["shop_dy"]
-        rel_box = (0.18, max(0.0, 0.955 + shop_dy), 0.82, min(1.0, 0.998 + shop_dy))
+        rel_box = (0.18, max(0.0, g["shop_name_y0"] - 0.008 + shop_dy), 0.82, min(1.0, g["shop_name_y1"] + 0.004 + shop_dy))
         w, h = image.size
         crop_box = (round(rel_box[0] * w), round(rel_box[1] * h), round(rel_box[2] * w), round(rel_box[3] * h))
         return self.scan_shop_strip(image.crop(crop_box), (w, h), rel_box, calibration=cal)

@@ -46,8 +46,9 @@ def _pil_to_pixmap(pil_img: Image.Image) -> QPixmap:
 class _CalibrationCanvas(QWidget):
     """Displays a game screenshot overlaid with live-updating detection boxes."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, client_mode: str = "tft"):
         super().__init__(parent)
+        self._client_mode = "jcc" if client_mode == "jcc" else "tft"
         self._pixmap: QPixmap | None = None
         self._img_size: tuple[int, int] = (1920, 1080)
         self._cfg: dict[str, float] = dict(DEFAULT_CALIBRATION)
@@ -95,7 +96,7 @@ class _CalibrationCanvas(QWidget):
                 "点击上方「截取当前游戏画面」或「加载本地游戏截图」\n即可预览各识别框是否严丝合缝对准你的分辨率",
             )
 
-        boxes = compute_preview_boxes(iw, ih, self._cfg)
+        boxes = compute_preview_boxes(iw, ih, self._cfg, client_mode=self._client_mode)
         for box in boxes:
             x0, y0, x1, y1 = box["rect"]
             rx = ox + x0 * scale
@@ -135,12 +136,14 @@ class QtCalibrationDialog(QDialog):
     def __init__(self, app_ref, *, initial_image: Image.Image | None = None, parent=None):
         super().__init__(parent)
         self.app_ref = app_ref
-        self.cfg = load_calibration()
+        self.client_mode = getattr(app_ref, "game_client", "tft") if app_ref else "tft"
+        self.cfg = load_calibration(client_mode=self.client_mode)
         self._image: Image.Image | None = None
         self._sliders: dict[str, tuple[QSlider, QLabel, float, str]] = {}
 
         self.setObjectName("CalibrationDialog")
-        self.setWindowTitle("画面坐标自检与多分辨率校准 · TDE")
+        mode_tag = "金铲铲官方 PC 端" if self.client_mode == "jcc" else "云顶之弈 PC 端"
+        self.setWindowTitle(f"画面坐标自检与多分辨率校准（{mode_tag}） · TDE")
         self.setWindowIcon(app_icon())
         self.resize(1120, 720)
         self.setMinimumSize(940, 620)
@@ -222,7 +225,7 @@ class QtCalibrationDialog(QDialog):
         legend.addWidget(self.res_label)
         left_col.addLayout(legend)
 
-        self.canvas = _CalibrationCanvas()
+        self.canvas = _CalibrationCanvas(client_mode=self.client_mode)
         self.canvas.set_calibration(self.cfg)
         left_col.addWidget(self.canvas, 1)
         body.addLayout(left_col, 7)
@@ -385,7 +388,7 @@ class QtCalibrationDialog(QDialog):
             self.result_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px;")
 
     def _reset_defaults(self):
-        self.cfg = reset_calibration()
+        self.cfg = reset_calibration(client_mode=self.client_mode)
         for key, (sl, _, div, _) in self._sliders.items():
             sl.blockSignals(True)
             sl.setValue(round(self.cfg[key] * div))
@@ -396,7 +399,7 @@ class QtCalibrationDialog(QDialog):
         self.status_hint.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; font-weight: 700;")
 
     def _save_and_apply(self):
-        self.cfg = save_calibration(self.cfg)
+        self.cfg = save_calibration(self.cfg, client_mode=self.client_mode)
         if self.app_ref:
             self.app_ref.update_overlay()
             self.app_ref.set_status("已保存画面坐标校准配置并立即生效。")
