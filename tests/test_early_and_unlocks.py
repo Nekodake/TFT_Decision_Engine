@@ -197,6 +197,34 @@ class EarlyTransitionAndUnlockTests(unittest.TestCase):
                     self.assertEqual(det["related_academy"]["id"], "academy:set-19-ionic-spark")
                     self.assertEqual(len(mb["cells"]), len(det["units"]))
 
+    def test_double_trouble_duplicate_units_keep_all_board_copies(self):
+        from tft_assistant.overlay_model import resolve_positioning
+
+        dt_details = {
+            "id": "dt_kaisa_test",
+            "name": "成双成对 · 卡莎",
+            "provider": "MetaTFT",
+            "units": [
+                {"id": "DA_Kaisa19"},
+                {"id": "DA_Kaisa19"},
+                {"id": "DA_Draven19"},
+                {"id": "DA_Draven19"},
+                {"id": "DA_Braum19"},
+                {"id": "DA_Braum19"},
+                {"id": "DA_Gragas19"},
+            ],
+            "three_star_targets": [{"id": "DA_Kaisa19"}, {"id": "DA_Draven19"}],
+            "gear": [],
+        }
+        mb = resolve_positioning(dt_details, self.catalog)
+        self.assertIsNotNone(mb)
+        cells = mb["cells"]
+        self.assertEqual(len(cells), 7)
+        self.assertEqual(len({c["board_index"] for c in cells}), 7)
+        kaisa_cells = [c for c in cells if c["id"] == "DA_Kaisa19"]
+        self.assertEqual(len(kaisa_cells), 2)
+        self.assertEqual(sum(1 for c in kaisa_cells if c.get("is_three_star")), 1)
+
     def test_special_board_tokens_demon_idol_and_beach_pop_props(self):
         import os
         os.environ["QT_QPA_PLATFORM"] = "offscreen"

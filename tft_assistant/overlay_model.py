@@ -1648,23 +1648,24 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
     """
     known_champs = catalog.entities.get("champions") or {}
     roster_ids = []
-    seen_roster = set()
+    roster_counts: dict[str, int] = {}
     for u in (details.get("units") or []):
         uid = u.get("id")
-        if uid and uid in known_champs and uid not in seen_roster:
-            seen_roster.add(uid)
+        if uid and uid in known_champs:
             roster_ids.append(uid)
+            roster_counts[uid] = roster_counts.get(uid, 0) + 1
     if not roster_ids:
         return cells, False
 
     mech_champs = (load_s19_mechanics() or {}).get("champions") or {}
     roster_trait_counts: dict[str, int] = {}
-    for uid in roster_ids:
+    for uid in roster_counts:
         for tid in (mech_champs.get(uid) or {}).get("traits") or ():
             roster_trait_counts[tid] = roster_trait_counts.get(tid, 0) + 1
 
     kept = []
-    kept_ids = set()
+    kept_special_ids = set()
+    kept_counts: dict[str, int] = {}
     occupied = set()
     vacated = []
     for cell in cells:
@@ -1680,24 +1681,32 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
         if cell.get("is_special"):
             tid = cell.get("trait_id")
             min_t = int(cell.get("min_trait") or 3)
-            if tid and roster_trait_counts.get(tid, 0) >= min_t and cid not in kept_ids and (row, col) not in occupied:
+            if tid and roster_trait_counts.get(tid, 0) >= min_t and cid not in kept_special_ids and (row, col) not in occupied:
                 kept.append(cell)
-                kept_ids.add(cid)
+                kept_special_ids.add(cid)
                 occupied.add((row, col))
             else:
                 vacated.append((row, col))
             continue
-        if cid in seen_roster and cid not in kept_ids:
+        if kept_counts.get(cid, 0) < roster_counts.get(cid, 0) and (row, col) not in occupied:
             kept.append(cell)
-            kept_ids.add(cid)
+            kept_counts[cid] = kept_counts.get(cid, 0) + 1
             occupied.add((row, col))
         else:
             vacated.append((row, col))
 
-    missing = [uid for uid in roster_ids if uid not in kept_ids]
+    missing = []
+    seen_missing_order = set()
+    for uid in roster_ids:
+        if uid in seen_missing_order:
+            continue
+        seen_missing_order.add(uid)
+        deficit = roster_counts[uid] - kept_counts.get(uid, 0)
+        if deficit > 0:
+            missing.extend([uid] * deficit)
     needs_idol = (
         roster_trait_counts.get("DA_DemonVision19", 0) >= 3
-        and "SPECIAL:TFT19_Demonvision_InfernalIdol" not in kept_ids
+        and "SPECIAL:TFT19_Demonvision_InfernalIdol" not in kept_special_ids
     )
     if not missing and not needs_idol and len(kept) == len(cells):
         return kept, False
@@ -1766,6 +1775,7 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
                 return (r, open_cols[0])
         return None
 
+    placed_copies = dict(kept_counts)
     for uid in missing:
         pref_r, pref_c, line = preferred_pos(uid)
         slot = pick_slot(pref_r, pref_c, line)
@@ -1775,7 +1785,9 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
         occupied.add(slot)
         if slot in vacated_open:
             vacated_open.remove(slot)
-        is_three = uid in target_stars
+        is_duplicate = placed_copies.get(uid, 0) > 0
+        placed_copies[uid] = placed_copies.get(uid, 0) + 1
+        is_three = (uid in target_stars) and not is_duplicate
         placed.append({
             "id": uid,
             "name": catalog.name(uid),
@@ -1783,7 +1795,7 @@ def _reconcile_bridged_cells(cells, details, catalog, target_stars):
             "row": r,
             "column": c,
             "stars": 3 if is_three else 2,
-            "items": items_by_uid.get(uid, []),
+            "items": [] if is_duplicate else items_by_uid.get(uid, []),
             "is_three_star": is_three,
             "cost": known_champs.get(uid, {}).get("cost"),
             "reconciled": True,
@@ -1832,6 +1844,8 @@ def resolve_positioning(details, catalog):
         board = positioning(catalog, details["id"])
         cells = enrich(board.get("cells") or [])
         if cells:
+            if details.get("provider") == "TFT Academy" and len(cells) < min(len(details.get("units") or []), 6):
+                cells, _ = _reconcile_bridged_cells(cells, details, catalog, target_stars)
             label = (
                 "自建站位 · 上方朝向敌方（金框 ★★★ 优先追三）"
                 if details.get("provider") == CUSTOM_PROVIDER
