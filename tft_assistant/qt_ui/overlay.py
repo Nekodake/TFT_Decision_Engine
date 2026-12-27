@@ -1061,7 +1061,10 @@ class QtAdviceOverlay(QWidget):
                  on_switch_auto_augment=None, on_dismiss_pending_aug=None,
                  on_add_augment=None, on_toggle_unit_star=None,
                  on_pick_worth_wait_unit=None, on_set_sona_phase=None,
-                 on_open_s19_tab=None, on_scale_changed=None, compat_mode=None):
+                 on_open_s19_tab=None, on_scale_changed=None,
+                 on_capture_smeech_snapshot=None, on_edit_smeech_snapshot=None,
+                 on_clear_smeech_snapshot=None, on_toggle_smeech_unlocked=None,
+                 compat_mode=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -1104,6 +1107,10 @@ class QtAdviceOverlay(QWidget):
         self.on_set_sona_phase = on_set_sona_phase
         self.on_open_s19_tab = on_open_s19_tab
         self.on_scale_changed = on_scale_changed
+        self.on_capture_smeech_snapshot = on_capture_smeech_snapshot
+        self.on_edit_smeech_snapshot = on_edit_smeech_snapshot
+        self.on_clear_smeech_snapshot = on_clear_smeech_snapshot
+        self.on_toggle_smeech_unlocked = on_toggle_smeech_unlocked
 
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
@@ -2268,6 +2275,50 @@ class QtAdviceOverlay(QWidget):
                     pt_lbl.setWordWrap(True)
                     pt_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 10.5px; border: none; background: transparent;")
                     pbl.addWidget(pt_lbl)
+                if active_pid in ("smeech", "lv9") and (
+                    self.on_capture_smeech_snapshot
+                    or self.on_edit_smeech_snapshot
+                    or self.on_toggle_smeech_unlocked
+                ):
+                    snap_row = QHBoxLayout()
+                    snap_row.setSpacing(4)
+                    snap_locked = bool(sona_plan.get("snapshot_locked"))
+                    sm_unlocked = bool(sona_plan.get("smeech_unlocked"))
+                    if active_pid == "smeech" and not sm_unlocked:
+                        if self.on_capture_smeech_snapshot:
+                            snap_lbl = (
+                                f"📸 重拍({sona_plan.get('snapshot_count', 0)}人)"
+                                if snap_locked else "📸 拍快照"
+                            )
+                            snap_row.addWidget(_mini_btn(
+                                snap_lbl,
+                                self.on_capture_smeech_snapshot,
+                                active=snap_locked,
+                                tooltip="冻结当前场上棋子为快照，彻底防止史密奇方案随战斗帧反复横跳",
+                            ))
+                        if self.on_edit_smeech_snapshot:
+                            snap_row.addWidget(_mini_btn(
+                                "✎ 改棋子",
+                                self.on_edit_smeech_snapshot,
+                                active=False,
+                                tooltip="打开置顶小浮窗，一键删掉已卖旧卡或微调棋子，实时锁定差哪 1~2 张卡",
+                            ))
+                        if snap_locked and self.on_clear_smeech_snapshot:
+                            snap_row.addWidget(_mini_btn(
+                                "× 解除",
+                                self.on_clear_smeech_snapshot,
+                                active=False,
+                                tooltip="解除快照锁定，恢复自动识别",
+                            ))
+                    snap_row.addStretch(1)
+                    if self.on_toggle_smeech_unlocked:
+                        snap_row.addWidget(_mini_btn(
+                            "✓ 已解史密奇" if sm_unlocked else "标记已解史密奇",
+                            self.on_toggle_smeech_unlocked,
+                            active=sm_unlocked,
+                            tooltip="解完史密奇后点击直接切入「9级拼5费 → 10级大成」视图（再点可撤销）",
+                        ))
+                    pbl.addLayout(snap_row)
                 cl.addWidget(pbanner)
 
             if sona_plan and sona_plan.get("active_phase") != "lv10" and sona_plan.get("phase_roster"):

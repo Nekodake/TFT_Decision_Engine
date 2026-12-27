@@ -54,8 +54,8 @@ from .calibration_dialog import QtCalibrationDialog
 from .custom_comp_editor import QtCustomCompEditorDialog
 from .dialogs import (
     QtAugmentHelperDialog, QtChangelogDialog, QtCompDetailDialog, QtCompPoolDialog,
-    QtDiagnosticsDialog, QtQuickAddAugmentDialog, QtSettingsDialog, QtSponsorsDialog,
-    QtTimelineDialog, QtUpdateDialog, QtWelcomeGuideDialog,
+    QtDiagnosticsDialog, QtQuickAddAugmentDialog, QtSettingsDialog, QtSmeechSnapshotDialog,
+    QtSponsorsDialog, QtTimelineDialog, QtUpdateDialog, QtWelcomeGuideDialog,
 )
 from .overlay import QtAdviceOverlay
 from .quick_lookup import QUICK_LOOKUP_TITLE, QtQuickLookupOverlay, QtQuickLookupPanel
@@ -315,11 +315,14 @@ class QtApp(QMainWindow):
         self.augment_dialog = None
         self.s19_tools_dialog = None
         self._quick_aug_dlg = None
+        self._smeech_snap_dlg = None
         self.active_collab_units = []
         self.active_collab_group_id = None
         self.collab_shop_highlight = False
         self.sona_phase_override = None
         self.smeech_highlight_units = []
+        self.smeech_snapshot_units = []
+        self.smeech_manual_unlocked = False
 
         try:
             strategy_config = json.loads((DATA / "config/strategy.json").read_text(encoding="utf-8"))
@@ -689,6 +692,10 @@ class QtApp(QMainWindow):
             on_open_s19_tab=lambda tab: self.show_s19_tools(tab, from_overlay=True),
             on_set_sona_phase=self.set_sona_phase,
             on_scale_changed=lambda s: self.set_overlay_scale(s, from_overlay=True),
+            on_capture_smeech_snapshot=self.capture_smeech_snapshot,
+            on_edit_smeech_snapshot=self.open_smeech_snapshot_editor,
+            on_clear_smeech_snapshot=self.clear_smeech_snapshot,
+            on_toggle_smeech_unlocked=self.toggle_smeech_manual_unlocked,
             on_exit_augment=self.exit_augment_view,
             on_reset_initial=self.reset_overlay_to_initial,
             on_refresh=lambda: self.scan_current_board(trigger="overlay"),
@@ -1291,8 +1298,108 @@ class QtApp(QMainWindow):
         if str(comp_id or "") != str(self.state.target_comp or ""):
             self.sona_phase_override = None
             self.smeech_highlight_units = []
+            self.smeech_snapshot_units = []
+            self.smeech_manual_unlocked = False
         self.overlay_force_list = False
         self.set_target_comp(comp_id)
+
+    def _live_smeech_snapshot_candidates(self):
+        from ..s19_mechanics import SMEECH_ID, load_s19_mechanics
+        mech = load_s19_mechanics()
+        champs = mech.get("champions") or {}
+        live = self._get_live_board_for_tools() or {}
+        raw = [u for u in (live.get("units") or ()) if u in champs and u != SMEECH_ID]
+        scan = self.last_board_scan or {}
+        live_tids = {t.get("id") for t in (scan.get("traits") or ()) if isinstance(t, dict) and t.get("id")}
+        if live_tids and len(raw) > 1:
+            consistent = [
+                u for u in raw
+                if (set((champs[u].get("traits") or ())) & live_tids) or u in self.active_collab_units
+            ]
+            if consistent:
+                raw = consistent
+        lv = live.get("level")
+        if isinstance(lv, int) and 4 <= lv <= 10:
+            raw = raw[:lv]
+        return list(dict.fromkeys(raw))
+
+    def capture_smeech_snapshot(self):
+        units = self._live_smeech_snapshot_candidates()
+        if not units:
+            self.set_status("暂未识别到场上棋子，已为你打开「改棋子」浮窗手动点选当前盘面。")
+            self.open_smeech_snapshot_editor()
+            return
+        self.smeech_snapshot_units = list(units)
+        self.sona_phase_override = "smeech"
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        cat = self.ranking_catalog or self.catalog
+        names = "、".join(cat.name(u) for u in units[:8]) if cat else ""
+        self.set_status(f"已拍下史密奇盘面快照（{len(units)}人：{names}），方案已锁定不再横跳！可点「✎改棋子」微调。")
+
+    def clear_smeech_snapshot(self):
+        self.smeech_snapshot_units = []
+        self.smeech_highlight_units = []
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        self.set_status("已解除史密奇盘面快照锁定，恢复自动跟随盘面。")
+
+    def apply_smeech_snapshot(self, units, highlight_units=None):
+        self.smeech_snapshot_units = list(dict.fromkeys(str(u) for u in (units or []) if u))
+        if highlight_units is not None:
+            self.smeech_highlight_units = list(dict.fromkeys(str(u) for u in highlight_units if u))
+        if self.smeech_snapshot_units and not self.smeech_manual_unlocked:
+            self.sona_phase_override = "smeech"
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        cat = self.ranking_catalog or self.catalog
+        hl_txt = ""
+        if self.smeech_highlight_units and cat:
+            hl_txt = " · 商店高亮补牌：" + " + ".join(cat.name(u) for u in self.smeech_highlight_units[:4])
+        self.set_status(f"已锁定史密奇盘面快照（{len(self.smeech_snapshot_units)}人）{hl_txt}。")
+
+    def toggle_smeech_manual_unlocked(self):
+        self.smeech_manual_unlocked = not self.smeech_manual_unlocked
+        if self.smeech_manual_unlocked:
+            self.smeech_snapshot_units = []
+            self.smeech_highlight_units = []
+            self.sona_phase_override = "lv9"
+            self.set_status("已标记史密奇解锁！已切入「9级拼5费 → 10级大成」视图。")
+        else:
+            self.sona_phase_override = None
+            self.set_status("已取消史密奇手动解锁标记。")
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+
+    def open_smeech_snapshot_editor(self):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog:
+            return
+        if self._smeech_snap_dlg is not None and self._smeech_snap_dlg.isVisible():
+            self._smeech_snap_dlg.raise_()
+            self._smeech_snap_dlg.activateWindow()
+            return
+        init_units = list(self.smeech_snapshot_units) if self.smeech_snapshot_units else self._live_smeech_snapshot_candidates()
+        dlg = QtSmeechSnapshotDialog(
+            catalog,
+            initial_units=init_units,
+            collab_units=self.active_collab_units,
+            get_live_units=self._live_smeech_snapshot_candidates,
+            on_apply=self.apply_smeech_snapshot,
+            on_clear=self.clear_smeech_snapshot,
+            floating=True,
+            parent=None,
+        )
+        self._smeech_snap_dlg = dlg
+        if self.overlay is not None and self.overlay.isVisible():
+            sr = (QApplication.screenAt(self.overlay.pos()) or QApplication.primaryScreen()).availableGeometry()
+            ox, oy, ow = self.overlay.x(), self.overlay.y(), self.overlay.width()
+            px = ox + ow + 10 if ox + ow + 10 + dlg.width() <= sr.right() else max(sr.left() + 8, ox - dlg.width() - 10)
+            py = max(sr.top() + 8, min(oy, sr.bottom() - dlg.height() - 8))
+            dlg.move(px, py)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def set_sona_phase(self, phase):
         if phase and self.sona_phase_override == phase:
@@ -2979,6 +3086,8 @@ class QtApp(QMainWindow):
             collab_group_id=self.active_collab_group_id,
             sona_phase_override=self.sona_phase_override,
             smeech_highlight_units=self.smeech_highlight_units,
+            smeech_snapshot_units=self.smeech_snapshot_units,
+            smeech_manual_unlocked=self.smeech_manual_unlocked,
         )
 
     def update_overlay(self):
@@ -3738,6 +3847,8 @@ class QtApp(QMainWindow):
         self.collab_shop_highlight = False
         self.sona_phase_override = None
         self.smeech_highlight_units = []
+        self.smeech_snapshot_units = []
+        self.smeech_manual_unlocked = False
         self.detected_layout = "pvp"
         self.timeline.clear()
         self.overlay_force_list = False
@@ -3839,6 +3950,8 @@ class QtApp(QMainWindow):
             self.s19_tools_dialog.close()
         if self._quick_aug_dlg:
             self._quick_aug_dlg.close()
+        if self._smeech_snap_dlg:
+            self._smeech_snap_dlg.close()
         self.quick_lookup_overlay.deleteLater()
         debug.record("app.closing", state=self.state.to_dict())
         super().closeEvent(event)

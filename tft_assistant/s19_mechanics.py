@@ -198,6 +198,7 @@ def solve_smeech_unlock(
     collab_units: list[str] | None = None,
     max_solutions: int = 4,
     mechanics: dict[str, Any] | None = None,
+    protect_units: list[str] | None = None,
 ) -> dict[str, Any]:
     """Compute minimal board adjustments at Level 9 to reach 9 active non-unique traits for Smeech."""
     mech = mechanics or load_s19_mechanics()
@@ -205,6 +206,7 @@ def solve_smeech_unlock(
     champs_meta: dict[str, Any] = mech.get("champions") or {}
     collab_set = {u for u in (collab_units or []) if u in champs_meta}
     collab_set.add(SONA_ID)
+    protected_set = {u for u in (protect_units or []) if u in champs_meta}
 
     # Unlocking Smeech happens BEFORE Smeech is on board; strip Smeech if passed in.
     had_smeech = SMEECH_ID in board_units
@@ -305,16 +307,19 @@ def solve_smeech_unlock(
 
     # Phase 2: 1 drop + (1 to min(2, free_slots + 1)) additions
     if len(solutions) < max_solutions:
-        # Sort board units by fewest active non-unique traits lost when removed
-        drop_order: list[tuple[int, int, str]] = []
+        # Sort board units: non-protected first, then fewest active non-unique traits lost, then lowest cost
+        drop_order: list[tuple[int, int, int, str]] = []
         for uid in clean_board:
             rem = [u for u in clean_board if u != uid]
             rem_ev = evaluate_board_traits(rem, emblems=emblems, collab_units=collab_units, mechanics=mech)
             lost = base_eval["smeech_count"] - rem_ev["smeech_count"]
-            drop_order.append((lost, int(champs_meta[uid]["cost"]), uid))
+            is_prot = 1 if uid in protected_set else 0
+            drop_order.append((is_prot, lost, int(champs_meta[uid]["cost"]), uid))
         drop_order.sort()
 
-        for _, _, drop_uid in drop_order[:6]:
+        non_prot_drops = [x for x in drop_order if x[0] == 0]
+        ordered_p2 = non_prot_drops[:6] if non_prot_drops else drop_order[:6]
+        for _, _, _, drop_uid in ordered_p2:
             rem = [u for u in clean_board if u != drop_uid]
             avail_slots = target_slots - len(rem)
             top_cands = _rank_candidates_for(rem, top_k=24)
@@ -332,9 +337,11 @@ def solve_smeech_unlock(
         for uid in clean_board:
             rem = [u for u in clean_board if u != uid]
             rem_ev = evaluate_board_traits(rem, emblems=emblems, collab_units=collab_units, mechanics=mech)
-            drop_scores.append((base_eval["smeech_count"] - rem_ev["smeech_count"], int(champs_meta[uid]["cost"]), uid))
+            is_prot = 1 if uid in protected_set else 0
+            drop_scores.append((is_prot, base_eval["smeech_count"] - rem_ev["smeech_count"], int(champs_meta[uid]["cost"]), uid))
         drop_scores.sort()
-        candidate_drops = [x[2] for x in drop_scores[:5]]
+        non_prot_p3 = [x[3] for x in drop_scores if x[0] == 0]
+        candidate_drops = non_prot_p3[:5] if len(non_prot_p3) >= 2 else [x[3] for x in drop_scores[:5]]
         for d1, d2 in combinations(candidate_drops, 2):
             rem = [u for u in clean_board if u not in (d1, d2)]
             avail_slots = min(3, target_slots - len(rem))
@@ -346,8 +353,11 @@ def solve_smeech_unlock(
             if len(solutions) >= max_solutions * 2:
                 break
 
-    # Deduplicate by similar add sets & sort: fewest swaps -> fewest adds -> lowest gold -> most traits
-    solutions.sort(key=lambda s: (s["swap_count"], s["add_count"], s["gold_cost"], -s["total_non_unique"]))
+    # Deduplicate by similar add sets & sort: avoid dropping protected -> fewest swaps -> fewest adds -> lowest gold -> most traits
+    solutions.sort(key=lambda s: (
+        sum(1 for u in s["drop_units"] if u in protected_set),
+        s["swap_count"], s["add_count"], s["gold_cost"], -s["total_non_unique"],
+    ))
 
     # Keep diverse solutions (avoid repeating identical drop+add with trivial 1-cost swaps unless needed)
     diverse: list[dict[str, Any]] = []
@@ -576,6 +586,267 @@ def evaluate_collab_group(
         "reasons": reasons,
         "team_code": team_code,
     }
+
+
+SONA_AP_CARRY_IDS = (
+    # Tier 1: Lv8 AP carriers (3-4 cost, non-unlockable)
+    "DA_Mel19", "DA_19_Ahri", "DA_Aurora19", "DA_Malzahar19",
+    "DA_Syndra19", "DA_Bard19", "DA_Swain19", "DA_Yuumi19",
+    # Tier 2: Lv4-6 AP carriers (1-2 cost, non-unlockable)
+    "DA_Karthus19", "DA_Lux19", "DA_Annie19", "DA_RenataGlasc19",
+    "DA_Ziggs19", "DA_Zoe19", "DA_Neeko19",
+)
+_SONA_AP_CARRY_SET = frozenset(SONA_AP_CARRY_IDS)
+_SONA_LV8_AP_CARRIES = ("DA_Mel19", "DA_19_Ahri", "DA_Malzahar19", "DA_Aurora19", "DA_Syndra19", "DA_Swain19", "DA_Bard19")
+_SONA_TANK_TRAITS = frozenset({"DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"})
+_SONA_LV8_TANKS = ("DA_Leona19", "DA_Swain19", "DA_Galio19", "DA_Yorick19", "DA_Shyvana19", "DA_KSante19", "DA_Braum19", "DA_Jax19", "DA_Garen19")
+
+
+def _is_tank_unit(uid: str, champs_meta: dict[str, Any]) -> bool:
+    tr = set((champs_meta.get(uid) or {}).get("traits") or ())
+    return bool(tr & _SONA_TANK_TRAITS)
+
+
+def _is_ap_carry(uid: str) -> bool:
+    return uid in _SONA_AP_CARRY_SET
+
+
+def build_collab_transition_plans(
+    collab_units: list[str],
+    *,
+    mechanics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate match-specific Lv6 Collab transition and Lv8 AP-carry Smeech-ready bridge for a Collab pool."""
+    mech = mechanics or load_s19_mechanics()
+    champs_meta = mech.get("champions") or {}
+    traits_meta = mech.get("traits") or {}
+
+    pool_units = list(dict.fromkeys(u for u in (collab_units or []) if u in champs_meta and u != SONA_ID))
+    if len(pool_units) < 3:
+        return {"lv6": None, "lv8": None}
+
+    # 1) Pick best 3-Collab early opener (cost <= 3 preferred, valuing AP carry + shared traits)
+    low_pool = [u for u in pool_units if int(champs_meta[u].get("cost") or 1) <= 3]
+    opener_pool = low_pool if len(low_pool) >= 3 else pool_units
+    best_opener = list(opener_pool[:3])
+    best_op_score = -9999
+    for comb in combinations(opener_pool, 3):
+        ev = evaluate_board_traits(list(comb), collab_units=pool_units, mechanics=mech)
+        extra_act = len([t for t in ev["non_unique_active"] if t["id"] != COLLAB_TRAIT_ID])
+        extra_pend = len([t for t in ev["non_unique_pending"] if t["id"] != COLLAB_TRAIT_ID])
+        has_ap = 1 if any(_is_ap_carry(u) for u in comb) else 0
+        has_tank = 1 if any(_is_tank_unit(u, champs_meta) for u in comb) else 0
+        total_cost = sum(int(champs_meta[u].get("cost") or 1) for u in comb)
+        sc = extra_act * 28 + extra_pend * 10 + has_ap * 14 + has_tank * 10 - total_cost * 4
+        if sc > best_op_score:
+            best_op_score = sc
+            best_opener = list(comb)
+
+    # 2) Build Lv6 transition (3 Collab + 3 accessible 1~3 cost non-unlockable fillers)
+    lv6_cands = [
+        cid for cid, c in champs_meta.items()
+        if cid not in best_opener
+        and cid not in (SONA_ID, SMEECH_ID)
+        and not c.get("unlock")
+        and 1 <= int(c.get("cost") or 1) <= 3
+    ]
+    lv6_board = list(best_opener)
+    while len(lv6_board) < 6:
+        cur_ev = evaluate_board_traits(lv6_board, collab_units=pool_units, mechanics=mech)
+        cur_counts = cur_ev["counts"]
+        cur_active = {t["id"] for t in cur_ev["non_unique_active"]}
+        has_ap_now = any(_is_ap_carry(u) for u in lv6_board)
+        tank_cnt_now = sum(1 for u in lv6_board if _is_tank_unit(u, champs_meta))
+        slots_left = 6 - len(lv6_board)
+
+        best_u = None
+        best_sc = -9999
+        for cid in lv6_cands:
+            if cid in lv6_board:
+                continue
+            c = champs_meta[cid]
+            cost = int(c.get("cost") or 1)
+            tr = _resolve_unit_traits(cid, champs_meta, set(pool_units))
+            sc = 0
+            for tid in tr:
+                tm = traits_meta.get(tid) or {}
+                if not tm.get("counts_for_smeech") or tid == COLLAB_TRAIT_ID:
+                    continue
+                min_u = int(tm.get("min_units") or 2)
+                cur = cur_counts.get(tid, 0)
+                if tid not in cur_active:
+                    if cur + 1 >= min_u:
+                        sc += 34 if min_u >= 2 else 10
+                    elif cur + 1 == min_u - 1 and slots_left >= 2:
+                        sc += 11
+                else:
+                    # Bonus for reaching next breakpoint (e.g. 3 Pentakill / 3 Ionic)
+                    bps = tm.get("breakpoints") or []
+                    if any(cur < bp <= cur + 1 for bp in bps):
+                        sc += 26
+            if not has_ap_now and _is_ap_carry(cid):
+                sc += 48 if slots_left == 1 else 32
+            elif has_ap_now and _is_ap_carry(cid) and cost >= 2:
+                sc += 6
+            if tank_cnt_now < 2 and _is_tank_unit(cid, champs_meta):
+                sc += 36 if (tank_cnt_now == 0 and slots_left <= 2) else 22
+            if cid in pool_units:
+                sc += 4
+            # Slight preference for sturdy 2-3 cost units at Lv6
+            sc += 5 if cost in (2, 3) else 0
+            if sc > best_sc:
+                best_sc = sc
+                best_u = cid
+        if not best_u:
+            break
+        lv6_board.append(best_u)
+
+    lv6_ev = evaluate_board_traits(lv6_board, collab_units=pool_units, mechanics=mech)
+    lv6_ap = [u for u in lv6_board if _is_ap_carry(u)]
+    # Prefer pure backline AP carriers (not tanky frontliners like Swain) when choosing the AP item holder
+    lv6_ap.sort(key=lambda u: (
+        1 if _is_tank_unit(u, champs_meta) else 0,
+        -int(champs_meta[u].get("cost") or 1),
+        SONA_AP_CARRY_IDS.index(u) if u in SONA_AP_CARRY_IDS else 99,
+    ))
+    lv6_carry = lv6_ap[0] if lv6_ap else max(lv6_board, key=lambda u: int(champs_meta[u].get("cost") or 1))
+    lv6_tanks = [u for u in lv6_board if _is_tank_unit(u, champs_meta) and u != lv6_carry]
+    lv6_tanks.sort(key=lambda u: -int(champs_meta[u].get("cost") or 1))
+    lv6_tank = lv6_tanks[0] if lv6_tanks else next((u for u in lv6_board if u != lv6_carry), lv6_board[0])
+    lv6_traits = [f"{t['count']}{t['name']}" for t in lv6_ev["non_unique_active"] if int(t.get("min_units") or 2) >= 2 or t["id"] == COLLAB_TRAIT_ID]
+
+    lv6_plan = {
+        "units": lv6_board,
+        "opener": best_opener,
+        "carry_id": lv6_carry,
+        "carry_name": champs_meta[lv6_carry]["name"],
+        "tank_id": lv6_tank,
+        "tank_name": champs_meta[lv6_tank]["name"],
+        "traits": lv6_traits[:6],
+        "non_unique_count": lv6_ev["smeech_count"],
+        "tip": (
+            f"6级专属过渡（{' / '.join(lv6_traits[:4])}）：{champs_meta[lv6_carry]['name']} 带琴女法装打工，"
+            f"{champs_meta[lv6_tank]['name']} 扛前排，稳血叠满 20 层合奏不乱 D！"
+        ),
+    }
+
+    # 3) Build Lv8 AP-carry stabilization + Smeech-ready bridge (post-20 stacks -> 1 card away from 9/9 at Lv9!)
+    # Pick best 3-4 cost AP carry (prefer one already in collab pool / lv6_board)
+    lv8_carry = None
+    for uid in _SONA_LV8_AP_CARRIES:
+        if uid in pool_units or uid in lv6_board:
+            lv8_carry = uid
+            break
+    if not lv8_carry:
+        # Pick 4-cost AP carry sharing a trait with lv6_board (Mel / Ahri / Aurora)
+        lv6_traits_set = {tid for u in lv6_board for tid in (champs_meta[u].get("traits") or ())}
+        for uid in ("DA_Mel19", "DA_19_Ahri", "DA_Aurora19", "DA_Malzahar19"):
+            if set(champs_meta.get(uid, {}).get("traits") or ()) & lv6_traits_set:
+                lv8_carry = uid
+                break
+        lv8_carry = lv8_carry or "DA_Mel19"
+
+    # Pick primary 3-4 cost frontline tank (prefer one in collab pool or lv6_board or trait-matched with lv8_carry)
+    lv8_tank = None
+    for uid in _SONA_LV8_TANKS:
+        if uid != lv8_carry and (uid in pool_units or uid in lv6_board):
+            lv8_tank = uid
+            break
+    if not lv8_tank:
+        carry_traits = set((champs_meta.get(lv8_carry) or {}).get("traits") or ())
+        for uid in _SONA_LV8_TANKS:
+            if uid != lv8_carry and (set((champs_meta.get(uid) or {}).get("traits") or ()) & carry_traits):
+                lv8_tank = uid
+                break
+        lv8_tank = lv8_tank or "DA_Swain19"
+
+    # Seed Lv8 with lv8_carry + lv8_tank + up to 2 high-synergy carryovers from lv6_board (no need to force 3 Collab once 20 stacks done)
+    lv8_board = list(dict.fromkeys([lv8_carry, lv8_tank]))
+    carryovers = sorted(
+        [u for u in lv6_board if u not in lv8_board],
+        key=lambda u: (
+            -len(set(champs_meta[u].get("traits") or ()) & set(champs_meta[lv8_carry].get("traits") or () + champs_meta[lv8_tank].get("traits") or ())),
+            -int(champs_meta[u].get("cost") or 1),
+        ),
+    )
+    for u in carryovers[:2]:
+        if len(lv8_board) < 4:
+            lv8_board.append(u)
+
+    # Fill remaining slots up to 8 using non-unlockable 1~4 cost cards maximizing non-unique traits + tankiness
+    lv8_cands = [
+        cid for cid, c in champs_meta.items()
+        if cid not in (SONA_ID, SMEECH_ID)
+        and not c.get("unlock")
+        and 1 <= int(c.get("cost") or 1) <= 4
+    ]
+    while len(lv8_board) < 8:
+        cur_ev = evaluate_board_traits(lv8_board, collab_units=pool_units, mechanics=mech)
+        cur_counts = cur_ev["counts"]
+        cur_active = {t["id"] for t in cur_ev["non_unique_active"]}
+        tank_cnt = sum(1 for u in lv8_board if _is_tank_unit(u, champs_meta))
+        slots_left = 8 - len(lv8_board)
+        best_u = None
+        best_sc = -9999
+        for cid in lv8_cands:
+            if cid in lv8_board:
+                continue
+            c = champs_meta[cid]
+            cost = int(c.get("cost") or 1)
+            tr = _resolve_unit_traits(cid, champs_meta, set(pool_units))
+            sc = 0
+            for tid in tr:
+                tm = traits_meta.get(tid) or {}
+                if not tm.get("counts_for_smeech"):
+                    continue
+                min_u = int(tm.get("min_units") or 2)
+                cur = cur_counts.get(tid, 0)
+                if tid not in cur_active:
+                    if cur + 1 >= min_u:
+                        sc += 42 if min_u >= 2 else 22
+                    elif cur + 1 == min_u - 1 and slots_left >= 2:
+                        sc += 14
+            if tank_cnt < 3 and _is_tank_unit(cid, champs_meta):
+                sc += 18
+            if cid in lv6_board:
+                sc += 10  # smoother pivot from Lv6
+            if cost in (2, 3):
+                sc += 6
+            elif cost == 4:
+                sc += 2  # avoid forcing expensive 2-star 4-cost walls at Lv8
+            if sc > best_sc:
+                best_sc = sc
+                best_u = cid
+        if not best_u:
+            break
+        lv8_board.append(best_u)
+
+    lv8_ev = evaluate_board_traits(lv8_board, collab_units=pool_units, mechanics=mech)
+    lv8_sol = solve_smeech_unlock(
+        lv8_board, level=9, collab_units=pool_units, max_solutions=1,
+        mechanics=mech, protect_units=[lv8_carry, lv8_tank],
+    )
+    lv9_add = list((lv8_sol.get("solutions") or [{}])[0].get("add_units") or [])
+    lv9_add_names = [champs_meta[u]["name"] for u in lv9_add if u in champs_meta]
+    lv8_traits = [f"{t['count']}{t['name']}" for t in lv8_ev["non_unique_active"]][:6]
+
+    lv8_plan = {
+        "units": lv8_board,
+        "carry_id": lv8_carry,
+        "carry_name": champs_meta[lv8_carry]["name"],
+        "tank_id": lv8_tank,
+        "tank_name": champs_meta[lv8_tank]["name"],
+        "traits": lv8_traits,
+        "non_unique_count": lv8_ev["smeech_count"],
+        "lv9_add_units": lv9_add,
+        "lv9_add_names": lv9_add_names,
+        "tip": (
+            f"8级稳血过渡（{lv8_ev['smeech_count']}/9非单人）：{champs_meta[lv8_carry]['name']} 带法装主C + "
+            f"{champs_meta[lv8_tank]['name']} 主T，保住基础质量就存钱拉 9"
+            + (f"，上 9 补【{' + '.join(lv9_add_names)}】秒解史密奇！" if lv9_add_names else "，凑满 9 非单人解史密奇！")
+        ),
+    }
+    return {"lv6": lv6_plan, "lv8": lv8_plan}
 
 
 def list_unlockable_champions(

@@ -372,6 +372,102 @@ class TestJccMode(unittest.TestCase):
         finally:
             ov.close_overlay()
 
+    def test_sona_collab_lv6_lv8_plans_snapshot_lock_and_lv8_economy_pacing(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.overlay_model import build_overlay_payload, pacing_advice
+        from tft_assistant.qt_ui.dialogs import QtSmeechSnapshotDialog
+        from tft_assistant.s19_mechanics import SONA_ID, build_collab_transition_plans, load_s19_mechanics
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+        sona_comp = next(c for c in jcc_cat.pack["comps"] if SONA_ID in (c.get("units") or []) or "琴女" in c.get("name", ""))
+        mech = load_s19_mechanics()
+        g8 = next(g for g in mech["collab_groups"] if g["id"] == 8)
+        g8_units = list(g8["units"])
+
+        # 1) Dynamic Lv6 & Lv8 plans tailored to Group #8 (Elise, Kayn, Karthus, Malzahar, Jhin)
+        plans = build_collab_transition_plans(g8_units, mechanics=mech)
+        self.assertEqual(len(plans["lv6"]["units"]), 6)
+        self.assertEqual(plans["lv6"]["carry_name"], "卡尔萨斯")
+        self.assertGreaterEqual(plans["lv8"]["non_unique_count"], 7)
+
+        # 2) Lv8 Sona pacing MUST NEVER tell the player to abandon Fast-9 or D to 0 at Lv8 (even at HP=35!)
+        p8_hp35 = pacing_advice("4-5", 8, 33, "速9", "琴女17", units=[{"id": SONA_ID}], hp=35)
+        self.assertNotIn("放弃存息", p8_hp35)
+        self.assertIn("存钱拉 9", p8_hp35)
+
+        # 3) DetailPopup early_board uses match-specific Collab Lv6 transition instead of generic Jazz template
+        scan_lv6 = {
+            "stage": "3-2", "level": 6, "gold": 48, "hp": 86,
+            "traits": [{"id": "DA_Collab19", "name": "合奏", "count": 3, "active": True}],
+            "shop_units": [], "inventory_items": [], "equipped_items": [], "recap_units": [],
+        }
+        pl_lv6 = build_overlay_payload(
+            scan_lv6, jcc_cat, target_comp=sona_comp["id"],
+            collab_units=g8_units, collab_group_id=8,
+        )
+        eb = pl_lv6["detail"]["early_board"]
+        self.assertEqual(eb["source_label"], "本局合奏池专属过渡")
+        self.assertEqual(len(eb["mid_units"]), 6)
+        self.assertIn("卡尔萨斯", pl_lv6["sona_plan"]["tip"])
+
+        # 4) Frozen Smeech snapshot stays 100% stable across noisy recap_units fluctuations & protects Mel/Leona
+        snap_board = ["DA_Mel19", "DA_Swain19", "DA_Jax19", "DA_Bard19", "DA_Yone19", "DA_Leona19", "DA_Galio19"]
+        scan_a = {
+            "stage": "4-5", "level": 8, "gold": 33, "hp": 35,
+            "traits": [{"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True}],
+            "shop_units": [], "inventory_items": [], "equipped_items": [],
+            "recap_units": [{"id": "DA_Kayn19"}, {"id": "DA_Karthus19"}],
+        }
+        scan_b = dict(scan_a, recap_units=[{"id": "DA_Mel19"}, {"id": "DA_Bard19"}])
+        pl_a = build_overlay_payload(
+            scan_a, jcc_cat, target_comp=sona_comp["id"],
+            collab_units=g8_units, collab_group_id=8,
+            smeech_snapshot_units=snap_board,
+        )
+        pl_b = build_overlay_payload(
+            scan_b, jcc_cat, target_comp=sona_comp["id"],
+            collab_units=g8_units, collab_group_id=8,
+            smeech_snapshot_units=snap_board,
+        )
+        self.assertTrue(pl_a["sona_plan"]["snapshot_locked"])
+        self.assertEqual(pl_a["smeech_live"]["add_units"], pl_b["smeech_live"]["add_units"])
+        self.assertNotIn("DA_Mel19", pl_a["smeech_live"]["drop_units"])
+        self.assertNotIn("DA_Leona19", pl_a["smeech_live"]["drop_units"])
+
+        # 5) Manual Smeech unlocked jumps straight to Lv9->10 endgame roster (empty phase_roster -> full 10-unit grid)
+        pl_u = build_overlay_payload(
+            dict(scan_a, stage="5-1", level=9), jcc_cat, target_comp=sona_comp["id"],
+            collab_units=g8_units, collab_group_id=8,
+            smeech_manual_unlocked=True,
+        )
+        self.assertEqual(pl_u["sona_plan"]["active_phase"], "lv9")
+        self.assertTrue(pl_u["sona_plan"]["smeech_unlocked"])
+        self.assertEqual(pl_u["sona_plan"]["phase_roster"], [])
+
+        # 6) Floating snapshot editor dialog opens non-modal & stay-on-top and edits board cleanly
+        app = QApplication.instance() or QApplication([])
+        applied = []
+        dlg = QtSmeechSnapshotDialog(
+            jcc_cat,
+            initial_units=snap_board,
+            collab_units=g8_units,
+            on_apply=lambda u, h: applied.append((u, h)),
+            floating=True,
+        )
+        try:
+            self.assertFalse(dlg.isModal())
+            self.assertTrue(bool(dlg.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
+            dlg._remove_unit("DA_Galio19")
+            self.assertNotIn("DA_Galio19", dlg.board_units)
+            dlg._apply_and_close(["DA_Viego19"])
+            self.assertEqual(len(applied), 1)
+            self.assertEqual(applied[0][1], ["DA_Viego19"])
+            app.processEvents()
+        finally:
+            dlg.close()
+
 
 if __name__ == "__main__":
     unittest.main()

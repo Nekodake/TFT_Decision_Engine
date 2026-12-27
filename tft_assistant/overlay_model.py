@@ -12,7 +12,9 @@ from .hotkeys import CAPTURE_HOTKEY, QUICK_LOOKUP_HOTKEY
 from .lookup import compare_augments, find_comp, positioning
 from .s19_mechanics import (
     SMEECH_ID,
+    SONA_AP_CARRY_IDS,
     SONA_ID,
+    build_collab_transition_plans,
     build_comp_tactical_tips,
     evaluate_board_traits,
     evaluate_collab_group,
@@ -353,6 +355,22 @@ def pacing_advice(stage, level, gold, pace_badge="", guide_title="", *, units=No
         return alert
     stage_num, _ = _parse_stage(stage)
     text = f"{pace_badge} {guide_title}"
+    unit_ids = {(u.get("id") if isinstance(u, dict) else str(u or "")) for u in (units or ())}
+    is_sona_comp = (SONA_ID in unit_ids) or ("琴女" in text) or ("娑娜" in text)
+    if is_sona_comp:
+        if isinstance(level, int) and level >= 10:
+            return "10级大成决战 · 全员追二星五费 + 娑娜拉满上限！"
+        if isinstance(level, int) and level == 9:
+            return "9级拼五费冲10期 · 解锁史密奇后任意高质量 5 费稳血，存钱速冲 10 级开完全体琴女"
+        if stage_num is not None and stage_num <= 3:
+            if isinstance(hp, int) and 1 <= hp <= 35:
+                return f"🩸 血量偏低(HP {hp}) · 优先用合奏+法系主C补前排二星止血，合即战力装再存钱"
+            return "合奏叠层期 · 开 3 合奏配法系打工主C+前排稳血叠满 20 层，尽量少 D 存 50 金利息"
+        # Stage 4+ at Lv7/8: NEVER tell a Sona player to D to 0 chasing 2-star 4-cost tanks!
+        if isinstance(hp, int) and 1 <= hp <= 22:
+            return f"🩸 濒危止血(HP {hp}) · 仅小 D 出法系主C或基础二星前排止血，切忌 8 级 D 干死磕四费，留钱拉 9 解史密奇"
+        return "8级稳血存钱期 · 保住法系打工主C(带琴女装)+基础前排即停手存钱拉 9，切勿追二星四费卡死经济！"
+
     reroll_low = any(k in text for k in ("1费", "2费", "5级", "6级", "低费"))
     reroll_three = any(k in text for k in ("3费", "7级"))
     fast_high = any(k in text for k in ("速8", "速9", "8级", "9级", "运营", "高费"))
@@ -2584,12 +2602,70 @@ def build_comp_unlock_hints(units, catalog, *, early_board=None, stage=None, car
     return hints
 
 
-def resolve_early_board(details, catalog):
+def resolve_early_board(details, catalog, *, collab_units=None):
     """Build Stage 2 (Lv4) & Stage 3 (Lv6) hex transition boards, active traits, transfers & stage tips."""
     if not details or not catalog:
         return None
     mech = load_s19_mechanics()
     row_map = _empirical_unit_rows(catalog)
+
+    # Match-specific Collab Lv6 transition for Sona comps when本局合奏池 is known
+    roster_uids = {
+        (u.get("id") if isinstance(u, dict) else str(u or ""))
+        for u in (details.get("units") or ())
+    }
+    is_sona_det = (SONA_ID in roster_uids) or ("琴女" in str(details.get("name") or ""))
+    if is_sona_det and collab_units and len(collab_units) >= 3:
+        plans = build_collab_transition_plans(list(collab_units), mechanics=mech)
+        lv6 = plans.get("lv6")
+        if lv6 and lv6.get("units"):
+            def _mk_u(uid: str):
+                info = (catalog.entities.get("champions") or {}).get(uid) or {}
+                return {
+                    "id": uid,
+                    "name": info.get("name") or catalog.name(uid),
+                    "cost": int(info.get("cost") or 1),
+                    "stars": 1,
+                    "items": [],
+                    "board_index": None,
+                }
+            mid_units = [_mk_u(u) for u in lv6["units"]]
+            early_ids = list(lv6["opener"])
+            for u in lv6["units"]:
+                if len(early_ids) >= 4:
+                    break
+                if u not in early_ids:
+                    early_ids.append(u)
+            early_units = [_mk_u(u) for u in early_ids[:4]]
+            early_cells = _layout_transition_cells(early_units, catalog, row_map, mech)
+            mid_cells = _layout_transition_cells(mid_units, catalog, row_map, mech)
+            early_traits = _active_trait_labels([u["id"] for u in early_units], mech)
+            if not any("合奏" in t for t in early_traits):
+                early_traits = ["3 合奏", *early_traits]
+            mid_traits = list(lv6["traits"])
+            holder_transfers = [
+                f"{lv6['carry_name']} 带琴女法装打工 → 10级换给 娑娜",
+                f"{lv6['tank_name']} 穿肉装扛前排稳血叠满 20 层合奏",
+            ]
+            lv8 = plans.get("lv8")
+            mid_tip = lv6["tip"]
+            if lv8:
+                mid_tip += f" 叠满后 8 级可转 {lv8['carry_name']}主C + {lv8['tank_name']}主T（{lv8['non_unique_count']}/9非单人）存钱上 9。"
+            return {
+                "source_label": "本局合奏池专属过渡",
+                "synthesized": False,
+                "early_units": early_units,
+                "mid_units": mid_units,
+                "flex_units": [],
+                "early_cells": early_cells,
+                "mid_cells": mid_cells,
+                "early_traits": early_traits[:4],
+                "mid_traits": mid_traits[:5],
+                "holder_transfers": holder_transfers,
+                "early_tip": f"2阶段优先开 3 合奏（{' / '.join(catalog.name(u) for u in lv6['opener'])}）早叠灵光一闪，配前排稳血存钱。",
+                "mid_tip": mid_tip,
+                "early_shop_ids": list(lv6["units"]),
+            }
 
     ref = details.get("reference") or {}
     source_name = details.get("name", "")
@@ -3644,7 +3720,7 @@ def build_late_cap_and_emblem_hint(details, units, early_board, carry_id, tank_i
     return {"cap_line": cap_line, "emblem_line": emblem_line, "flex_swap_line": flex_swap_line}
 
 
-def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_target, slams=None, *, owned_augments=None):
+def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_target, slams=None, *, owned_augments=None, collab_units=None):
     units = list((details or entry or {}).get("units") or [])
     three_star_ids = [u["id"] for u in ((details or entry or {}).get("three_star_targets") or [])]
     gear_raw = (details or entry or {}).get("gear") or []
@@ -3764,7 +3840,7 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
             guide_summary = f"{details.get('guide_title', '玩法')}：{clean[:72]}" + ("…" if len(clean) > 72 else "")
 
     mini_board = resolve_positioning(details, catalog)
-    early_board = resolve_early_board(details, catalog)
+    early_board = resolve_early_board(details, catalog, collab_units=collab_units)
     pace_badge = (details or entry or {}).get("pace_badge", "")
     guide_title = (details or {}).get("guide_title", "")
     eff_carry_id = carry_id or (details or entry or {}).get("primary")
@@ -3817,6 +3893,7 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
                 tuple(c["id"] for c in gear_hints["carousel_components"]),
                 tuple(sorted((gear_hints.get("held_finished_counts") or {}).items())),
                 gear_hints.get("reforge_line"),
+                tuple(collab_units or ()),
                 tuple(s["id"] for s in (slams or []))),
         "name": (details or entry or cand or {}).get("name", ""),
         "pace_badge": pace_badge,
@@ -3941,8 +4018,10 @@ def build_sona_and_smeech_plan(
     collab_units=None,
     collab_group_id=None,
     phase_override=None,
+    smeech_snapshot_units=None,
+    smeech_manual_unlocked=False,
 ):
-    """Build live 4-phase Sona roadmap and embedded Smeech 9-non-unique-trait solver for locked comps."""
+    """Build live 4-phase Sona roadmap (with Collab Lv6/Lv8 plans) and snapshot-stabilized Smeech solver."""
     if not details or not catalog:
         return None, None
     roster_ids = [u["id"] for u in (units or ()) if isinstance(u, dict) and u.get("id")]
@@ -3959,20 +4038,30 @@ def build_sona_and_smeech_plan(
     unlocked_ids = _unlocked_unit_ids_from_scan(scan)
     owned_set = set(board_ids or ())
     shop_set = {u for u in (scan.get("shop_units") or ()) if u}
-    smeech_unlocked = (SMEECH_ID in unlocked_ids) or (SMEECH_ID in owned_set) or (SMEECH_ID in shop_set)
+    smeech_unlocked = (
+        bool(smeech_manual_unlocked)
+        or (SMEECH_ID in unlocked_ids)
+        or (SMEECH_ID in owned_set)
+        or (SMEECH_ID in shop_set)
+    )
     collab_list = [u for u in (collab_units or ()) if u in champs_meta and u != SONA_ID]
+    snapshot_list = list(dict.fromkeys(u for u in (smeech_snapshot_units or ()) if u in champs_meta and u != SMEECH_ID))
+    snapshot_locked = bool(snapshot_list)
 
     # Count live active non-unique vs unique traits directly from the left trait panel
     active_non_unique_names: list[str] = []
     active_unique_names: list[str] = []
+    live_trait_ids: set[str] = set()
     seen_t: set[str] = set()
     for tr in (scan.get("traits") or ()):
-        if not isinstance(tr, dict) or not tr.get("active"):
+        if not isinstance(tr, dict):
             continue
         tid = tr.get("id")
-        tname = tr.get("name") or (catalog.name(tid) if tid else "")
-        if not tid or tid in seen_t:
+        if tid:
+            live_trait_ids.add(tid)
+        if not tr.get("active") or not tid or tid in seen_t:
             continue
+        tname = tr.get("name") or (catalog.name(tid) if tid else "")
         seen_t.add(tid)
         meta_t = traits_meta.get(tid) or {}
         if meta_t.get("is_unique"):
@@ -3986,12 +4075,47 @@ def build_sona_and_smeech_plan(
         if etid and etid in traits_meta:
             emblem_counts[etid] = emblem_counts.get(etid, 0) + 1
 
-    # Compute live Smeech 9-non-unique-trait solution when Smeech is still locked
+    # Match-specific Collab Lv6 & Lv8 transition plans
+    collab_plans = build_collab_transition_plans(collab_list, mechanics=mech) if len(collab_list) >= 3 else {"lv6": None, "lv8": None}
+    lv6_plan = collab_plans.get("lv6")
+    lv8_plan = collab_plans.get("lv8")
+
+    # Compute live or snapshot-locked Smeech 9-non-unique-trait solution when Smeech is still locked
     smeech_live = None
     if needs_smeech and not smeech_unlocked:
-        solver_board = [u for u in owned_set if u in champs_meta and u != SMEECH_ID]
-        if not solver_board and collab_list:
-            solver_board = list(collab_list[:4])
+        if snapshot_locked:
+            solver_board = list(snapshot_list)
+        else:
+            # Prefer real recap_units consistent with live traits so sold ghost units (e.g. Kayn) don't pollute solver
+            recap_raw = [
+                (u.get("id") if isinstance(u, dict) else str(u or ""))
+                for u in (scan.get("recap_units") or ())
+            ]
+            raw_board = [u for u in dict.fromkeys(recap_raw) if u in champs_meta and u != SMEECH_ID]
+            if not raw_board:
+                raw_board = [u for u in owned_set if u in champs_meta and u != SMEECH_ID]
+            if live_trait_ids and len(raw_board) > 1:
+                consistent = [
+                    u for u in raw_board
+                    if (set((champs_meta[u].get("traits") or ())) & live_trait_ids) or u in collab_list
+                ]
+                if consistent:
+                    raw_board = consistent
+            max_u = cur_lv if (isinstance(cur_lv, int) and 4 <= cur_lv <= 10) else 8
+            solver_board = raw_board[:max_u]
+            if not solver_board and lv8_plan:
+                solver_board = list(lv8_plan["units"])
+            elif not solver_board and collab_list:
+                solver_board = list(collab_list[:4])
+
+        # Protect the player's 3-4 cost AP carry & 3-4 cost frontline tanks so solver NEVER asks to sell Mel/Leona!
+        tank_traits = {"DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"}
+        ap_set = set(SONA_AP_CARRY_IDS)
+        protect_ids = [
+            u for u in solver_board
+            if int(champs_meta[u].get("cost") or 1) >= 3
+            and (u in ap_set or bool(set(champs_meta[u].get("traits") or ()) & tank_traits))
+        ]
         try:
             sol_res = solve_smeech_unlock(
                 solver_board,
@@ -4000,33 +4124,43 @@ def build_sona_and_smeech_plan(
                 collab_units=collab_list or None,
                 max_solutions=2,
                 mechanics=mech,
+                protect_units=protect_ids,
             )
         except Exception:
             sol_res = None
 
-        live_cnt = len(active_non_unique_names) if active_non_unique_names else int(((sol_res or {}).get("current_eval") or {}).get("smeech_count") or 0)
+        base_ev = (sol_res or {}).get("base") or {}
+        if snapshot_locked:
+            live_cnt = int(base_ev.get("smeech_count") or 0)
+            uniq_list = [t["name"] for t in (base_ev.get("unique_active") or ())]
+        else:
+            live_cnt = len(active_non_unique_names) if active_non_unique_names else int(base_ev.get("smeech_count") or 0)
+            uniq_list = active_unique_names
         best_sol = ((sol_res or {}).get("solutions") or [None])[0]
         add_ids = list(best_sol.get("add_units") or []) if isinstance(best_sol, dict) else []
         drop_ids = list(best_sol.get("drop_units") or []) if isinstance(best_sol, dict) else []
         add_names = [catalog.name(u) for u in add_ids]
         drop_names = [catalog.name(u) for u in drop_ids]
-        uniq_note = (f"（不计单人：{'/'.join(active_unique_names[:2])}）" if active_unique_names else "")
+        uniq_note = (f"（不计单人：{'/'.join(uniq_list[:2])}）" if uniq_list else "")
+        snap_prefix = f"📸快照({len(solver_board)}人) " if snapshot_locked else ""
         if live_cnt >= 9:
-            summary = f"史密奇进度 {live_cnt}/9 非单人羁绊 · 已达标，本回合备战/上场即可解锁！"
+            summary = f"{snap_prefix}史密奇 {live_cnt}/9 非单人 · 已达标，9级备战/上场即解锁！"
         elif add_names:
-            drop_part = (f"下{'/'.join(drop_names)}，" if drop_names else "")
+            drop_part = (f"下{'/'.join(drop_names)}，" if drop_names else "空位直补 ")
             cost_s = f"（{best_sol['gold_cost']}金）" if isinstance(best_sol, dict) and best_sol.get("gold_cost") else ""
-            summary = f"史密奇进度 {live_cnt}/9 非单人{uniq_note} · {drop_part}补 {' + '.join(add_names)}{cost_s} 即凑 9/9 解锁"
+            summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · {drop_part}{' + '.join(add_names)}{cost_s} 即凑 9/9"
         else:
-            summary = f"史密奇进度 {live_cnt}/9 非单人{uniq_note} · 9 级凑满 9 个非单人羁绊解锁（点右侧「史密奇」精算）"
+            summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · 点「📸拍快照 / ✎改棋子」锁定盘面精确算补牌"
         smeech_live = {
             "count": live_cnt,
             "target": 9,
             "unlocked": False,
+            "snapshot_locked": snapshot_locked,
+            "snapshot_units": list(solver_board),
             "add_units": add_ids,
             "drop_units": drop_ids,
             "summary": summary,
-            "unique_ignored": active_unique_names[:3],
+            "unique_ignored": uniq_list[:3],
             "show_on_card": bool(is_sona or (cur_lv is not None and cur_lv >= 9)),
         }
 
@@ -4077,18 +4211,26 @@ def build_sona_and_smeech_plan(
     phase_tip = ""
 
     if active_phase == "collab":
-        if collab_eval:
+        if lv6_plan:
+            gid_s = f"#{collab_group_id} " if collab_group_id else ""
+            grade_s = f"· 评级 {collab_eval.get('grade', '?')}" if collab_eval else ""
+            phase_headline = f"① 6级专属合奏过渡 · {gid_s}合奏池{grade_s}"
+            phase_tip = lv6_plan["tip"]
+            star_set = {lv6_plan["carry_id"], lv6_plan["tank_id"]}
+            phase_roster = [_unit_tile(u, is_star=(u in star_set)) for u in lv6_plan["units"]]
+            phase_shop_ids = list(dict.fromkeys([*lv6_plan["units"], *collab_list]))
+        elif collab_eval:
             opener = list(collab_eval.get("best_opener") or collab_list[:3])
             gid_s = f"#{collab_group_id} " if collab_group_id else ""
             opener_names = " / ".join(catalog.name(u) for u in opener)
             phase_headline = f"① 合奏叠层期 · 本局 {gid_s}合奏池（评级 {collab_eval.get('grade', '?')}）"
-            phase_tip = f"优先上 3 合奏【{opener_names}】叠满 20 层灵光一闪，配高质前排保血攒钱速 9"
+            phase_tip = f"优先上 3 合奏【{opener_names}】叠满 20 层灵光一闪，配法系主C与前排稳血存钱"
             ordered_ids = list(dict.fromkeys([*opener, *collab_list]))[:8]
             phase_roster = [_unit_tile(u, is_star=(u in opener)) for u in ordered_ids]
             phase_shop_ids = list(ordered_ids)
         else:
             phase_headline = "① 3 合奏叠层保血期（Lv4~7）"
-            phase_tip = "商店看到任意 1~2 张合奏卡后点「定合奏池」秒定位本局 5~6 张合奏卡并自动高亮商店！"
+            phase_tip = "看到任意 1~2 张合奏卡后点「定合奏池」，自动生成本局专属 6 级法系过渡与 8 级史密奇骨架！"
             early_raw = [u["id"] for u in (details.get("reference") or {}).get("early_units") or [] if isinstance(u, dict) and u.get("id")]
             low_cost = [u["id"] for u in (units or ()) if int(u.get("cost") or 5) <= 3]
             fallback_ids = list(dict.fromkeys([*early_raw, *low_cost]))[:6]
@@ -4096,39 +4238,44 @@ def build_sona_and_smeech_plan(
             phase_shop_ids = list(fallback_ids)
     elif active_phase == "smeech":
         if smeech_unlocked:
-            phase_headline = "② ✓ 史密奇已解锁！可直接进入「③ 9级过桥」"
-            phase_tip = "史密奇已解锁，现在优先保血存钱冲 10 级找娑娜。"
-            phase_roster = [_unit_tile(SMEECH_ID, is_star=True)]
+            phase_headline = "② ✓ 史密奇已解锁 · 可直接进入「③ 9级拼5费」"
+            phase_tip = "史密奇已解锁！9 级任意高质量 5 费稳血存钱冲 10，无需再纠结凑羁绊。"
+            phase_roster = []
+        elif snapshot_locked:
+            cnt = (smeech_live or {}).get("count", 0)
+            phase_headline = f"② 史密奇快照锁定（{cnt}/9 非单人 · 方案已固定）"
+            phase_tip = ((smeech_live or {}).get("summary") or "") + " | 8级稳血存钱拉9，勿D干四费！"
+            add_ids = list((smeech_live or {}).get("add_units") or [])
+            show_ids = list(dict.fromkeys([*add_ids, *snapshot_list]))[:9]
+            phase_roster = [_unit_tile(u, is_star=(u in add_ids)) for u in show_ids]
+            phase_shop_ids = list(dict.fromkeys(add_ids))
         else:
             cnt = (smeech_live or {}).get("count", 0)
-            phase_headline = f"② 解锁史密奇冲刺（当前 {cnt}/9 非单人羁绊）"
-            phase_tip = (smeech_live or {}).get("summary") or "上 9 后凑齐 9 个非单人羁绊解锁史密奇"
             add_ids = list((smeech_live or {}).get("add_units") or [])
-            show_ids = list(dict.fromkeys([*add_ids, *collab_list[:4], *[u for u in owned_set if u in champs_meta]]))[:8]
-            phase_roster = [_unit_tile(u, is_star=(u in add_ids)) for u in show_ids]
-            phase_shop_ids = list(dict.fromkeys([*add_ids, *collab_list[:3]]))
+            if lv8_plan and (cur_lv is None or cur_lv <= 8):
+                phase_headline = f"② 8级法系稳血 & 备战史密奇（当前 {cnt}/9 非单人）"
+                phase_tip = f"{lv8_plan['tip']}（点「📸拍快照 / ✎改棋子」锁定当前盘面防横跳）"
+                star_ids = {lv8_plan["carry_id"], lv8_plan["tank_id"], *lv8_plan.get("lv9_add_units", ())}
+                show_ids = list(dict.fromkeys([*lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))[:9]
+                phase_roster = [_unit_tile(u, is_star=(u in star_ids)) for u in show_ids]
+                phase_shop_ids = list(dict.fromkeys([*add_ids, *lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))
+            else:
+                phase_headline = f"② 解锁史密奇冲刺（当前 {cnt}/9 非单人羁绊）"
+                phase_tip = ((smeech_live or {}).get("summary") or "9级凑满 9 非单人解锁史密奇") + "（点「📸拍快照」固定方案）"
+                show_ids = list(dict.fromkeys([*add_ids, *((smeech_live or {}).get("snapshot_units") or []), *collab_list[:4]]))[:9]
+                phase_roster = [_unit_tile(u, is_star=(u in add_ids)) for u in show_ids]
+                phase_shop_ids = list(dict.fromkeys([*add_ids, *collab_list[:3]]))
     elif active_phase == "lv9":
-        phase_headline = "③ 刚上 9 稳血过桥期（存钱冲 10 级）"
-        phase_tip = (
-            "史密奇 + 二星前排 + 3/5 合奏核心先稳住血线，不 D 干，留钱上 10 级开完全体琴女！"
-            if smeech_unlocked
-            else "还没解史密奇？切到「② 史密奇」看一键凑 9 非单人补牌方案，解完即上场稳血！"
-        )
-        bridge_ids = []
-        if smeech_unlocked or SMEECH_ID in roster_ids:
-            bridge_ids.append(SMEECH_ID)
-        for u in collab_list[:4]:
-            if u not in bridge_ids:
-                bridge_ids.append(u)
-        for u in roster_ids:
-            if u == SONA_ID and SONA_ID not in owned_set:
-                continue
-            if u not in bridge_ids:
-                bridge_ids.append(u)
-            if len(bridge_ids) >= 9:
-                break
-        phase_roster = [_unit_tile(u, is_star=(u == SMEECH_ID)) for u in bridge_ids[:9]]
-        phase_shop_ids = list(bridge_ids[:9])
+        if smeech_unlocked:
+            phase_headline = "③ ✓ 史密奇已解锁 · 9 级任意拼 5 费冲 10"
+            phase_tip = "史密奇已解锁！9 级不用再纠结过渡羁绊，直接上高质量 5 费稳血存钱冲 10，下方为 10 级大成最终阵："
+            phase_roster = []
+            phase_shop_ids = []
+        else:
+            phase_headline = "③ 9级冲刺 · 解完史密奇即任意拼 5 费冲 10"
+            phase_tip = "还没解史密奇？切到「②8级&史密奇」拍快照 1 秒算补牌；已解锁直接点「✓已解史密奇」看 10 级大成！"
+            phase_roster = []
+            phase_shop_ids = []
     else:
         phase_headline = "④ 10 级琴女 17 终极完全体"
         phase_tip = "10 级大成：全员二星五费 + 娑娜拉满上限，底部商店全额高亮 10 级核心卡。"
@@ -4151,6 +4298,10 @@ def build_sona_and_smeech_plan(
         "collab_group_id": collab_group_id,
         "smeech_unlocked": smeech_unlocked,
         "smeech_count": (smeech_live or {}).get("count", 9 if smeech_unlocked else 0),
+        "snapshot_locked": snapshot_locked,
+        "snapshot_count": len(snapshot_list),
+        "lv6_plan": lv6_plan,
+        "lv8_plan": lv8_plan,
     }
     return sona_plan, smeech_live
 
@@ -4160,7 +4311,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                           library=None, age_seconds=0, force_list=False, direction_override=None,
                           prefs=None, last_auto_aug_round=None, pending_aug_pick=None,
                           collab_units=None, collab_group_id=None,
-                          sona_phase_override=None, smeech_highlight_units=None):
+                          sona_phase_override=None, smeech_highlight_units=None,
+                          smeech_snapshot_units=None, smeech_manual_unlocked=False):
     """Build complete UI-agnostic payload for AdviceOverlay + DetailPopup + ShopHighlight."""
     if not catalog:
         return None
@@ -4436,7 +4588,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             cand = rec_all["by_id"].get(tid)
             detail, role_gear, units, three_star_ids, sub_bottom, gear_hints, pacing = _build_comp_detail(
                 tid, details, entry, cand, scan, catalog, t_source, is_target=True, slams=None,
-                owned_augments=owned_augs,
+                owned_augments=owned_augs, collab_units=collab_units,
             )
             board_ids = _infer_board_ids(scan, preferred_ids={u["id"] for u in units if u.get("id")})
             stage_num_lk, _ = _parse_stage(stage_str)
@@ -4462,6 +4614,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 collab_units=collab_units,
                 collab_group_id=collab_group_id,
                 phase_override=sona_phase_override,
+                smeech_snapshot_units=smeech_snapshot_units,
+                smeech_manual_unlocked=smeech_manual_unlocked,
             )
             early_shop_ids = list(detail.get("early_shop_ids") or [])
             extra_priority_ids = list(three_star_ids)
@@ -4617,8 +4771,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                    unlock_line, idle_item_line,
                    craft_line, craft_caution_line, tempo_slam_line, carousel_line, reforge_line, missing_gear_line, roster_progress_line,
                    locked_emblem_line, locked_artifact_line, unlocked_sig,
-                   (sona_plan["active_phase"], sona_plan["headline"], sona_plan["tip"], tuple(u["id"] for u in sona_plan["phase_roster"])) if sona_plan else None,
-                   (smeech_live["count"], tuple(smeech_live["add_units"])) if smeech_live else None,
+                   (sona_plan["active_phase"], sona_plan["headline"], sona_plan["tip"], sona_plan.get("snapshot_locked"), sona_plan.get("snapshot_count"), sona_plan.get("smeech_unlocked"), tuple(u["id"] for u in sona_plan["phase_roster"])) if sona_plan else None,
+                   (smeech_live["count"], smeech_live.get("snapshot_locked"), tuple(smeech_live["add_units"])) if smeech_live else None,
                    eff_pacing, eff_tempo, owned_aug_line,
                    (worth_wait_state["cost"], worth_wait_state["unit_id"]) if worth_wait_state else None,
                    tuple((c["id"], len(c["switch_choices"])) for c in owned_augment_chips),
