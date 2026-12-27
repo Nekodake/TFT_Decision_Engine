@@ -80,7 +80,7 @@ def is_jcc_game_window(window: Window) -> bool:
     title_low = str(getattr(window, "title", "") or "").strip().casefold()
     if not title_low or any(marker in title_low for marker in _NON_GAME_TITLE_MARKERS):
         return False
-    if any(k in title_low for k in ("金铲铲之战", "金铲铲", "golden spatula")):
+    if any(k in title_low for k in ("金铲铲之战", "金铲铲", "jkchess", "golden spatula")):
         return True
     return cls in _JCC_WINDOW_CLASSES and ("铲" in title_low or "jk" in title_low or "spatula" in title_low)
 
@@ -111,7 +111,7 @@ def game_window_priority(window: Window, client_mode: str = "tft") -> tuple[int,
             rank = 2
         else:
             rank = 3
-        kw_rank = 0 if any(w in title_low for w in ("金铲铲", "spatula")) else 1
+        kw_rank = 0 if any(w in title_low for w in ("金铲铲", "jkchess", "spatula")) else 1
         return (rank, kw_rank, window.title)
 
     if tft_hit and cls in _GAME_WINDOW_CLASSES:

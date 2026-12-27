@@ -211,20 +211,26 @@ def normalized_box(rect, image):
     return [float(round(float(value)/size*1000, 2)) for value, size in zip(rect, [image.width, image.height, image.width, image.height])]
 
 
-def scan_inventory(image, icons):
+def scan_inventory(image, icons, client_mode="tft"):
     width, height = image.size
-    top, bottom, right = round(height*.20), round(height*.82), round(height*.06)
+    is_jcc = str(client_mode or "tft").strip().lower() == "jcc"
+    if is_jcc:
+        top, bottom, right = round(height * .165), round(height * .80), round(height * .080)
+        min_s, max_s = height * .024, height * .052
+    else:
+        top, bottom, right = round(height * .20), round(height * .82), round(height * .06)
+        min_s, max_s = height * .018, height * .05
     region = np.asarray(image.crop((0, top, right, bottom)).convert("RGB"))
     contours, _ = cv2.findContours(cv2.Canny(cv2.cvtColor(region, cv2.COLOR_RGB2GRAY), 30, 100), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     boxes = []
     for contour in contours:
         x, y, w, h = cv2.boundingRect(contour)
-        if height*.018 <= w <= height*.05 and height*.018 <= h <= height*.05 and .8 < w/h < 1.25:
-            boxes.append((x, y+top, x+w, y+top+h))
-    boxes.sort(key=lambda box: -(box[2]-box[0])*(box[3]-box[1]))
+        if min_s <= w <= max_s and min_s <= h <= max_s and .8 < w / h < 1.25:
+            boxes.append((x, y + top, x + w, y + top + h))
+    boxes.sort(key=lambda box: -(box[2] - box[0]) * (box[3] - box[1]))
     selected = []
     for box in boxes:
-        if any(abs((box[0]+box[2]-old[0]-old[2])/2) < height*.012 and abs((box[1]+box[3]-old[1]-old[3])/2) < height*.014 for old in selected):
+        if any(abs((box[0] + box[2] - old[0] - old[2]) / 2) < height * .012 and abs((box[1] + box[3] - old[1] - old[3]) / 2) < height * .014 for old in selected):
             continue
         selected.append(box)
     # Real left-rail item bench slots sit in a single vertical column; drop off-column arena floor squares.
@@ -235,8 +241,8 @@ def scan_inventory(image, icons):
     output = []
     for box in sorted(selected, key=lambda box: box[1]):
         x0, y0, x1, y1 = box
-        inset = max(2, round((x1-x0)*.2))
-        patch = region[y0-top+inset:y1-top-inset, x0+inset:x1-inset]
+        inset = max(2, round((x1 - x0) * .2))
+        patch = region[y0 - top + inset:y1 - top - inset, x0 + inset:x1 - inset]
         is_empty_slot = False
         if patch.size:
             p_mean = float(np.mean(patch))
@@ -253,8 +259,9 @@ def scan_inventory(image, icons):
             output.append({"status": "empty", "bbox": normalized_box(box, image)})
         else:
             output.append(icons.identify(image, normalized_box(box, image)))
-    return {"visible": len(selected) >= 3 or any(x["status"] == "matched" for x in output),
-            "complete": len(selected) == 10 and all(x["status"] in ("empty", "matched") for x in output),
+    min_vis = 1 if is_jcc else 3
+    return {"visible": len(selected) >= min_vis or any(x["status"] == "matched" for x in output),
+            "complete": (len(selected) == 10 or is_jcc) and all(x["status"] in ("empty", "matched") for x in output),
             "items": [x["id"] for x in output if x["status"] == "matched"], "evidence": output}
 
 

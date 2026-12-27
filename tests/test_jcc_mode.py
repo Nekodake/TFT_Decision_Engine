@@ -101,32 +101,49 @@ class TestJccMode(unittest.TestCase):
 
     def test_jcc_official_pc_window_detection_and_calibration_isolation(self):
         jcc_win = capture.Window(101, "金铲铲之战", 1920, 1080, "UnityWndClass")
+        wegame_jcc_win = capture.Window(104, "jkchess_hd", 2560, 1440, "UnityWndClass")
         tft_win = capture.Window(102, "League of Legends (TM) Client", 1920, 1080, "RiotWindowClass")
         chrome_win = capture.Window(103, "金铲铲之战 - 哔哩哔哩 - Google Chrome", 1920, 1080, "Chrome_WidgetWin_1")
 
         self.assertTrue(capture.is_jcc_game_window(jcc_win))
+        self.assertTrue(capture.is_jcc_game_window(wegame_jcc_win))
         self.assertFalse(capture.is_jcc_game_window(tft_win))
         self.assertFalse(capture.is_jcc_game_window(chrome_win))
         self.assertTrue(capture.is_likely_game_window(jcc_win, client_mode="jcc"))
+        self.assertTrue(capture.is_likely_game_window(wegame_jcc_win, client_mode="jcc"))
         self.assertFalse(capture.is_likely_game_window(tft_win, client_mode="jcc"))
         self.assertFalse(capture.is_likely_game_window(chrome_win, client_mode="any"))
 
         self.assertLess(
-            capture.game_window_priority(jcc_win, client_mode="jcc"),
+            capture.game_window_priority(wegame_jcc_win, client_mode="jcc"),
             capture.game_window_priority(tft_win, client_mode="jcc"),
         )
         self.assertLess(
             capture.game_window_priority(tft_win, client_mode="tft"),
-            capture.game_window_priority(jcc_win, client_mode="tft"),
+            capture.game_window_priority(wegame_jcc_win, client_mode="tft"),
         )
 
         # Calibration files & geometry profiles stay cleanly isolated per client
         self.assertNotEqual(calibration_path_for("tft"), calibration_path_for("jcc"))
-        self.assertIsNot(get_geometry("tft"), get_geometry("jcc"))
+        tft_geo = get_geometry("tft")
+        jcc_geo = get_geometry("jcc")
+        self.assertIsNot(tft_geo, jcc_geo)
+        self.assertNotAlmostEqual(tft_geo["shop_center_cx"], jcc_geo["shop_center_cx"], places=2)
+        self.assertNotAlmostEqual(tft_geo["trait_y0"], jcc_geo["trait_y0"], places=2)
         self.assertTrue(compute_preview_boxes(1920, 1080, client_mode="jcc"))
         sx, sy, sw, sh = shop_strip_rect(0, 0, 1920, 1080, client_mode="jcc")
         self.assertGreater(sw, 500)
         self.assertGreater(sh, 80)
+
+    def test_jcc_stage_dot_and_compact_ocr_parsing(self):
+        from tft_assistant.board_scanner import _parse_hud_number
+
+        self.assertEqual(_parse_hud_number("2·7", "stage", client_mode="jcc"), "2-7")
+        self.assertEqual(_parse_hud_number("3·2", "stage", client_mode="jcc"), "3-2")
+        self.assertEqual(_parse_hud_number("32", "stage", client_mode="jcc"), "3-2")
+        self.assertEqual(_parse_hud_number("13", "stage", client_mode="jcc"), "1-3")
+        # TFT mode remains strict on separator-less 2-digit numbers to avoid false triggers.
+        self.assertIsNone(_parse_hud_number("32", "stage", client_mode="tft"))
 
 
 if __name__ == "__main__":

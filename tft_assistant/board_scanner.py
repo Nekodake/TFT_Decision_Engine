@@ -183,11 +183,25 @@ def _trim_hud_text(bgr, gold=False):
     return _trim_title_crop(bgr)
 
 
-def _parse_hud_number(text, field):
+def _parse_hud_number(text, field, *, client_mode="tft"):
     value = parse_number(text, field)
-    if value is not None or field not in ("level", "gold"):
+    if value is not None:
         return value
     cleaned = re.sub(r"\s+", "", text or "")
+    if field == "stage":
+        # Golden Spatula PC renders stage separators as a small middle dot ('2·7', '3·2'),
+        # which OCR may read as '·'/'.' or omit completely ('32').
+        dot_norm = re.sub(r"[·•∙・.。,:：]", "-", cleaned)
+        value = parse_number(dot_norm, "stage")
+        if value is not None:
+            return value
+        if str(client_mode or "tft").strip().lower() == "jcc":
+            m2 = re.fullmatch(r"([1-8])([1-7])", cleaned)
+            if m2:
+                return f"{m2[1]}-{m2[2]}"
+        return None
+    if field not in ("level", "gold"):
+        return None
     if field == "level":
         # Handle partially clipped level + XP strings like "4级4/6" or "人6级"
         lvl_m = re.search(r"(?<!\d)(\d{1,2})[级級]", cleaned)
@@ -633,11 +647,66 @@ def _enhance_shop_label(bgr):
     return bgr
 
 
-def _find_player_hp_crops(image):
-    """Locate the player's own larger gold-chevron HP badge on the right sidebar (works in both Recap & Leaderboard)."""
+def _find_player_hp_crops(image, client_mode="tft"):
+    """Locate the player's own highlighted HP badge on the right sidebar (supports TFT & JCC PC)."""
     w, h = image.size
     if w < 640 or h < 400:
         return []
+    if str(client_mode or "tft").strip().lower() == "jcc":
+        # Golden Spatula PC right HP rail: 8 rows at y=0.165..0.640, x=w-0.180*h..w-0.072*h.
+        # The local player's row has a larger vertically-centered italic HP digit with NO username text below it
+        # and NO crossed-swords icon to its left. Use relative brightness so dimmed augment modals work too.
+        x0 = max(0, round(w - 0.178 * h))
+        x1 = min(w, round(w - 0.072 * h))
+        y0 = max(0, round(0.164 * h))
+        y1 = min(h, round(0.645 * h))
+        if x1 <= x0 + 16 or y1 <= y0 + 24:
+            return []
+        roi = np.asarray(image.crop((x0, y0, x1, y1)).convert("RGB"))
+        if roi.size == 0:
+            return []
+        rh, rw = roi.shape[:2]
+        # Skip combat damage recap panel (which has bright cyan/orange damage bars instead of HP leaderboard).
+        r_all, g_all, b_all = roi[:, :, 0].astype(np.float32), roi[:, :, 1].astype(np.float32), roi[:, :, 2].astype(np.float32)
+        if float(((b_all > 165) & (g_all > 135) & (r_all < 90)).mean()) > 0.015:
+            return []
+        if float(((r_all > 180) & (g_all > 65) & (g_all < 145) & (b_all < 65)).mean()) > 0.015:
+            return []
+        row_step = 0.0592 * h
+        row_h = max(24, round(0.0560 * h))
+        cands = []
+        for idx in range(8):
+            ry0 = round(idx * row_step)
+            ry1 = min(rh, ry0 + row_h)
+            if ry1 - ry0 < 18:
+                continue
+            row = roi[ry0:ry1, :]
+            gray = cv2.cvtColor(row, cv2.COLOR_RGB2GRAY).astype(np.float32)
+            bg_med = float(np.median(gray[:, int(rw * 0.10):int(rw * 0.90)]))
+            if bg_med > 95.0:
+                continue
+            bright = gray > max(95.0, bg_med + 42.0)
+            h_row = ry1 - ry0
+            # Own HP digits are centered vertically (0.20..0.72) on the right side (0.48..0.96),
+            # with NO username text in the bottom strip (0.72..0.94) and NO sword icon in the mid-left (0.20..0.46).
+            mid_hp = float(bright[int(h_row * 0.22):int(h_row * 0.72), int(rw * 0.48):int(rw * 0.96)].mean())
+            bot_name = float(bright[int(h_row * 0.70):int(h_row * 0.94), int(rw * 0.12):int(rw * 0.96)].mean())
+            left_ico = float(bright[int(h_row * 0.16):int(h_row * 0.56), int(rw * 0.18):int(rw * 0.44)].mean())
+            if mid_hp >= 0.06:
+                score = (mid_hp * 20.0) - (bot_name * 45.0) - (left_ico * 18.0)
+                cands.append((score, ry0, ry1))
+        if not cands:
+            return []
+        cands.sort(key=lambda t: -t[0])
+        out = []
+        for _, ry0, ry1 in cands[:1]:
+            h_row = ry1 - ry0
+            cy0 = max(0, ry0 + int(h_row * 0.10))
+            cy1 = min(rh, ry0 + int(h_row * 0.78))
+            patch = roi[cy0:cy1, int(rw * 0.46):int(rw * 0.98)]
+            if patch.size > 0 and patch.shape[0] >= 8 and patch.shape[1] >= 8:
+                out.append(cv2.cvtColor(patch, cv2.COLOR_RGB2BGR))
+        return out
     x0 = max(0, round(w - 0.152 * h))
     x1 = min(w, round(w - 0.082 * h))
     y0 = max(0, round(0.155 * h))
@@ -742,11 +811,12 @@ def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft"):
         crops[f"shop_{i+1}"] = enhanced if enhanced.size else label
 
     # The left rail scales with client height. Inactive grey traits start further left (~0.090*h/w)
-    # than active traits because they lack a count box, so start label at 0.090*h/w to capture full
+    # than active traits because they lack a count box, so start label at trait_x0_h*h/w to capture full
     # inactive names, while dedicated full-height tcnt_i captures authoritative active counts (e.g. '3', '9').
+    tdy0, tdy1 = g.get("trait_label_dy", (-0.0155, 0.0065))
     for i in range(10):
         y = g["trait_y0"] + g["trait_step_y"] * i
-        label = crop(g["trait_x0_h"]*h/w + trait_dx, y-.0155, g["trait_x1_h"]*h/w + trait_dx, y+.0065)
+        label = crop(g["trait_x0_h"]*h/w + trait_dx, y + tdy0, g["trait_x1_h"]*h/w + trait_dx, y + tdy1)
         if np.mean(label.min(axis=2) > 90) >= .020:
             crops[f"trait_{i}"] = label
             cnt_box = crop(g["trait_cnt_x0_h"]*h/w + trait_dx, y-.0145, g["trait_cnt_x1_h"]*h/w + trait_dx, y+.0155)
@@ -773,14 +843,14 @@ def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft"):
             if _has_bright_text(p_lo):
                 crops[f"{field}_l"] = _extract_title_line(p_lo)
     # Right-sidebar player HP chevron badge (0-2 tiny crops, ~0.5ms inside the single batch)
-    for hp_i, hp_bgr in enumerate(_find_player_hp_crops(image)):
+    for hp_i, hp_bgr in enumerate(_find_player_hp_crops(image, client_mode=client_mode)):
         crops[f"hp_{hp_i}"] = hp_bgr
     return crops
 
 
-def _timed(fn, *args):
+def _timed(fn, *args, **kwargs):
     start = perf_counter()
-    result = fn(*args)
+    result = fn(*args, **kwargs)
     return result, round((perf_counter() - start) * 1000, 1)
 
 
@@ -884,21 +954,21 @@ class FastBoardScanner:
                 if cand_rank > prev_rank:
                     raw_choices[slot] = cand
             elif field == "stage_alt" and text and score >= 0.85:
-                stage_alt_val = _parse_hud_number(text, "stage")
+                stage_alt_val = _parse_hud_number(text, "stage", client_mode=self.client_mode)
             elif field == "stage_s1" and text and score >= 0.78:
-                stage_s1_val = _parse_hud_number(text, "stage")
+                stage_s1_val = _parse_hud_number(text, "stage", client_mode=self.client_mode)
             elif field == "level_alt" and text:
                 has_lv_ctx = any(k in text.lower() for k in ("级", "級", "/", "lv"))
                 if (has_lv_ctx and score >= 0.75) or (not has_lv_ctx and score >= 0.90):
-                    level_alt_val = _parse_hud_number(text, "level")
+                    level_alt_val = _parse_hud_number(text, "level", client_mode=self.client_mode)
             elif field in ("level", "gold") and text and score >= .78:
-                values[field] = _parse_hud_number(text, field)
+                values[field] = _parse_hud_number(text, field, client_mode=self.client_mode)
             elif field.startswith("shop_") and text and score >= .58:
                 resolved_u = _resolve_shop_champion(text, self.catalog)
                 if resolved_u and (score >= .72 or len(resolved_u) > 0):
                     shop[int(field[-1])-1] = resolved_u
-            elif field == "stage" and text and score >= .88:
-                values[field] = _parse_hud_number(text, field)
+            elif field == "stage" and text and score >= .80:
+                values[field] = _parse_hud_number(text, field, client_mode=self.client_mode)
         for row_idx, t_text, t_score in trait_raw_rows:
             trait = _parse_trait(t_text, t_score, self.catalog, count_hint=trait_cnt_hints.get(row_idx))
             if trait:
@@ -926,6 +996,11 @@ class FastBoardScanner:
         augment_choices = [raw_choices.get(i, {}).get("id") or "" for i in (1, 2, 3)] if len(set(matched_choices)) >= 2 else []
         augment_readings = [raw_choices.get(i, {"slot": i, "raw": "", "confidence": 0.0, "id": None, "name": None})
                             for i in (1, 2, 3)] if augment_choices else []
+        # When an augment modal hides the bottom shop bar, bare digits from background graphics should not overwrite level.
+        if augment_choices and values["gold"] is None and not any(shop):
+            lv_raw = str((hud_raw.get("level") or {}).get("text") or "").strip().lower()
+            if lv_raw and not any(k in lv_raw for k in ("级", "級", "lv")):
+                values["level"] = None
         aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
                    for k, v in raw_choices.items() if v.get("raw")}
         cal_u = calibration if calibration is not None else load_calibration(client_mode=self.client_mode)
@@ -1017,6 +1092,11 @@ class FastBoardScanner:
         augment_choices = [raw_choices.get(i, {}).get("id") or "" for i in (1, 2, 3)] if len(set(matched_choices)) >= 2 else []
         augment_readings = [raw_choices.get(i, {"slot": i, "raw": "", "confidence": 0.0, "id": None, "name": None})
                             for i in (1, 2, 3)] if augment_choices else []
+        # When an augment modal hides the bottom shop bar, bare digits from background graphics should not overwrite level.
+        if augment_choices and values["gold"] is None and not any(shop):
+            lv_raw = str((hud_raw.get("level") or {}).get("text") or "").strip().lower()
+            if lv_raw and not any(k in lv_raw for k in ("级", "級", "lv")):
+                values["level"] = None
         aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
                    for k, v in raw_choices.items() if v.get("raw")}
         return {
@@ -1102,7 +1182,8 @@ class FastBoardScanner:
         cal = calibration if calibration is not None else load_calibration(client_mode=self.client_mode)
         g = get_geometry(self.client_mode)
         shop_dy = cal["shop_dy"]
-        rel_box = (0.18, max(0.0, g["shop_name_y0"] - 0.008 + shop_dy), 0.82, min(1.0, g["shop_name_y1"] + 0.004 + shop_dy))
+        x1_rel = 0.86 if self.client_mode == "jcc" else 0.82
+        rel_box = (0.18, max(0.0, g["shop_name_y0"] - 0.008 + shop_dy), x1_rel, min(1.0, g["shop_name_y1"] + 0.004 + shop_dy))
         w, h = image.size
         crop_box = (round(rel_box[0] * w), round(rel_box[1] * h), round(rel_box[2] * w), round(rel_box[3] * h))
         return self.scan_shop_strip(image.crop(crop_box), (w, h), rel_box, calibration=cal)
@@ -1116,9 +1197,9 @@ class FastBoardScanner:
         image.load()
         timings = {"load_ms": round((perf_counter() - start) * 1000, 1)}
         with ThreadPoolExecutor(max_workers=3) as workers:
-            inventory_job = workers.submit(_timed, scan_inventory, image, self.icons)
+            inventory_job = workers.submit(_timed, scan_inventory, image, self.icons, self.client_mode)
             slots_job = workers.submit(_timed, scan_unit_slots, image, self.icons)
-            recap_job = workers.submit(_timed, self.recap.read, image)
+            recap_job = workers.submit(_timed, self.recap.read, image, client_mode=self.client_mode)
             result, timings["ocr_ms"] = _timed(self._read_text, image, calibration, scan_augments)
             inventory, timings["inventory_ms"] = inventory_job.result()
             slots, timings["slots_ms"] = slots_job.result()

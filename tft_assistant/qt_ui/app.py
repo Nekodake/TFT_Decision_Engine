@@ -3327,7 +3327,10 @@ class QtApp(QMainWindow):
         cal = self._effective_calibration()
         shop_dy = cal["shop_dy"]
         # Capture lower card artwork + bottom name bar so buying/rolling even 1 card triggers an immediate diff.
-        rel_box = (0.18, max(0.0, 0.875 + shop_dy), 0.82, min(1.0, 0.998 + shop_dy))
+        if self.game_client == "jcc":
+            rel_box = (0.18, max(0.0, 0.850 + shop_dy), 0.86, min(1.0, 0.998 + shop_dy))
+        else:
+            rel_box = (0.18, max(0.0, 0.875 + shop_dy), 0.82, min(1.0, 0.998 + shop_dy))
         try:
             strip_img, client_size = capture.capture_subrect(win_obj, rel_box)
         except Exception:

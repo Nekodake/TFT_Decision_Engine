@@ -84,20 +84,68 @@ def _portrait_crops(image, box):
     return crops
 
 
-def portrait_rows(image):
+def _jcc_portrait_rows(image):
+    """Detect fixed-grid champion portrait rows in Golden Spatula PC's right combat damage panel."""
+    width, height = image.size
+    img_rgb = np.asarray(image.convert("RGB"))
+    # Damage recap panel sits at x=[w-0.195*h .. w-0.025*h], y=[0.175*h .. 0.62*h].
+    px0 = max(0, round(width - 0.195 * height))
+    px1 = min(width, round(width - 0.025 * height))
+    py0 = round(0.195 * height)
+    py1 = round(0.455 * height)
+    if px1 <= px0 + 30 or py1 <= py0 + 40:
+        return [], "统计区域尺寸不足"
+    panel = img_rgb[py0:py1, px0:px1]
+    r, g, b = panel[:, :, 0].astype(np.float32), panel[:, :, 1].astype(np.float32), panel[:, :, 2].astype(np.float32)
+    # Require the dark panel backdrop AND at least one cyan (magic) / orange (physical) / white (true) damage bar.
+    dark_frac = float(((r < 75) & (g < 80) & (b < 95)).mean())
+    bar_frac = float((((b > 165) & (g > 135) & (r < 95)) | ((r > 180) & (g > 60) & (g < 145) & (b < 65))).mean())
+    if dark_frac < 0.32 or bar_frac < 0.008:
+        return [], "尚未确认输出统计面板已展开"
+
+    x0 = max(0, round(width - 0.185 * height))
+    size = max(20, round(0.0430 * height))
+    bar_x0 = min(width - 4, x0 + size + 4)
+    bar_x1 = min(width, round(width - 0.032 * height))
+    boxes = []
+    for i in range(8):
+        y0 = round((0.201 + i * 0.0508) * height)
+        if y0 + size > round(0.625 * height) or y0 + size >= height:
+            break
+        bar_patch = img_rgb[y0 + int(size * 0.45):y0 + int(size * 0.92), bar_x0:bar_x1]
+        if not bar_patch.size:
+            break
+        br, bg, bb = bar_patch[:, :, 0].astype(np.float32), bar_patch[:, :, 1].astype(np.float32), bar_patch[:, :, 2].astype(np.float32)
+        has_bar = float((((bb > 160) & (bg > 130) & (br < 95)) | ((br > 175) & (bg > 55) & (bg < 145) & (bb < 65)) | ((br > 200) & (bg > 200) & (bb > 200))).mean()) >= 0.025
+        slot_patch = img_rgb[y0:y0 + size, x0:min(width, x0 + size)]
+        has_icon = bool(slot_patch.size and float(slot_patch.std()) >= 26.0 and float(slot_patch.max()) >= 115)
+        if has_bar and has_icon:
+            boxes.append([x0, y0, size, size])
+        elif boxes:
+            # Rows are tightly packed from top to bottom with zero empty gaps.
+            break
+    if not boxes:
+        return [], "没有发现输出统计头像；请展开我方输出统计"
+    return boxes, None
+
+
+def portrait_rows(image, client_mode="tft"):
     """Find square portrait frames in the right recap column, excluding the shop."""
     width, height = image.size
     if width / height < 1.4:
         return [], "当前窗口比例不在已支持的PC横屏范围"
+    if str(client_mode or "tft").strip().lower() == "jcc":
+        return _jcc_portrait_rows(image)
     left, top = max(0, round(width - height * .20)), round(height * .28)
     right, bottom = round(width - height * .08), round(height * .84)
+    min_w, max_w, min_h, max_h = .020 * height, .042 * height, .019 * height, .042 * height
     region = np.asarray(image.crop((left, top, right, bottom)).convert("RGB"))
     gray = cv2.cvtColor(region, cv2.COLOR_RGB2GRAY)
     contours, _ = cv2.findContours(cv2.Canny(gray, 40, 110), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     candidates = []
     for contour in contours:
         x, y, w, h = cv2.boundingRect(contour)
-        if .020 * height <= w <= .042 * height and .019 * height <= h <= .042 * height and .82 <= w / h <= 1.22:
+        if min_w <= w <= max_w and min_h <= h <= max_h and .82 <= w / h <= 1.22:
             candidates.append([x + left, y + top, w, h])
     candidates.sort(key=lambda b: -b[2] * b[3])
     boxes = []
@@ -234,9 +282,9 @@ class RecapRecognizer:
                 "alternatives": [{"name": self.templates[i]["name"], "score": round(float(scores[offsets[i], i]), 4)}
                                  for i in ranked]}
 
-    def read(self, image, *, side="unknown", observed_at=None):
+    def read(self, image, *, side="unknown", observed_at=None, client_mode="tft"):
         started = time.perf_counter()
-        boxes, error = portrait_rows(image)
+        boxes, error = portrait_rows(image, client_mode=client_mode)
         rows = [self.match(image, box) for box in boxes]
         from .visual_attributes import read_recap_stars
         for row in rows:
