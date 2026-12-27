@@ -1047,16 +1047,17 @@ class FastBoardScanner:
         return {field: {"text": text or "", "confidence": float(score or 0)}
                 for field, text, score in zip(fields, batch.txts, batch.scores)}
 
-    def scan_augment_choices_only(self, image, calibration=None):
+    def scan_augment_choices_only(self, image, calibration=None, client_mode=None):
         """Ultra-fast (~50ms) augment-modal-only OCR for live reroll & modal-close tracking."""
         started = perf_counter()
         if image.mode != "RGB":
             image = image.convert("RGB")
         w, h = image.size
-        cal = calibration if calibration is not None else load_calibration()
+        mode = client_mode or self.client_mode
+        cal = calibration if calibration is not None else load_calibration(client_mode=mode)
         aug_dy = cal["aug_dy"]
         aug_regions = load_augment_regions(image.size)
-        aug_centers = (-0.385, 0.0, 0.385)
+        aug_centers = (-0.370, 0.0, 0.370) if mode == "jcc" else (-0.385, 0.0, 0.385)
 
         def crop(x0, y0, x1, y1):
             rect = max(0, round(x0 * w)), max(0, round(y0 * h)), min(w, round(x1 * w)), min(h, round(y1 * h))
@@ -1069,6 +1070,15 @@ class FastBoardScanner:
 
         crops = {}
         for idx, field in enumerate(("choice_1", "choice_2", "choice_3")):
+            if mode == "jcc":
+                cx = aug_centers[idx]
+                p_jcc = hcrop(cx - 0.140, 0.422 + aug_dy, cx + 0.140, 0.478 + aug_dy)
+                if _has_bright_text(p_jcc):
+                    crops[field] = _extract_title_line(p_jcc)
+                p_jcc2 = hcrop(cx - 0.150, 0.402 + aug_dy, cx + 0.150, 0.495 + aug_dy)
+                if _has_bright_text(p_jcc2):
+                    crops[f"{field}_u"] = _extract_title_line(p_jcc2)
+                continue
             rx, ry, rw, rh = aug_regions[field]
             patch = crop(rx, ry + aug_dy, rx + rw, ry + rh + aug_dy)
             if _has_bright_text(patch):
@@ -1106,11 +1116,6 @@ class FastBoardScanner:
         augment_choices = [raw_choices.get(i, {}).get("id") or "" for i in (1, 2, 3)] if len(set(matched_choices)) >= 2 else []
         augment_readings = [raw_choices.get(i, {"slot": i, "raw": "", "confidence": 0.0, "id": None, "name": None})
                             for i in (1, 2, 3)] if augment_choices else []
-        # When an augment modal hides the bottom shop bar, bare digits from background graphics should not overwrite level.
-        if augment_choices and values["gold"] is None and not any(shop):
-            lv_raw = str((hud_raw.get("level") or {}).get("text") or "").strip().lower()
-            if lv_raw and not any(k in lv_raw for k in ("级", "級", "lv")):
-                values["level"] = None
         aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
                    for k, v in raw_choices.items() if v.get("raw")}
         return {

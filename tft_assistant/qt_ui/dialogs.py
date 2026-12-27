@@ -194,12 +194,20 @@ class QtCompDetailDialog(QDialog):
 class QtQuickAddAugmentDialog(QDialog):
     """Lightweight searchable picker to manually add a missing owned augment from the overlay."""
 
-    def __init__(self, catalog, *, owned_ids=None, on_pick=None, parent=None):
+    def __init__(self, catalog, *, owned_ids=None, on_pick=None, floating=False, parent=None):
         super().__init__(parent)
         self.catalog = catalog
         self.owned_ids = set(owned_ids or ())
         self.on_pick = on_pick
         self.selected_id = None
+        self._floating = bool(floating)
+        if self._floating:
+            self.setWindowFlags(
+                Qt.WindowType.Dialog
+                | Qt.WindowType.WindowStaysOnTopHint
+            )
+            self.setWindowModality(Qt.WindowModality.NonModal)
+            self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self.setWindowTitle("补录已选海克斯")
         self.resize(420, 480)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
@@ -216,6 +224,7 @@ class QtQuickAddAugmentDialog(QDialog):
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("例如：掷骰、摇钱树、DD街区、珠光莲花…")
         self.search_input.textChanged.connect(self._refresh)
+        self.search_input.returnPressed.connect(lambda: self._accept_item(self.list_widget.currentItem()))
         lay.addWidget(self.search_input)
 
         self.list_widget = QListWidget()

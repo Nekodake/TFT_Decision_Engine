@@ -95,6 +95,28 @@ _JCC_ITEM_ALIASES: dict[str, str] = {
 }
 
 
+_JCC_HERO_AUGMENT_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("他是电", "凯南强化", "凯南专属"), "DA_Kennen19_HeroAugment"),
+    (("提伯斯", "安妮专属", "安妮强化"), "DA_Annie19_HeroAugment"),
+    (("狂斧渐强音", "奥拉夫强化", "奥拉夫专属"), "DA_Olaf19_HeroAugment"),
+    (("救生员", "雷克顿强化", "雷克顿专属"), "DA_Renekton19_HeroAugment"),
+    (("爆梗重拳", "瑟提强化", "瑟提专属"), "DA_Sett19_HeroAugment"),
+    (("齿痕", "伊莉丝强化", "伊莉丝专属"), "DA_Elise19_HeroAugment"),
+    (("我又蹦又唱", "莉莉娅强化", "莉莉娅专属"), "DA_Lillia19_HeroAugment"),
+)
+
+
+def _infer_jcc_required_augments(comp_name: str, catalog: Catalog) -> list[str]:
+    text = str(comp_name or "").strip()
+    if not text:
+        return []
+    aug_entities = catalog.entities.get("augments") or {}
+    for keywords, aug_id in _JCC_HERO_AUGMENT_RULES:
+        if any(kw in text for kw in keywords) and aug_id in aug_entities:
+            return [aug_id]
+    return []
+
+
 def jcc_mirror_urls(season: int) -> tuple[str, ...]:
     """Return China-accessible multi-CDN mirror URLs for JCC gzipped rankings snapshots."""
     tag = f"rankings-jcc-s{int(season)}"
@@ -374,8 +396,9 @@ def fetch_dataj_snapshot(
         else:
             unresolved_items.append(ename)
 
-    # 2. Build heroId -> resolved_id + per-hero unit_items (MetaTFT-compatible structure!)
+    # 2. Build heroId -> resolved_id + per-hero unit_items + official JCC portrait URLs
     hero_id_to_tde: dict[str, str] = {}
+    hero_portraits: dict[str, str] = {}
     unit_items_units: dict[str, dict] = {}
     unresolved_heroes: list[str] = []
     for row in hero_rows:
@@ -389,6 +412,9 @@ def fetch_dataj_snapshot(
         if tid:
             if hid_raw:
                 hero_id_to_tde[hid_raw] = tid
+            pic = str(row.get("picture") or "").strip()
+            if pic.startswith(("https://", "http://")) and tid not in hero_portraits:
+                hero_portraits[tid] = pic
             rec_items = []
             for eq in row.get("recommendedEquips") or []:
                 if not isinstance(eq, dict):
@@ -593,6 +619,7 @@ def fetch_dataj_snapshot(
             except Exception:
                 places = []
 
+        req_augs = _infer_jcc_required_augments(name, base_catalog)
         comp_entry = {
             "id": f"jcc_{cid}",
             "comp_id": cid,
@@ -606,6 +633,7 @@ def fetch_dataj_snapshot(
             "position_units": position_units,
             "game_code": game_code,
             "recommended_augments": rec_aug_names,
+            "required_augments": req_augs,
             "augments_tip": augments_tip,
             "count": count,
             "min_samples": 100,
@@ -656,6 +684,7 @@ def fetch_dataj_snapshot(
         "equips_unresolved": sorted(set(unresolved_items))[:20],
         "heroes_resolved": len(hero_id_to_tde),
         "heroes_unresolved": sorted(set(unresolved_heroes))[:20],
+        "hero_portraits_count": len(hero_portraits),
         "augments_resolved": len(flat_tiers),
         "augments_unresolved_count": len(set(unresolved_augments)),
         "guides_total": len((guides_payload or {}).get("comps") or []),
@@ -680,6 +709,7 @@ def fetch_dataj_snapshot(
         "source_url": f"{DATAJ_BASE}/comp",
         "comps": normalized_comps,
         "guides": guides_payload,
+        "hero_portraits": hero_portraits,
         "augment_tiers": augment_tiers,
         "tiers": flat_tiers,
         "items_stats": items_stats,
@@ -1141,7 +1171,7 @@ def fetch_datatft_jcc_guides(
             "flex_units": [],
             "carousel_priority": [],
             "recommended_augments": rec_augs,
-            "required_augments": [],
+            "required_augments": _infer_jcc_required_augments(title, base_catalog),
             "required_items": [],
             "requirements_unknown": False,
         })
@@ -1179,6 +1209,19 @@ def apply_jcc_snapshot(base_catalog: Catalog, jcc_snapshot: dict) -> Catalog:
         pack.pop("academy", None)
     pack["jcc_augment_tiers"] = deepcopy(jcc_snapshot.get("augment_tiers") or {})
     pack["jcc_items_stats"] = deepcopy(jcc_snapshot.get("items_stats") or {})
+    pack["jcc_hero_portraits"] = deepcopy(jcc_snapshot.get("hero_portraits") or {})
+    # Backfill Hero Augment gates even when loading an older cached snapshot
+    for comp in pack["comps"]:
+        if isinstance(comp, dict) and not comp.get("required_augments"):
+            req = _infer_jcc_required_augments(comp.get("name", ""), base_catalog)
+            if req:
+                comp["required_augments"] = req
+    if isinstance(pack.get("academy"), dict):
+        for comp in pack["academy"].get("comps") or []:
+            if isinstance(comp, dict) and not comp.get("required_augments"):
+                req = _infer_jcc_required_augments(comp.get("name", ""), base_catalog)
+                if req:
+                    comp["required_augments"] = req
     if isinstance(jcc_snapshot.get("tiers"), dict) and jcc_snapshot["tiers"]:
         pack["tiers"] = deepcopy(jcc_snapshot["tiers"])
     pack.pop("_raw_tier_index", None)

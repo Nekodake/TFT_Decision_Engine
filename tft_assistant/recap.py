@@ -12,7 +12,7 @@ from PIL import Image
 from . import diagnostics as debug
 from .data import DATA, atomic_json
 from .models import now
-from .unit_identity import reference_directory
+from .unit_identity import jcc_reference_directory, reference_directory
 
 
 def special_directory(catalog, root=DATA / "assets" / "recap-special"):
@@ -55,12 +55,32 @@ def _portrait_features(patches):
     return full, tiles
 
 
-def _portrait_crops(image, box):
+def _portrait_crops(image, box, *, client_mode="tft"):
     """Contours can trace either the portrait itself or its slightly off-center frame."""
     x, y, width, height = box
     if min(width, height) < 8:
         return []
     patch = np.asarray(image.crop((x, y, x + width, y + height)).convert("RGB"))
+    if str(client_mode or "tft").strip().lower() == "jcc":
+        side = min(width, height)
+        step = max(1, round(side / 30))
+        variants = [
+            (0, 0, side),
+            (0, 0, round(side * 0.92)),
+            (0, 0, round(side * 0.85)),
+            (0, 0, round(side * 0.78)),
+            (0, -step, round(side * 0.88)),
+            (0, -2 * step, round(side * 0.84)),
+            (-step, 0, round(side * 0.88)),
+            (step, 0, round(side * 0.88)),
+            (0, step, round(side * 0.88)),
+        ]
+        crops = []
+        for dx, dy, size in dict.fromkeys(variants):
+            left, top = (width - size) // 2 + dx, (height - size) // 2 + dy
+            if size >= 8 and 0 <= left <= width - size and 0 <= top <= height - size:
+                crops.append(_resize_portrait(patch[top:top + size, left:left + size]))
+        return crops
     inner = min(width, height, round(image.height * .026))
     step = max(1, round(inner / 36))
     variants = [
@@ -103,22 +123,22 @@ def _jcc_portrait_rows(image):
     if dark_frac < 0.32 or bar_frac < 0.008:
         return [], "尚未确认输出统计面板已展开"
 
-    x0 = max(0, round(width - 0.185 * height))
-    size = max(20, round(0.0430 * height))
+    x0 = max(0, round(width - 0.1765 * height))
+    size = max(18, round(0.0385 * height))
     bar_x0 = min(width - 4, x0 + size + 4)
     bar_x1 = min(width, round(width - 0.032 * height))
     boxes = []
-    for i in range(8):
-        y0 = round((0.201 + i * 0.0508) * height)
-        if y0 + size > round(0.625 * height) or y0 + size >= height:
+    for i in range(10):
+        y0 = round((0.207 + i * 0.0508) * height)
+        if y0 + size > round(0.640 * height) or y0 + size >= height:
             break
-        bar_patch = img_rgb[y0 + int(size * 0.45):y0 + int(size * 0.92), bar_x0:bar_x1]
+        bar_patch = img_rgb[y0 + int(size * 0.45):y0 + int(size * 0.95), bar_x0:bar_x1]
         if not bar_patch.size:
             break
         br, bg, bb = bar_patch[:, :, 0].astype(np.float32), bar_patch[:, :, 1].astype(np.float32), bar_patch[:, :, 2].astype(np.float32)
-        has_bar = float((((bb > 160) & (bg > 130) & (br < 95)) | ((br > 175) & (bg > 55) & (bg < 145) & (bb < 65)) | ((br > 200) & (bg > 200) & (bb > 200))).mean()) >= 0.025
+        has_bar = float((((bb > 160) & (bg > 130) & (br < 95)) | ((br > 175) & (bg > 55) & (bg < 145) & (bb < 65)) | ((br > 200) & (bg > 200) & (bb > 200))).mean()) >= 0.020
         slot_patch = img_rgb[y0:y0 + size, x0:min(width, x0 + size)]
-        has_icon = bool(slot_patch.size and float(slot_patch.std()) >= 26.0 and float(slot_patch.max()) >= 115)
+        has_icon = bool(slot_patch.size and float(slot_patch.std()) >= 24.0 and float(slot_patch.max()) >= 110)
         if has_bar and has_icon:
             boxes.append([x0, y0, size, size])
         elif boxes:
@@ -223,10 +243,19 @@ def portrait_rows(image, client_mode="tft"):
 class RecapRecognizer:
     def __init__(self, catalog, portrait_root=DATA / "assets" / "champions", special_root=DATA / "assets" / "recap-special"):
         self.catalog = catalog
+        self.client_mode = str((getattr(catalog, "pack", None) or {}).get("client_mode") or "tft").strip().lower()
         self.templates = []
-        folder = reference_directory(catalog, portrait_root)
+        folder = (
+            jcc_reference_directory(catalog)
+            if self.client_mode == "jcc" and portrait_root == DATA / "assets" / "champions"
+            else reference_directory(catalog, portrait_root)
+        )
+        fallback_folder = reference_directory(catalog, portrait_root) if folder != reference_directory(catalog, portrait_root) else None
         for identifier, entry in catalog.entities["champions"].items():
-            path = folder / (hashlib.sha256(identifier.encode()).hexdigest()[:20] + ".png")
+            fname = hashlib.sha256(identifier.encode()).hexdigest()[:20] + ".png"
+            path = folder / fname
+            if not path.exists() and fallback_folder is not None:
+                path = fallback_folder / fname
             self._load(identifier, entry["name"], "champion", path)
         folder = special_directory(catalog, special_root)
         try:
@@ -252,8 +281,9 @@ class RecapRecognizer:
         except (OSError, ValueError):
             pass
 
-    def match(self, image, box):
-        crops = _portrait_crops(image, box)
+    def match(self, image, box, *, client_mode=None):
+        mode = self.client_mode if client_mode is None else str(client_mode).strip().lower()
+        crops = _portrait_crops(image, box, client_mode=mode)
         if not self.templates or not crops:
             return {"bbox": box, "status": "unconfirmed", "reason": "当前赛季头像缓存未就绪"}
         full, tiles = _portrait_features(crops)
@@ -275,6 +305,7 @@ class RecapRecognizer:
             (margin >= .12 and (best["score"] >= .78 or (best["score"] >= .40 and best["robust"] >= .88)))
             or (margin >= .20 and best["score"] >= .64 and best["robust"] >= .76)
             or (margin >= .24 and best["score"] >= .54 and best["robust"] >= .66)
+            or (mode == "jcc" and margin >= .14 and best["score"] >= .62 and best["robust"] >= .70)
         )
         return {**best, "bbox": box, "margin": margin,
                 "status": "matched" if accepted else "unconfirmed", "method": "local_portrait_template",
@@ -282,10 +313,11 @@ class RecapRecognizer:
                 "alternatives": [{"name": self.templates[i]["name"], "score": round(float(scores[offsets[i], i]), 4)}
                                  for i in ranked]}
 
-    def read(self, image, *, side="unknown", observed_at=None, client_mode="tft"):
+    def read(self, image, *, side="unknown", observed_at=None, client_mode=None):
         started = time.perf_counter()
-        boxes, error = portrait_rows(image, client_mode=client_mode)
-        rows = [self.match(image, box) for box in boxes]
+        mode = self.client_mode if client_mode is None else str(client_mode).strip().lower()
+        boxes, error = portrait_rows(image, client_mode=mode)
+        rows = [self.match(image, box, client_mode=mode) for box in boxes]
         from .visual_attributes import read_recap_stars
         for row in rows:
             stars = read_recap_stars(image, row["bbox"]) if row.get("status") == "matched" else None

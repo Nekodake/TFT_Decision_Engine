@@ -1130,14 +1130,22 @@ def augment_search(catalog, query="", stage=None, target=None, limit=120, *,
 
 
 def hero_augment_unlock(catalog, augment_id):
-    """Return the X-tier conditional comp unlocked by this augment, if any."""
+    """Return the conditional Hero Augment comp unlocked by this augment, if any."""
     if not augment_id:
         return None
     for guide in reference(catalog).get("comps", []):
-        if guide.get("tier") == "X" and augment_id in guide.get("required_augments", []):
+        if augment_id in guide.get("required_augments", []) and (
+            guide.get("tier") == "X" or (catalog.pack or {}).get("client_mode") == "jcc"
+        ):
             primary = guide["builds"][0].get("unit") if guide.get("builds") else None
             return {"id": str(guide["id"]), "name": translate_academy_name(guide, catalog, primary),
-                    "unit": catalog.name(primary) if primary else "", "tier": "X"}
+                    "unit": catalog.name(primary) if primary else "", "tier": guide.get("tier") or "X"}
+    if (catalog.pack or {}).get("client_mode") == "jcc":
+        for comp in (catalog.pack or {}).get("comps") or []:
+            if augment_id in comp.get("required_augments", []):
+                primary = comp["builds"][0].get("unit") if comp.get("builds") else None
+                return {"id": str(comp["id"]), "name": comp.get("name") or "",
+                        "unit": catalog.name(primary) if primary else "", "tier": comp.get("tier") or "X"}
     return None
 
 

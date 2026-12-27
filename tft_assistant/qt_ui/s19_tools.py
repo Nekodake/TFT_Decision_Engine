@@ -134,6 +134,8 @@ class QtS19ToolsDialog(QDialog):
         get_live_board=None,
         get_collab_state=None,
         on_set_collab_highlight=None,
+        on_activate_sona_plan=None,
+        on_set_smeech_highlight=None,
         on_copy_code=None,
         get_target_comp=None,
         on_lock_comp=None,
@@ -149,6 +151,8 @@ class QtS19ToolsDialog(QDialog):
         self.get_live_board = get_live_board
         self.get_collab_state = get_collab_state
         self.on_set_collab_highlight = on_set_collab_highlight
+        self.on_activate_sona_plan = on_activate_sona_plan
+        self.on_set_smeech_highlight = on_set_smeech_highlight
         self.on_copy_code = on_copy_code
         self.get_target_comp = get_target_comp
         self.on_lock_comp = on_lock_comp
@@ -691,6 +695,15 @@ class QtS19ToolsDialog(QDialog):
                 head.addWidget(pill_badge(f"凑齐 {sol['total_non_unique']}/9", color=FG_HEX, bg="rgba(255,255,255,0.08)", border="rgba(255,255,255,0.18)"))
                 head.addStretch(1)
 
+                if self.on_set_smeech_highlight and sol.get("add_units"):
+                    hbtn = QPushButton("商店高亮补牌")
+                    hbtn.setProperty("variant", "gold")
+                    hbtn.setToolTip("将本方案需要临时补上的棋子同步到游戏内商店高亮框")
+                    hbtn.clicked.connect(
+                        lambda _=False, us=list(sol["add_units"]), b=hbtn: self._highlight_smeech_solution(us, b)
+                    )
+                    head.addWidget(hbtn)
+
                 trial_units = [u for u in base["units"] if u not in sol["drop_units"]] + list(sol["add_units"])
                 code = encode_team_code(trial_units, 19)
                 if code:
@@ -910,6 +923,26 @@ class QtS19ToolsDialog(QDialog):
         self._refresh_collab_view()
         self._refresh_smeech_result()
 
+    def _highlight_smeech_solution(self, units: list[str], btn: QPushButton | None = None):
+        if self.on_set_smeech_highlight:
+            self.on_set_smeech_highlight(list(units or []))
+        if btn is not None:
+            orig = btn.text()
+            btn.setText("✓ 已同步高亮")
+            QTimer.singleShot(1400, lambda b=btn, t=orig: b.setText(t) if b and not b.isHidden() else None)
+
+    def _activate_sona_plan(self, units: list[str], group_id: int | None, btn: QPushButton | None = None):
+        self.collab_highlight_on = True
+        self.smeech_collab_units = list(units or [])
+        if self.on_activate_sona_plan:
+            self.on_activate_sona_plan(list(units or []), group_id)
+        elif self.on_set_collab_highlight:
+            self.on_set_collab_highlight(list(units or []), True, group_id)
+        if btn is not None:
+            btn.setText("✓ 已锁琴女并同步")
+            QTimer.singleShot(1600, lambda b=btn: b.setText("★ 一键锁琴女并同步悬浮窗") if b and not b.isHidden() else None)
+        self._refresh_smeech_result()
+
     def _sync_collab_to_smeech(self, units: list[str]):
         self.smeech_collab_units = list(units)
         self._refresh_smeech_result()
@@ -1015,8 +1048,19 @@ class QtS19ToolsDialog(QDialog):
         # Action buttons
         abtn_row = QHBoxLayout()
         abtn_row.setSpacing(6)
-        hl_btn = QPushButton("✓ 商店已高亮合奏牌" if self.collab_highlight_on else "高亮商店合奏牌")
-        hl_btn.setProperty("variant", "primary" if self.collab_highlight_on else "gold")
+        if self.on_activate_sona_plan:
+            lock_sona_btn = QPushButton("★ 一键锁琴女并同步悬浮窗")
+            lock_sona_btn.setProperty("variant", "primary")
+            lock_sona_btn.setToolTip(
+                "锁定本局琴女阵容，自动开启本局合奏卡商店高亮，并在悬浮窗按「①合奏 → ②史密奇 → ③9级 → ④10级」动态指引"
+            )
+            lock_sona_btn.clicked.connect(
+                lambda _=False, us=list(report["units"]), gid=report.get("group_id"), b=lock_sona_btn: self._activate_sona_plan(us, gid, b)
+            )
+            abtn_row.addWidget(lock_sona_btn)
+
+        hl_btn = QPushButton("✓ 商店已高亮合奏牌" if self.collab_highlight_on else "仅高亮合奏牌")
+        hl_btn.setProperty("variant", "gold" if not self.collab_highlight_on else "ghost")
         hl_btn.setToolTip("开启后，商店刷到本局这 5~6 张合奏卡时会亮起金色穿透高亮框")
         hl_btn.clicked.connect(
             lambda _=False, us=list(report["units"]), gid=report.get("group_id"): self._toggle_collab_shop_highlight(us, gid)

@@ -48,7 +48,7 @@ from ..overlay_model import (
 )
 from ..recap import RecapRecognizer
 from ..single_instance import SingleInstanceGuard, activate_existing_window
-from ..unit_identity import fetch_portraits, reference_directory
+from ..unit_identity import fetch_jcc_portraits, fetch_portraits, jcc_reference_directory, reference_directory
 from ..visual_attributes import ItemIcons, base_item_id, fetch_items, item_directory
 from .calibration_dialog import QtCalibrationDialog
 from .custom_comp_editor import QtCustomCompEditorDialog
@@ -313,9 +313,12 @@ class QtApp(QMainWindow):
         self.windows = []
         self.augment_dialog = None
         self.s19_tools_dialog = None
+        self._quick_aug_dlg = None
         self.active_collab_units = []
         self.active_collab_group_id = None
         self.collab_shop_highlight = False
+        self.sona_phase_override = None
+        self.smeech_highlight_units = []
 
         try:
             strategy_config = json.loads((DATA / "config/strategy.json").read_text(encoding="utf-8"))
@@ -661,7 +664,9 @@ class QtApp(QMainWindow):
             on_exclude_comp=self.toggle_exclude_comp,
             on_clear_excluded=self.clear_excluded_comps,
             on_copy_code=self.copy_team_code,
-            on_open_s19_tools=lambda: self.show_s19_tools("smeech"),
+            on_open_s19_tools=lambda: self.show_s19_tools("smeech", from_overlay=True),
+            on_open_s19_tab=lambda tab: self.show_s19_tools(tab, from_overlay=True),
+            on_set_sona_phase=self.set_sona_phase,
             on_exit_augment=self.exit_augment_view,
             on_reset_initial=self.reset_overlay_to_initial,
             on_refresh=lambda: self.scan_current_board(trigger="overlay"),
@@ -789,15 +794,22 @@ class QtApp(QMainWindow):
         if not catalog or self.asset_sync_running or self.closed:
             return
         try:
+            is_jcc = catalog.pack.get("client_mode") == "jcc"
             p_dir = reference_directory(catalog)
+            jp_dir = jcc_reference_directory(catalog) if is_jcc else None
             i_dir = item_directory(catalog)
             a_dir = augment_icon_directory(catalog)
             need_portraits = not p_dir.is_dir() or len(list(p_dir.glob("*.png"))) < 20
+            need_jcc_portraits = bool(
+                is_jcc
+                and (catalog.pack.get("jcc_hero_portraits") or {})
+                and (jp_dir is None or not jp_dir.is_dir() or len(list(jp_dir.glob("*.png"))) < 20)
+            )
             need_items = not i_dir.is_dir() or len(list(i_dir.glob("*.png"))) < 20
             need_augments = not a_dir.is_dir() or len(list(a_dir.glob("*.png"))) < 50
         except Exception:
             return
-        if not need_portraits and not need_items and not need_augments:
+        if not need_portraits and not need_jcc_portraits and not need_items and not need_augments:
             return
         self.asset_sync_running = True
         self.set_status("正在后台缓存英雄头像、装备与海克斯图标，请稍候…")
@@ -807,6 +819,8 @@ class QtApp(QMainWindow):
             try:
                 if need_portraits:
                     fetch_portraits(catalog)
+                if need_jcc_portraits:
+                    fetch_jcc_portraits(catalog)
                 if need_items:
                     fetch_items(catalog)
                 if need_augments:
@@ -1240,8 +1254,77 @@ class QtApp(QMainWindow):
         self.update_overlay()
 
     def set_overlay_lock_comp(self, comp_id):
+        if str(comp_id or "") != str(self.state.target_comp or ""):
+            self.sona_phase_override = None
+            self.smeech_highlight_units = []
         self.overlay_force_list = False
         self.set_target_comp(comp_id)
+
+    def set_sona_phase(self, phase):
+        if phase and self.sona_phase_override == phase:
+            self.sona_phase_override = None
+            self.set_status("琴女阶段已切回自动跟随等级与解锁进度。")
+        else:
+            self.sona_phase_override = phase
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+
+    def set_smeech_highlight_units(self, units):
+        self.smeech_highlight_units = list(dict.fromkeys(str(u) for u in (units or []) if u))
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        if self.smeech_highlight_units:
+            cat = self.ranking_catalog or self.catalog
+            names = "、".join(cat.name(u) for u in self.smeech_highlight_units[:5]) if cat else ""
+            self.set_status(f"已同步史密奇解锁补牌到商店高亮：{names}。")
+
+    def _find_best_sona_comp_id(self):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog:
+            return None
+        from ..s19_mechanics import SONA_ID
+        pools = []
+        src = self.quick_lookup.source() if hasattr(self, "quick_lookup") else "metatft"
+        if src == "academy":
+            pools.append((catalog.pack.get("academy") or {}).get("comps") or [])
+            pools.append(catalog.pack.get("comps") or [])
+        else:
+            pools.append(catalog.pack.get("comps") or [])
+            pools.append((catalog.pack.get("academy") or {}).get("comps") or [])
+        for pool in pools:
+            best = None
+            for comp in pool:
+                if not isinstance(comp, dict) or not comp.get("id"):
+                    continue
+                units = comp.get("units") or []
+                nm = str(comp.get("name") or "")
+                has_sona = SONA_ID in units or "琴女" in nm or "娑娜" in nm
+                if not has_sona:
+                    continue
+                priority = 0 if ("琴女" in nm or "娑娜" in nm) else 1
+                avg = float(comp.get("avg") or 9.0)
+                score = (priority, avg)
+                if best is None or score < best[0]:
+                    best = (score, str(comp["id"]))
+            if best is not None:
+                return best[1]
+        return None
+
+    def activate_sona_collab_plan(self, units, group_id=None):
+        self.active_collab_units = list(units or [])
+        self.active_collab_group_id = group_id
+        self.collab_shop_highlight = bool(self.active_collab_units)
+        self.sona_phase_override = None
+        self._last_shop_fingerprint = None
+        sona_cid = self._find_best_sona_comp_id()
+        if sona_cid:
+            self.overlay_force_list = False
+            self.set_target_comp(sona_cid)
+            gid = f"#{group_id} " if group_id else ""
+            self.set_status(f"已锁定琴女阵容并同步 {gid}合奏池，悬浮窗已启用四阶段动态路线指引。")
+        else:
+            self.update_overlay()
+            self.set_status("已开启本局合奏池商店高亮。")
 
     def set_overlay_force_list(self, flag):
         self.overlay_force_list = bool(flag)
@@ -1446,17 +1529,44 @@ class QtApp(QMainWindow):
         self.set_status(f"已调整悬浮窗透明度为 {int(round(nxt * 100))}%（自动保存）。")
 
     def open_manual_augment_picker(self):
-        """Open a quick searchable picker to manually add a missing owned augment."""
+        """Open a non-modal always-on-top searchable picker beside the overlay so it never hides behind the game or freezes clicks."""
         catalog = self.ranking_catalog or self.catalog
         if not catalog or self.closed:
             return
+        if self._quick_aug_dlg is not None:
+            try:
+                self._quick_aug_dlg.close()
+                self._quick_aug_dlg.deleteLater()
+            except RuntimeError:
+                pass
+            self._quick_aug_dlg = None
         dlg = QtQuickAddAugmentDialog(
             catalog,
             owned_ids=self.owned_augments,
             on_pick=self.record_owned_augment,
-            parent=self,
+            floating=True,
+            parent=None,
         )
-        dlg.exec()
+        self._quick_aug_dlg = dlg
+        # Position cleanly beside the in-game overlay (clamped to screen) so the user sees it immediately in-game.
+        anchor = self.overlay if (self.overlay is not None and self.overlay.visible) else self
+        scr = QApplication.screenAt(anchor.frameGeometry().center()) or QApplication.primaryScreen()
+        if scr is not None:
+            sr = scr.availableGeometry()
+            ag = anchor.frameGeometry()
+            dw, dh = dlg.width(), dlg.height()
+            if ag.left() - dw - 12 >= sr.left():
+                px = ag.left() - dw - 12
+            elif ag.right() + dw + 12 <= sr.right():
+                px = ag.right() + 12
+            else:
+                px = max(sr.left() + 12, min(sr.right() - dw - 12, ag.center().x() - dw // 2))
+            py = max(sr.top() + 12, min(sr.bottom() - dh - 12, ag.top()))
+            dlg.move(px, py)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        dlg.search_input.setFocus()
 
     def record_owned_augment(self, aug_id, unlocks_comp_id=None):
         catalog = self.ranking_catalog or self.catalog
@@ -1897,10 +2007,15 @@ class QtApp(QMainWindow):
             if not user.GetCursorPos(ctypes.byref(pt)):
                 return
             async_state = int(user.GetAsyncKeyState(0x01))
-            # Check ONLY bit 0x8000 (currently pressed down right now) for card picks so earlier clicks
-            # never falsely lock onto a hovered card; bit 0x0001 is safe to use ONLY on the reroll button row.
-            lbtn_pressed = bool(async_state & 0x8000)
-            lbtn_edge = bool(async_state & 0x0001)
+            # Prime/flush stale edge bit once when an augment session begins so earlier pre-modal clicks
+            # never trigger a false pick, then catch BOTH held (0x8000) and fast 50ms edge clicks (0x0001)!
+            if not session.get("key_primed"):
+                session["key_primed"] = True
+                lbtn_pressed = False
+                lbtn_edge = False
+            else:
+                lbtn_pressed = bool(async_state & 0x8000)
+                lbtn_edge = bool(async_state & 0x0001)
             if self._cursor_inside_own_overlay(pt.x, pt.y):
                 return
             rect = wintypes.RECT()
@@ -1959,8 +2074,8 @@ class QtApp(QMainWindow):
             elif (now - float(session.get("hover_started_ts") or now)) >= 0.16:
                 session["last_stable_slot"] = slot
                 session["last_stable_ts"] = now
-        if lbtn_pressed:
-            # Lock on the first real card-body click (even if OCR missed that slot's text)
+        if lbtn_pressed or lbtn_edge:
+            # Lock on the first real card-body click (including fast 50ms clicks captured via lbtn_edge)
             # so post-close chessboard clicks/hovers can NEVER overwrite the picked slot.
             session["clicked_slot"] = slot
             session["clicked_ts"] = now
@@ -2826,6 +2941,10 @@ class QtApp(QMainWindow):
             prefs=self.overlay_prefs,
             last_auto_aug_round=self._last_auto_aug_round,
             pending_aug_pick=self._pending_aug_pick,
+            collab_units=self.active_collab_units,
+            collab_group_id=self.active_collab_group_id,
+            sona_phase_override=self.sona_phase_override,
+            smeech_highlight_units=self.smeech_highlight_units,
         )
 
     def update_overlay(self):
@@ -2866,10 +2985,22 @@ class QtApp(QMainWindow):
                                 "name": f"♪{cat.name(uid)}" if cat else uid,
                                 "priority": True,
                             })
+                if self.smeech_highlight_units and self.last_board_scan:
+                    cat = self.ranking_catalog or self.catalog
+                    existing_slots = {s.get("slot") for s in slots}
+                    sm_set = set(self.smeech_highlight_units)
+                    for idx, uid in enumerate((self.last_board_scan.get("shop_units") or [])[:5]):
+                        if uid and uid in sm_set and idx not in existing_slots:
+                            slots.append({
+                                "slot": idx,
+                                "id": uid,
+                                "name": f"🔓{cat.name(uid)}" if cat else uid,
+                                "priority": True,
+                            })
                 self.shop_highlight.update_highlights(
                     win_obj.handle if win_obj else None,
                     slots,
-                    enabled=self.shop_highlight_enabled or self.collab_shop_highlight,
+                    enabled=self.shop_highlight_enabled or self.collab_shop_highlight or bool(self.smeech_highlight_units),
                     sound=self.shop_sound_enabled,
                     game_active=bool(active and self.overlay_enabled and not hiding_for_capture),
                     calibration=self._effective_calibration(),
@@ -2997,26 +3128,36 @@ class QtApp(QMainWindow):
         else:
             self.set_status("已关闭本局合奏牌商店高亮。")
 
-    def show_s19_tools(self, initial_tab="smeech"):
+    def show_s19_tools(self, initial_tab="smeech", *, from_overlay=False):
         catalog = self.ranking_catalog or self.catalog
         if not catalog:
             self.set_status("请先加载当前赛季资料。")
             return
+        stay_top = bool(from_overlay or (self.overlay is not None and self.overlay.visible and not self.isActiveWindow()))
         if self.s19_tools_dialog is None or not self.s19_tools_dialog.isVisible():
             self.s19_tools_dialog = QtS19ToolsDialog(
                 catalog,
                 get_live_board=self._get_live_board_for_tools,
                 get_collab_state=self._get_collab_state,
                 on_set_collab_highlight=self._set_collab_highlight,
+                on_activate_sona_plan=self.activate_sona_collab_plan,
+                on_set_smeech_highlight=self.set_smeech_highlight_units,
                 on_copy_code=self.copy_team_code,
                 get_target_comp=lambda: self.state.target_comp,
                 on_lock_comp=self.set_overlay_lock_comp,
                 initial_tab=initial_tab,
-                parent=self,
+                parent=None if stay_top else self,
             )
+            if stay_top:
+                self.s19_tools_dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             self.s19_tools_dialog.show()
+            self.s19_tools_dialog.raise_()
+            self.s19_tools_dialog.activateWindow()
         else:
             self.s19_tools_dialog.tab_switch.set_value(initial_tab, emit=True)
+            if stay_top:
+                self.s19_tools_dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+                self.s19_tools_dialog.show()
             self.s19_tools_dialog.raise_()
             self.s19_tools_dialog.activateWindow()
 
@@ -3561,6 +3702,8 @@ class QtApp(QMainWindow):
         self.active_collab_units = []
         self.active_collab_group_id = None
         self.collab_shop_highlight = False
+        self.sona_phase_override = None
+        self.smeech_highlight_units = []
         self.detected_layout = "pvp"
         self.timeline.clear()
         self.overlay_force_list = False
@@ -3660,6 +3803,8 @@ class QtApp(QMainWindow):
             self.augment_dialog.close()
         if self.s19_tools_dialog:
             self.s19_tools_dialog.close()
+        if self._quick_aug_dlg:
+            self._quick_aug_dlg.close()
         self.quick_lookup_overlay.deleteLater()
         debug.record("app.closing", state=self.state.to_dict())
         super().closeEvent(event)

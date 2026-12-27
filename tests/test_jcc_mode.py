@@ -219,6 +219,159 @@ class TestJccMode(unittest.TestCase):
         }
         self.assertTrue(_is_suspected_scout_frame(scan_7ionic, scout_scan))
 
+    def test_jcc_hero_augment_gate_stage2_fit_and_sona_collab_boost(self):
+        from tft_assistant.board_directions import BoardScanStabilizer, recommend_directions
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+
+        # 1) Hero Augment comps (e.g. 他是电 他是光 / 提伯斯专属) must NOT intrude without the augment
+        stage2_sparse = {
+            "stage": "2-1",
+            "level": 4,
+            "traits": [
+                {"id": "DA_IonicSpark19", "name": "离子火花", "count": 2, "active": True},
+                {"id": "DA_Mage19", "name": "法师", "count": 2, "active": True},
+            ],
+            "inventory_items": ["DA_Item_NeedlesslyLargeRod", "DA_Item_TearOfTheGoddess"],
+            "equipped_items": [],
+            "shop_units": [],
+            "recap_units": [],
+        }
+        recs_s2 = recommend_directions(stage2_sparse, jcc_cat, limit=10)
+        names_s2 = [c["name"] for c in recs_s2["candidates"]]
+        self.assertFalse(any("他是电" in n or "提伯斯" in n or "狂斧渐强" in n for n in names_s2))
+        # Stage 2 sparse evidence should not inflate to 45%-58%
+        self.assertLessEqual(recs_s2["candidates"][0]["fit_pct"], 36)
+
+        # Owning the Hero Augment unlocks and promotes the comp
+        annie_aug = jcc_cat.resolve("举高点，提伯斯！我看不到舞台", "augments")
+        self.assertIsNotNone(annie_aug)
+        recs_with_aug = recommend_directions(stage2_sparse, jcc_cat, owned_augments=[annie_aug], limit=5)
+        self.assertTrue(any("提伯斯" in c["name"] or "安妮" in c["name"] for c in recs_with_aug["candidates"][:3]))
+
+        # 2) 3+ Collab active on board strongly surfaces Sona 17 in JCC recommendations
+        collab_scan = {
+            "stage": "3-5",
+            "level": 7,
+            "traits": [
+                {"id": "DA_Collab19", "name": "合奏", "count": 3, "active": True},
+                {"id": "DA_Mage19", "name": "法师", "count": 2, "active": True},
+                {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
+            ],
+            "inventory_items": ["DA_Item_TearOfTheGoddess", "DA_Item_NeedlesslyLargeRod"],
+            "equipped_items": ["DA_Item_BlueBuff"],
+            "shop_units": [],
+            "recap_units": [],
+        }
+        recs_collab = recommend_directions(collab_scan, jcc_cat, limit=5)
+        self.assertTrue(
+            any("琴女" in c["name"] or "娑娜" in c["name"] for c in recs_collab["candidates"][:3]),
+            f"Expected Sona comp in Top 3 with 3 Collab, got {[c['name'] for c in recs_collab['candidates'][:5]]}",
+        )
+
+        # 3) Trait occlusion stabilizer preserves traits when left panel vanishes mid-item-drag at Lv10
+        stab = BoardScanStabilizer()
+        lv10_full = {
+            "stage": "6-1",
+            "level": 10,
+            "traits": [
+                {"id": "DA_Collab19", "name": "合奏", "count": 5, "active": True},
+                {"id": "DA_Maestro19", "name": "音乐总监", "count": 1, "active": True},
+            ],
+            "recap_units": [{"id": "DA_Sona19"}],
+            "shop_units": [],
+        }
+        stab.stabilize(lv10_full, now_ts=100.0)
+        lv10_occluded = {
+            "stage": "6-1",
+            "level": 10,
+            "traits": [],
+            "recap_units": [{"id": "DA_Sona19"}],
+            "shop_units": [],
+        }
+        fixed = stab.stabilize(lv10_occluded, now_ts=115.0)
+        self.assertGreaterEqual(len(fixed["traits"]), 2)
+
+    def test_sona_4phase_roadmap_and_smeech_live_overlay_rendering(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.overlay_model import build_overlay_payload
+        from tft_assistant.qt_ui.overlay import QtAdviceOverlay
+        from tft_assistant.s19_mechanics import SMEECH_ID, SONA_ID, load_s19_mechanics
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+        sona_comp = next(c for c in jcc_cat.pack["comps"] if SONA_ID in (c.get("units") or []) or "琴女" in c.get("name", ""))
+        mech = load_s19_mechanics()
+        g1 = mech["collab_groups"][0]
+        collab_units = list(g1["units"])
+
+        # Phase 1: Lv6 -> collab phase + collab units auto-highlighted in shop
+        scan_lv6 = {
+            "stage": "3-2",
+            "level": 6,
+            "traits": [{"id": "DA_Collab19", "name": "合奏", "count": 3, "active": True}],
+            "shop_units": [collab_units[0], None, None, None, None],
+            "inventory_items": [],
+            "equipped_items": [],
+            "recap_units": [{"id": u} for u in collab_units[:3]],
+        }
+        p1 = build_overlay_payload(
+            scan_lv6, jcc_cat, target_comp=sona_comp["id"],
+            collab_units=collab_units, collab_group_id=g1["id"],
+        )
+        self.assertEqual(p1["mode"], "locked")
+        self.assertIsNotNone(p1["sona_plan"])
+        self.assertEqual(p1["sona_plan"]["active_phase"], "collab")
+        self.assertTrue(any(s["id"] == collab_units[0] for s in p1["shop_highlight_slots"]))
+
+        # Phase 2: Lv8 -> smeech sprint with live non-unique trait count & solver
+        scan_lv8 = {
+            "stage": "4-5",
+            "level": 8,
+            "traits": [
+                {"id": "DA_Collab19", "name": "合奏", "count": 3, "active": True},
+                {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
+                {"id": "DA_Mage19", "name": "法师", "count": 2, "active": True},
+            ],
+            "shop_units": [],
+            "inventory_items": [],
+            "equipped_items": [],
+            "recap_units": [{"id": u} for u in collab_units[:4]],
+        }
+        p2 = build_overlay_payload(
+            scan_lv8, jcc_cat, target_comp=sona_comp["id"],
+            collab_units=collab_units, collab_group_id=g1["id"],
+        )
+        self.assertEqual(p2["sona_plan"]["active_phase"], "smeech")
+        self.assertIsNotNone(p2["smeech_live"])
+        self.assertLess(p2["smeech_live"]["count"], 9)
+
+        # Phase 3: Lv9 with Smeech unlocked -> lv9 bridge
+        scan_lv9 = dict(scan_lv8, stage="5-2", level=9, unlocked_units=[SMEECH_ID])
+        p3 = build_overlay_payload(
+            scan_lv9, jcc_cat, target_comp=sona_comp["id"],
+            collab_units=collab_units, collab_group_id=g1["id"],
+        )
+        self.assertEqual(p3["sona_plan"]["active_phase"], "lv9")
+
+        # Phase 4: Lv10 -> lv10 endgame
+        scan_lv10 = dict(scan_lv9, stage="6-1", level=10)
+        p4 = build_overlay_payload(
+            scan_lv10, jcc_cat, target_comp=sona_comp["id"],
+            collab_units=collab_units, collab_group_id=g1["id"],
+        )
+        self.assertEqual(p4["sona_plan"]["active_phase"], "lv10")
+
+        # Render in QtAdviceOverlay offscreen without errors
+        app = QApplication.instance() or QApplication([])
+        ov = QtAdviceOverlay(lambda: None)
+        try:
+            ov.update_structured(p1, True, catalog=jcc_cat)
+            ov.update_structured(p2, True, catalog=jcc_cat)
+            app.processEvents()
+        finally:
+            ov.close_overlay()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -318,6 +318,28 @@ class TrayAndHotfixTests(unittest.TestCase):
             for forbidden in ("¥", "￥", "元", "100", "20", "15"):
                 self.assertNotIn(forbidden, combined)
 
+    def test_scan_augment_choices_only_no_nameerror_and_nonmodal_manual_picker(self):
+        from PIL import Image
+        from PySide6.QtCore import Qt
+        from tft_assistant.board_scanner import FastBoardScanner
+        from tft_assistant.data import DataStore
+
+        cat = DataStore().load()
+        scanner = FastBoardScanner(cat)
+        blank = Image.new("RGB", (1920, 1080), (12, 16, 24))
+        res_tft = scanner.scan_augment_choices_only(blank, client_mode="tft")
+        res_jcc = scanner.scan_augment_choices_only(blank, client_mode="jcc")
+        self.assertEqual(res_tft["augment_choices"], [])
+        self.assertEqual(res_jcc["augment_choices"], [])
+
+        # Manual augment picker opens non-modal & stay-on-top so it never hides behind game or freezes overlay
+        win = self._make_app()
+        win.open_manual_augment_picker()
+        self.assertIsNotNone(win._quick_aug_dlg)
+        self.assertFalse(win._quick_aug_dlg.isModal())
+        self.assertTrue(bool(win._quick_aug_dlg.windowFlags() & Qt.WindowType.WindowStaysOnTopHint))
+        win._quick_aug_dlg.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -202,6 +202,8 @@ class BoardScanStabilizer:
         self._gwen_salvage_encounter: bool = False
         # Latch combat phase per round so tail-end deaths never flicker back into prep dimming mid-round
         self._combat_stage: str | None = None
+        # Longer persistence when entire left trait column is temporarily hidden by item drag / tooltip overlays
+        self._last_nonempty_traits: tuple[float, list[dict]] | None = None
 
     def reset(self):
         self._frames.clear()
@@ -214,6 +216,7 @@ class BoardScanStabilizer:
         self._match_level = None
         self._gwen_salvage_encounter = False
         self._combat_stage = None
+        self._last_nonempty_traits = None
 
     def stabilize(self, scan: dict, now_ts: float | None = None) -> dict:
         if not isinstance(scan, dict):
@@ -473,6 +476,14 @@ class BoardScanStabilizer:
         #    if all visible active traits still match the prior frame (e.g. item-hover tooltip covering bottom grey
         #    traits), also preserve the occluded bottom grey traits so board inference doesn't flicker to 0!
         cur_traits = list(out.get("traits") or [])
+        if any(t.get("active") for t in cur_traits):
+            self._last_nonempty_traits = (ts, [dict(t) for t in cur_traits])
+        elif not cur_traits and self._last_nonempty_traits is not None:
+            last_t_ts, last_t_rows = self._last_nonempty_traits
+            st_cur = str(out.get("stage") or "")
+            if (ts - last_t_ts) <= 45.0 and not st_cur.startswith("1-") and (out.get("level") or 0) >= 4:
+                out["traits"] = [dict(t) for t in last_t_rows]
+                cur_traits = list(out["traits"])
         if recent:
             prev_ts, prev_frame = self._frames[-1]
             prev_traits = list(prev_frame.get("traits") or [])
@@ -930,6 +941,15 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             elif worth_wait_traits and (worth_wait_traits & entry_trait_set):
                 worth_wait_bonus = 0.06
                 worth_wait_reason = f"值得等待「{ww_name}」可搭阵容羁绊"
+        # Sona Collab commitment boost: activating 3+ 合奏 on board signals a live Sona 17 path
+        # even at Stage 2-4 before expensive 5-cost units appear on board.
+        collab_cnt = int(trait_counts.get("合奏") or 0)
+        sona_collab_bonus = 0.0
+        sona_collab_reason = None
+        is_sona_comp = ("DA_Sona19" in roster) or ("琴女" in str(entry.get("name") or ""))
+        if is_sona_comp and collab_cnt >= 3:
+            sona_collab_bonus = 0.34 if collab_cnt >= 5 else 0.24
+            sona_collab_reason = f"★ 已激活 {collab_cnt} 合奏叠灵光一闪 · 直通琴女大成路线"
         # Deep vertical trait commitment bonus: e.g. 7 Ionic Spark on board at Stage 4-6 is a massive
         # board commitment that must outweigh splashing 2-3 cheap 2-piece traits from unrelated 5-cost comps.
         vertical_bonus = 0.0
@@ -943,9 +963,32 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             elif stage_num is not None and stage_num >= 4:
                 # Late-game board already committed to a 5+ vertical trait: dampen comps lacking it.
                 fit *= 0.72
+        strong_commit = bool(
+            vertical_bonus > 0
+            or sona_collab_bonus > 0
+            or emblem_bonus > 0
+            or art_bonus >= 0.12
+            or reroll_star_bonus > 0
+            or worth_wait_bonus > 0
+            or matched_req_augs
+        )
+        # Stage & sparse-evidence calibration: prevent 2-3 loose components + 2 shallow traits
+        # from inflating Stage 1-2 fit% to 45%~60% before real endgame anchors exist.
+        if not strong_commit:
+            if stage_num is not None and stage_num <= 2:
+                anchors = (
+                    len(items)
+                    + len(matched)
+                    + (1 if carry_seen else 0)
+                    + sum(1 for t in shared if trait_counts.get(t, 0) >= 3)
+                )
+                conf = min(1.0, 0.46 + 0.11 * anchors)
+                fit *= conf
+            elif not board and finished.total() == 0:
+                fit *= 0.76
         effective_fit = min(
             1.0,
-            fit + vertical_bonus + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus + art_bonus + reroll_star_bonus + worth_wait_bonus,
+            fit + vertical_bonus + sona_collab_bonus + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus + art_bonus + reroll_star_bonus + worth_wait_bonus,
         )
         # Never let a 0-card reroll comp float into Top 3 without seeing its core carry.
         if is_low_reroll and not carry_seen and matched_total == 0 and worth_wait_bonus <= 0:
@@ -966,6 +1009,8 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             goal_tie = max(0.0, min(1.0, (8.0 - avg_placement) / 5.0)) if avg_placement < 9.0 else float(strength)
         score = round(100.0 * effective_fit + 0.40 * goal_tie + 0.05 * float(strength), 4)
         reasons = []
+        if sona_collab_reason:
+            reasons.append(sona_collab_reason)
         if vertical_reason:
             reasons.append(vertical_reason)
         if worth_wait_reason:

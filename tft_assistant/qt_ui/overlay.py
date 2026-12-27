@@ -961,7 +961,8 @@ class QtAdviceOverlay(QWidget):
                  on_toggle_owned_item=None, on_adjust_stage1_bought=None,
                  on_switch_auto_augment=None, on_dismiss_pending_aug=None,
                  on_add_augment=None, on_toggle_unit_star=None,
-                 on_pick_worth_wait_unit=None, compat_mode=None):
+                 on_pick_worth_wait_unit=None, on_set_sona_phase=None,
+                 on_open_s19_tab=None, compat_mode=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -1001,6 +1002,8 @@ class QtAdviceOverlay(QWidget):
         self.on_switch_auto_augment = on_switch_auto_augment
         self.on_dismiss_pending_aug = on_dismiss_pending_aug
         self.on_add_augment = on_add_augment
+        self.on_set_sona_phase = on_set_sona_phase
+        self.on_open_s19_tab = on_open_s19_tab
 
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
@@ -1952,6 +1955,7 @@ class QtAdviceOverlay(QWidget):
         cl.setSpacing(6)
 
         compact = self._compact_comp_id is not None
+        sona_plan = payload.get("sona_plan")
         if not compact:
             top = QHBoxLayout()
             top.setSpacing(5)
@@ -1967,7 +1971,57 @@ class QtAdviceOverlay(QWidget):
                 top.addWidget(_mini_btn("解锁", lambda: self._handle_lock_comp(None)))
             cl.addLayout(top)
 
-            roster = payload.get("roster") or []
+            if sona_plan:
+                phase_row = QHBoxLayout()
+                phase_row.setSpacing(4)
+                active_pid = sona_plan.get("active_phase")
+                for ph in (sona_plan.get("phases") or []):
+                    pid = ph["id"]
+                    phase_row.addWidget(_mini_btn(
+                        ph["label"],
+                        lambda _=False, p=pid: self.on_set_sona_phase(p) if self.on_set_sona_phase else None,
+                        active=(pid == active_pid),
+                        tooltip="切换琴女阶段视图（再次点击当前阶段恢复自动跟随等级）",
+                    ))
+                phase_row.addStretch(1)
+                if self.on_open_s19_tab or self.on_open_s19_tools:
+                    phase_row.addWidget(_mini_btn(
+                        "定合奏池",
+                        lambda: (self.on_open_s19_tab("collab") if self.on_open_s19_tab else self.on_open_s19_tools()),
+                        active=(not sona_plan.get("has_collab_pool")),
+                        tooltip="打开琴女合奏池反查：点 1~2 张合奏卡秒定本局合奏池并同步商店高亮",
+                    ))
+                    phase_row.addWidget(_mini_btn(
+                        "史密奇",
+                        lambda: (self.on_open_s19_tab("smeech") if self.on_open_s19_tab else self.on_open_s19_tools()),
+                        active=False,
+                        tooltip="打开史密奇 9 非单人羁绊实时计算器",
+                    ))
+                cl.addLayout(phase_row)
+
+                pbanner = QFrame()
+                pbanner.setStyleSheet(
+                    "QFrame { background: rgba(229, 197, 122, 0.12); "
+                    "border: 1px solid rgba(229, 197, 122, 0.42); border-radius: 8px; }"
+                )
+                pbl = QVBoxLayout(pbanner)
+                pbl.setContentsMargins(8, 5, 8, 5)
+                pbl.setSpacing(2)
+                ph_lbl = QLabel(sona_plan.get("headline") or "")
+                ph_lbl.setWordWrap(True)
+                ph_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700; border: none; background: transparent;")
+                pbl.addWidget(ph_lbl)
+                if sona_plan.get("tip"):
+                    pt_lbl = QLabel(sona_plan["tip"])
+                    pt_lbl.setWordWrap(True)
+                    pt_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 10.5px; border: none; background: transparent;")
+                    pbl.addWidget(pt_lbl)
+                cl.addWidget(pbanner)
+
+            if sona_plan and sona_plan.get("active_phase") != "lv10" and sona_plan.get("phase_roster"):
+                roster = sona_plan["phase_roster"]
+            else:
+                roster = payload.get("roster") or []
             has_board = bool(payload.get("has_board_evidence"))
             in_combat = bool(payload.get("in_combat"))
             if roster:
@@ -2006,6 +2060,15 @@ class QtAdviceOverlay(QWidget):
                     "border-radius: 6px; padding: 3px 7px; font-size: 10.5px; font-weight: 600;"
                 )
                 cl.addWidget(pr)
+        elif sona_plan and sona_plan.get("headline"):
+            sp_c = QLabel(sona_plan["headline"])
+            sp_c.setWordWrap(True)
+            sp_c.setStyleSheet(
+                f"background: rgba(229, 197, 122, 0.14); color: {GOLD_BRIGHT_HEX}; "
+                "border: 1px solid rgba(229, 197, 122, 0.40); border-radius: 7px; "
+                "padding: 3px 7px; font-size: 10.5px; font-weight: 700;"
+            )
+            cl.addWidget(sp_c)
         if payload.get("unlock_line"):
             ul = QLabel("🔒 " + payload["unlock_line"])
             ul.setWordWrap(True)
