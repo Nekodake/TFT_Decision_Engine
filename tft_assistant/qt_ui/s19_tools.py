@@ -1144,15 +1144,25 @@ class QtS19ToolsDialog(QDialog):
         band_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700;")
         snl.addWidget(band_lbl)
 
-        gear_good = QLabel("✓ 核心出装：蓝霸符（最优）> 适应性头盔  +  羊刀 / 法爆 / 帽子 / 大天使 / 红霸符（攻速与攻击力全部转化为法强！）")
+        gear_good = QLabel("• 琴女装备：双启动（蓝霸符/头盔）+ 1 面板输出最佳，2-3 选秀可优先拿眼泪（攻速/攻击力均转法强，不建议青龙刀）。")
         gear_good.setWordWrap(True)
         gear_good.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px;")
         snl.addWidget(gear_good)
 
-        gear_bad = QLabel("✕ 严禁踩坑：绝对不要给琴女做【朔极之矛（青龙刀）】——琴女无法普攻，无法触发青龙刀回蓝！")
-        gear_bad.setWordWrap(True)
-        gear_bad.setStyleSheet(f"color: {DANGER_HEX}; font-size: 11px;")
-        snl.addWidget(gear_bad)
+        mid_tip = QLabel("• 过渡平替：前期 2前排+2后排+3种族 叠满20层；8级谁先二星用谁稳血（2星死歌/佐伊保底 → 双羁绊悠米 / 2星阿狸·梅尔接班），前排补足肉装存钱拉9。")
+        mid_tip.setWordWrap(True)
+        mid_tip.setStyleSheet(f"color: {FG_HEX}; font-size: 11px;")
+        snl.addWidget(mid_tip)
+
+        smeech_tip = QLabel("• 史密奇小技巧：凑不够9非单人可顺手挂巴德+贾克斯；场上无纹章时，发纹章前一回合下掉目标羁绊变灰可控第一个转职。")
+        smeech_tip.setWordWrap(True)
+        smeech_tip.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11px;")
+        snl.addWidget(smeech_tip)
+
+        keep_tip = QLabel("• 后期合奏留卡参考：5费合奏 > 4费法系副C(阿萝拉除外) > 爵士/心之钢/K/DA低费 > 护卫/主唱/主宰前排。")
+        keep_tip.setWordWrap(True)
+        keep_tip.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10.5px;")
+        snl.addWidget(keep_tip)
 
         self.collab_report_layout.addWidget(sona_card)
         self.collab_report_layout.addStretch(1)

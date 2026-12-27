@@ -725,53 +725,16 @@ def build_collab_transition_plans(
         "traits": lv6_traits[:6],
         "non_unique_count": lv6_ev["smeech_count"],
         "tip": (
-            f"6级专属过渡（{' / '.join(lv6_traits[:4])}）：{champs_meta[lv6_carry]['name']} 带琴女法装打工，"
-            f"{champs_meta[lv6_tank]['name']} 扛前排，稳血叠满 20 层合奏不乱 D！"
+            f"6级过渡（{' / '.join(lv6_traits[:4])}）：{champs_meta[lv6_carry]['name']} 带法装、"
+            f"{champs_meta[lv6_tank]['name']} 扛前排，2-3选秀可优先拿眼泪"
         ),
     }
 
-    # 3) Build Lv8 AP-carry stabilization + Smeech-ready bridge (post-20 stacks -> 1 card away from 9/9 at Lv9!)
-    # Pick best 3-4 cost AP carry (prefer one already in collab pool / lv6_board)
-    lv8_carry = None
-    for uid in _SONA_LV8_AP_CARRIES:
-        if uid in pool_units or uid in lv6_board:
-            lv8_carry = uid
-            break
-    if not lv8_carry:
-        # Pick 4-cost AP carry sharing a trait with lv6_board (Mel / Ahri / Aurora)
-        lv6_traits_set = {tid for u in lv6_board for tid in (champs_meta[u].get("traits") or ())}
-        for uid in ("DA_Mel19", "DA_19_Ahri", "DA_Aurora19", "DA_Malzahar19"):
-            if set(champs_meta.get(uid, {}).get("traits") or ()) & lv6_traits_set:
-                lv8_carry = uid
-                break
-        lv8_carry = lv8_carry or "DA_Mel19"
-
-    # Pick primary 3-4 cost frontline tank (prefer one in collab pool or lv6_board or trait-matched with lv8_carry)
-    lv8_tank = None
-    for uid in _SONA_LV8_TANKS:
-        if uid != lv8_carry and (uid in pool_units or uid in lv6_board):
-            lv8_tank = uid
-            break
-    if not lv8_tank:
-        carry_traits = set((champs_meta.get(lv8_carry) or {}).get("traits") or ())
-        for uid in _SONA_LV8_TANKS:
-            if uid != lv8_carry and (set((champs_meta.get(uid) or {}).get("traits") or ()) & carry_traits):
-                lv8_tank = uid
-                break
-        lv8_tank = lv8_tank or "DA_Swain19"
-
-    # Seed Lv8 with lv8_carry + lv8_tank + up to 2 high-synergy carryovers from lv6_board (no need to force 3 Collab once 20 stacks done)
-    lv8_board = list(dict.fromkeys([lv8_carry, lv8_tank]))
-    carryovers = sorted(
-        [u for u in lv6_board if u not in lv8_board],
-        key=lambda u: (
-            -len(set(champs_meta[u].get("traits") or ()) & set(champs_meta[lv8_carry].get("traits") or () + champs_meta[lv8_tank].get("traits") or ())),
-            -int(champs_meta[u].get("cost") or 1),
-        ),
-    )
-    for u in carryovers[:2]:
-        if len(lv8_board) < 4:
-            lv8_board.append(u)
+    # 3) Build Lv8 stabilization + Smeech-ready bridge preserving the Lv6 free 2-star Collab core
+    #    (never force replacing a free 2-star Karthus/Zoe with a 1-star 3/4-cost!)
+    lv8_carry = lv6_carry
+    lv8_tank = lv6_tank
+    lv8_board = list(dict.fromkeys([lv8_carry, lv8_tank, *lv6_board[:4]]))
 
     # Fill remaining slots up to 8 using non-unlockable 1~4 cost cards maximizing non-unique traits + tankiness
     lv8_cands = [
@@ -809,11 +772,13 @@ def build_collab_transition_plans(
             if tank_cnt < 3 and _is_tank_unit(cid, champs_meta):
                 sc += 18
             if cid in lv6_board:
-                sc += 10  # smoother pivot from Lv6
+                sc += 12  # smooth pivot from Lv6 without wasting gold
+            if cid in ("DA_Bard19", "DA_Jax19"):
+                sc += 6  # flexible Smeech multi-trait fillers
             if cost in (2, 3):
-                sc += 6
+                sc += 5
             elif cost == 4:
-                sc += 2  # avoid forcing expensive 2-star 4-cost walls at Lv8
+                sc += 1
             if sc > best_sc:
                 best_sc = sc
                 best_u = cid
@@ -841,9 +806,8 @@ def build_collab_transition_plans(
         "lv9_add_units": lv9_add,
         "lv9_add_names": lv9_add_names,
         "tip": (
-            f"8级稳血过渡（{lv8_ev['smeech_count']}/9非单人）：{champs_meta[lv8_carry]['name']} 带法装主C + "
-            f"{champs_meta[lv8_tank]['name']} 主T，保住基础质量就存钱拉 9"
-            + (f"，上 9 补【{' + '.join(lv9_add_names)}】秒解史密奇！" if lv9_add_names else "，凑满 9 非单人解史密奇！")
+            f"8级谁先二星用谁稳血（2星{champs_meta[lv8_carry]['name']}保底 → 双羁绊悠米/2星阿狸·梅尔可接班），存钱拉 9"
+            + (f"；参考上9补【{'+'.join(lv9_add_names)}】" if lv9_add_names else "；缺羁绊可顺手挂巴德+贾克斯")
         ),
     }
     return {"lv6": lv6_plan, "lv8": lv8_plan}

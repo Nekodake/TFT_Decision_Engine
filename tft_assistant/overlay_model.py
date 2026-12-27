@@ -359,17 +359,17 @@ def pacing_advice(stage, level, gold, pace_badge="", guide_title="", *, units=No
     is_sona_comp = (SONA_ID in unit_ids) or ("琴女" in text) or ("娑娜" in text)
     if is_sona_comp:
         if isinstance(level, int) and level >= 10:
-            return "10级大成决战 · 全员追二星五费 + 娑娜拉满上限！"
+            return "10级大成 · 琴女双回蓝+1输出最佳（客串优先K/DA），补足前排肉装与二星五费"
         if isinstance(level, int) and level == 9:
-            return "9级拼五费冲10期 · 解锁史密奇后任意高质量 5 费稳血，存钱速冲 10 级开完全体琴女"
+            return "9级过桥 · 解锁史密奇后可任意拼高质量5费稳血，存钱冲10级找琴女"
         if stage_num is not None and stage_num <= 3:
             if isinstance(hp, int) and 1 <= hp <= 35:
-                return f"🩸 血量偏低(HP {hp}) · 优先用合奏+法系主C补前排二星止血，合即战力装再存钱"
-            return "合奏叠层期 · 开 3 合奏配法系打工主C+前排稳血叠满 20 层，尽量少 D 存 50 金利息"
-        # Stage 4+ at Lv7/8: NEVER tell a Sona player to D to 0 chasing 2-star 4-cost tanks!
+                return f"血量偏低(HP {hp}) · 可先补基础二星前排与即战力装止血，再稳步攒钱"
+            return "合奏叠层 · 3合奏配法系+前排稳血叠20层，2-3选秀可优先拿眼泪，少D存利息"
+        # Stage 4+ at Lv7/8: gentle one-liner reminding to save gold for Lv9 instead of rolling dry for 2-star 4-costs
         if isinstance(hp, int) and 1 <= hp <= 22:
-            return f"🩸 濒危止血(HP {hp}) · 仅小 D 出法系主C或基础二星前排止血，切忌 8 级 D 干死磕四费，留钱拉 9 解史密奇"
-        return "8级稳血存钱期 · 保住法系打工主C(带琴女装)+基础前排即停手存钱拉 9，切勿追二星四费卡死经济！"
+            return f"血量偏低(HP {hp}) · 可小D保基础二星止血，留钱拉 9（血崩无经济也可8级转常规法系吃分）"
+        return "8级稳血存钱 · 谁先二星用谁扛，保住基础质量就存钱拉 9（不必硬追二星四费）"
 
     reroll_low = any(k in text for k in ("1费", "2费", "5级", "6级", "低费"))
     reroll_three = any(k in text for k in ("3费", "7级"))
@@ -4238,13 +4238,13 @@ def build_sona_and_smeech_plan(
             phase_shop_ids = list(fallback_ids)
     elif active_phase == "smeech":
         if smeech_unlocked:
-            phase_headline = "② ✓ 史密奇已解锁 · 可直接进入「③ 9级拼5费」"
-            phase_tip = "史密奇已解锁！9 级任意高质量 5 费稳血存钱冲 10，无需再纠结凑羁绊。"
+            phase_headline = "② ✓ 史密奇已解锁 · 可切到「③ 9级」"
+            phase_tip = "史密奇已解锁，9级可任意拼高质量5费稳血冲10。"
             phase_roster = []
         elif snapshot_locked:
             cnt = (smeech_live or {}).get("count", 0)
-            phase_headline = f"② 史密奇快照锁定（{cnt}/9 非单人 · 方案已固定）"
-            phase_tip = ((smeech_live or {}).get("summary") or "") + " | 8级稳血存钱拉9，勿D干四费！"
+            phase_headline = f"② 史密奇快照已锁定（{cnt}/9 非单人）"
+            phase_tip = ((smeech_live or {}).get("summary") or "") + " · 8级稳血存钱拉9即可"
             add_ids = list((smeech_live or {}).get("add_units") or [])
             show_ids = list(dict.fromkeys([*add_ids, *snapshot_list]))[:9]
             phase_roster = [_unit_tile(u, is_star=(u in add_ids)) for u in show_ids]
@@ -4252,33 +4252,44 @@ def build_sona_and_smeech_plan(
         else:
             cnt = (smeech_live or {}).get("count", 0)
             add_ids = list((smeech_live or {}).get("add_units") or [])
+            unit_stars_now = _confirmed_unit_stars(scan)
+            two_star_ap = [
+                catalog.name(u) for u in SONA_AP_CARRY_IDS
+                if unit_stars_now.get(u, 0) >= 2 and (u in owned_set or u in collab_list)
+            ]
             if lv8_plan and (cur_lv is None or cur_lv <= 8):
-                phase_headline = f"② 8级法系稳血 & 备战史密奇（当前 {cnt}/9 非单人）"
-                phase_tip = f"{lv8_plan['tip']}（点「📸拍快照 / ✎改棋子」锁定当前盘面防横跳）"
+                phase_headline = f"② 8级稳血 & 史密奇备战（当前 {cnt}/9 非单人）"
+                if two_star_ap:
+                    phase_tip = (
+                        f"可先用2星{two_star_ap[0]}带法装稳血存钱拉9，双羁绊悠米/2星阿狸·梅尔再接班；"
+                        "点「📸拍快照/✎改棋子」可固定补牌"
+                    )
+                else:
+                    phase_tip = f"{lv8_plan['tip']}（点「📸拍快照/✎改棋子」固定盘面）"
                 star_ids = {lv8_plan["carry_id"], lv8_plan["tank_id"], *lv8_plan.get("lv9_add_units", ())}
                 show_ids = list(dict.fromkeys([*lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))[:9]
                 phase_roster = [_unit_tile(u, is_star=(u in star_ids)) for u in show_ids]
                 phase_shop_ids = list(dict.fromkeys([*add_ids, *lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))
             else:
-                phase_headline = f"② 解锁史密奇冲刺（当前 {cnt}/9 非单人羁绊）"
-                phase_tip = ((smeech_live or {}).get("summary") or "9级凑满 9 非单人解锁史密奇") + "（点「📸拍快照」固定方案）"
+                phase_headline = f"② 史密奇9羁绊备战（当前 {cnt}/9 非单人）"
+                phase_tip = ((smeech_live or {}).get("summary") or "缺羁绊可顺手挂巴德+贾克斯") + " · 点「📸拍快照」固定方案"
                 show_ids = list(dict.fromkeys([*add_ids, *((smeech_live or {}).get("snapshot_units") or []), *collab_list[:4]]))[:9]
                 phase_roster = [_unit_tile(u, is_star=(u in add_ids)) for u in show_ids]
                 phase_shop_ids = list(dict.fromkeys([*add_ids, *collab_list[:3]]))
     elif active_phase == "lv9":
         if smeech_unlocked:
-            phase_headline = "③ ✓ 史密奇已解锁 · 9 级任意拼 5 费冲 10"
-            phase_tip = "史密奇已解锁！9 级不用再纠结过渡羁绊，直接上高质量 5 费稳血存钱冲 10，下方为 10 级大成最终阵："
+            phase_headline = "③ ✓ 史密奇已解锁 · 9级拼5费冲10"
+            phase_tip = "9级任意高质量5费稳血存钱冲10（场上无纹章时，发纹章前下掉目标羁绊变灰可控转职），下方为10级参考阵："
             phase_roster = []
             phase_shop_ids = []
         else:
-            phase_headline = "③ 9级冲刺 · 解完史密奇即任意拼 5 费冲 10"
-            phase_tip = "还没解史密奇？切到「②8级&史密奇」拍快照 1 秒算补牌；已解锁直接点「✓已解史密奇」看 10 级大成！"
+            phase_headline = "③ 9级过桥 · 解完史密奇即拼5费冲10"
+            phase_tip = "缺羁绊可切「②史密奇」拍快照或挂巴德+贾克斯；解完直接点「标记已解史密奇」看10级大成。"
             phase_roster = []
             phase_shop_ids = []
     else:
-        phase_headline = "④ 10 级琴女 17 终极完全体"
-        phase_tip = "10 级大成：全员二星五费 + 娑娜拉满上限，底部商店全额高亮 10 级核心卡。"
+        phase_headline = "④ 10级琴女大成"
+        phase_tip = "琴女双回蓝+1输出最佳（客串优先K/DA），前排补肉装，余装给史密奇/副C。"
         phase_roster = []
         phase_shop_ids = []
 
