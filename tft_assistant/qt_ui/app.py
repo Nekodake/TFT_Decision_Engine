@@ -830,8 +830,14 @@ class QtApp(QMainWindow):
             pass
 
     def _persist_overlay_flags(self):
-        prefs = load_overlay_prefs()
-        prefs.update(self.overlay_prefs)
+        # Always preserve fresh on-disk window coordinates saved by overlay drag-release so toggling
+        # a setting never overwrites the user's saved overlay / compact position with stale startup coords.
+        disk_prefs = load_overlay_prefs()
+        prefs = dict(disk_prefs)
+        for k, v in self.overlay_prefs.items():
+            if k in ("x", "y", "compact_x", "compact_y", "collapsed"):
+                continue
+            prefs[k] = v
         prefs["opacity"] = self.overlay_opacity
         prefs["shop_highlight"] = self.shop_highlight_enabled
         prefs["shop_sound"] = self.shop_sound_enabled

@@ -23,6 +23,8 @@ OVERLAY_PREFS_PATH = DATA / "config/overlay.json"
 DEFAULT_OVERLAY_PREFS = {
     "x": None,
     "y": 72,
+    "compact_x": None,
+    "compact_y": None,
     "opacity": 0.98,
     "collapsed": False,
     # Locked-comp shop highlight switches
@@ -78,15 +80,21 @@ _BOOL_PREF_KEYS = (
 )
 
 
+def _clamp_coord(val):
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return max(-16000, min(16000, int(val)))
+    return None
+
+
 def load_overlay_prefs(path=OVERLAY_PREFS_PATH):
     prefs = dict(DEFAULT_OVERLAY_PREFS)
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(saved, dict):
-            if isinstance(saved.get("x"), (int, float)):
-                prefs["x"] = max(0, int(saved["x"]))
-            if isinstance(saved.get("y"), (int, float)):
-                prefs["y"] = max(0, int(saved["y"]))
+            for coord_key in ("x", "y", "compact_x", "compact_y"):
+                cv = _clamp_coord(saved.get(coord_key))
+                if cv is not None:
+                    prefs[coord_key] = cv
             if isinstance(saved.get("opacity"), (int, float)):
                 prefs["opacity"] = round(min(1.0, max(0.65, float(saved["opacity"]))), 2)
             for key in _BOOL_PREF_KEYS:
@@ -101,11 +109,15 @@ def load_overlay_prefs(path=OVERLAY_PREFS_PATH):
 
 
 def save_overlay_prefs(prefs, path=OVERLAY_PREFS_PATH):
-    raw_x = prefs.get("x", DEFAULT_OVERLAY_PREFS["x"])
-    raw_y = prefs.get("y", DEFAULT_OVERLAY_PREFS["y"])
+    cx = _clamp_coord(prefs.get("x", DEFAULT_OVERLAY_PREFS["x"]))
+    cy = _clamp_coord(prefs.get("y", DEFAULT_OVERLAY_PREFS["y"]))
+    ccx = _clamp_coord(prefs.get("compact_x", DEFAULT_OVERLAY_PREFS["compact_x"]))
+    ccy = _clamp_coord(prefs.get("compact_y", DEFAULT_OVERLAY_PREFS["compact_y"]))
     clean = {
-        "x": max(0, int(raw_x)) if isinstance(raw_x, (int, float)) else None,
-        "y": max(0, int(raw_y)) if isinstance(raw_y, (int, float)) else DEFAULT_OVERLAY_PREFS["y"],
+        "x": cx,
+        "y": cy if cy is not None else DEFAULT_OVERLAY_PREFS["y"],
+        "compact_x": ccx,
+        "compact_y": ccy,
         "opacity": round(min(1.0, max(0.65, float(prefs.get("opacity", DEFAULT_OVERLAY_PREFS["opacity"])))), 2),
     }
     for key in _BOOL_PREF_KEYS:

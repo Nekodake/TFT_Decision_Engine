@@ -1187,13 +1187,18 @@ class QtAdviceOverlay(QWidget):
             _apply_font_scale_recursive(self.compact_header, self._font_scale)
             _apply_font_scale_recursive(self.plain_label, self._font_scale)
 
-        sr = _screen_rect_for(self)
-        def_x, def_y = _default_overlay_pos(sr)
         raw_x = self.prefs.get("x")
         raw_y = self.prefs.get("y")
-        init_x = def_x if raw_x is None else max(sr.left(), min(raw_x, sr.right() - OVERLAY_RICH_WIDTH - 12))
-        init_y = def_y if raw_x is None or raw_y is None else max(sr.top(), min(raw_y, sr.bottom() - 120))
-        self.setFixedWidth(OVERLAY_TEXT_WIDTH)
+        saved_screen = (
+            QApplication.screenAt(QPoint(int(raw_x), int(raw_y)))
+            if raw_x is not None and raw_y is not None else None
+        )
+        sr = saved_screen.availableGeometry() if saved_screen is not None else _screen_rect_for(self)
+        def_x, def_y = _default_overlay_pos(sr)
+        rich_w = self._rich_width()
+        init_x = def_x if raw_x is None else max(sr.left(), min(int(raw_x), sr.right() - rich_w - 12))
+        init_y = def_y if raw_x is None or raw_y is None else max(sr.top(), min(int(raw_y), sr.bottom() - 120))
+        self.setFixedWidth(self._text_width())
         self.move(init_x, init_y)
         if not self.compat_mode:
             self.setWindowOpacity(self.opacity)
@@ -1219,10 +1224,17 @@ class QtAdviceOverlay(QWidget):
         _apply_font_scale_recursive(self.plain_label, self._font_scale)
         self.detail_popup.set_font_scale(self.font_scale_mode)
         if self._last_payload is not None and self.structured_mode:
-            self.structured_signature = None
-            self.update_structured(self._last_payload, self._catalog, show=self.visible)
+            self.structured_signature = object()
+            self.update_structured(self._last_payload, self.visible, self._catalog)
         else:
             self._apply_collapse_layout()
+        sr = _screen_rect_for(self)
+        clamped_x = max(sr.left(), min(self.x(), sr.right() - self.width() + 1))
+        clamped_y = max(sr.top(), min(self.y(), sr.bottom() - self.height() + 1))
+        if clamped_x != self.x() or clamped_y != self.y():
+            self.move(clamped_x, clamped_y)
+        if self.detail_popup.visible:
+            self.detail_popup.reposition_for(self, pinned=self.detail_pinned)
 
     def _disarm_reset_confirm(self):
         self._reset_confirm_armed = False
@@ -1259,12 +1271,22 @@ class QtAdviceOverlay(QWidget):
         self.on_reset_initial()
 
     def _save_prefs(self):
-        pos = self._compact_origin if self._compact_comp_id is not None else self.pos()
-        self.prefs["x"] = max(0, pos.x())
-        self.prefs["y"] = max(0, pos.y())
-        self.prefs["opacity"] = self.opacity
-        self.prefs["collapsed"] = self.collapsed
-        save_overlay_prefs(self.prefs)
+        # Merge with fresh on-disk prefs so dragging never reverts unrelated settings toggled in SettingsDialog.
+        merged = load_overlay_prefs()
+        pos = self.pos()
+        if self._compact_comp_id is not None:
+            merged["compact_x"] = pos.x()
+            merged["compact_y"] = pos.y()
+            if self._compact_origin is not None:
+                merged["x"] = self._compact_origin.x()
+                merged["y"] = self._compact_origin.y()
+        else:
+            merged["x"] = pos.x()
+            merged["y"] = pos.y()
+        merged["opacity"] = self.opacity
+        merged["collapsed"] = self.collapsed
+        merged["overlay_font_scale"] = self.font_scale_mode
+        self.prefs = save_overlay_prefs(merged)
 
     def reset_position(self):
         if self._compact_comp_id is not None:
@@ -1274,7 +1296,13 @@ class QtAdviceOverlay(QWidget):
         def_x, def_y = _default_overlay_pos(_screen_rect_for(self))
         self.move(def_x, def_y)
         self._apply_collapse_layout()
-        self._save_prefs()
+        merged = load_overlay_prefs()
+        merged["x"] = def_x
+        merged["y"] = def_y
+        merged["compact_x"] = None
+        merged["compact_y"] = None
+        merged["collapsed"] = False
+        self.prefs = save_overlay_prefs(merged)
         if self.detail_pinned and self.detail_popup.visible and self._active_detail:
             self.detail_popup.reposition_for(self, pinned=True)
 
@@ -1453,10 +1481,20 @@ class QtAdviceOverlay(QWidget):
         self.structured_signature = None
         self.update_structured(payload, self.visible, self._catalog)
         self._fit_height()
-        # Stay in place at the current overlay top-left position (only clamp inside screen).
+        # Restore previously remembered compact-mode position if saved; otherwise stay at current overlay top-left.
+        fresh_prefs = load_overlay_prefs()
+        cx_saved = fresh_prefs.get("compact_x")
+        cy_saved = fresh_prefs.get("compact_y")
+        if cx_saved is not None and cy_saved is not None:
+            c_scr = QApplication.screenAt(QPoint(int(cx_saved), int(cy_saved)))
+            csr = c_scr.geometry() if c_scr is not None else sr
+            target_x, target_y = int(cx_saved), int(cy_saved)
+        else:
+            csr = sr
+            target_x, target_y = origin.x(), origin.y()
         self.move(
-            max(sr.left(), min(origin.x(), sr.right() - self.width() + 1)),
-            max(sr.top(), min(origin.y(), sr.bottom() - self.height() + 1)),
+            max(csr.left(), min(target_x, csr.right() - self.width() + 1)),
+            max(csr.top(), min(target_y, csr.bottom() - self.height() + 1)),
         )
 
     def _toggle_compact_height(self):
@@ -1581,11 +1619,17 @@ class QtAdviceOverlay(QWidget):
                     return
                 hint_h = max(hint_h, body_h + hdr_h + 26)
 
+            sr_fit = _screen_rect_for(self)
+            max_h = max(240, sr_fit.height() - 24)
+            hint_h = min(hint_h, max_h)
+
             if not allow_shrink and hint_h < self.height():
-                hint_h = self.height()
+                hint_h = min(self.height(), max_h)
 
             if self.height() != hint_h or self.width() != target_w:
                 self.resize(target_w, hint_h)
+            if self.y() + self.height() > sr_fit.bottom() + 1:
+                self.move(self.x(), max(sr_fit.top(), sr_fit.bottom() - self.height() + 1))
         except RuntimeError:
             pass
 

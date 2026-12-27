@@ -192,6 +192,40 @@ class TrayAndHotfixTests(unittest.TestCase):
         _apply_font_scale_recursive(root, 1.0)
         self.assertIn("font-size: 10px", child.styleSheet())
 
+    def test_overlay_position_memory_multimonitor_and_settings_preserve(self):
+        import tempfile
+        from tft_assistant.overlay_model import load_overlay_prefs, save_overlay_prefs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "overlay.json"
+            save_overlay_prefs(
+                {"x": -1180, "y": 95, "compact_x": -960, "compact_y": 140, "overlay_font_scale": "large"},
+                path=p,
+            )
+            loaded = load_overlay_prefs(path=p)
+            self.assertEqual(loaded["x"], -1180)
+            self.assertEqual(loaded["y"], 95)
+            self.assertEqual(loaded["compact_x"], -960)
+            self.assertEqual(loaded["compact_y"], 140)
+            self.assertEqual(loaded["overlay_font_scale"], "large")
+
+        # Live set_font_scale on rendered structured overlay must not raise and must clamp inside screen.
+        win = self._make_app()
+        ov = win._create_overlay()
+        self.addCleanup(ov.close_overlay)
+        ov.update_structured(
+            {"signature": "test-font-scale", "mode": "comps", "hud_badge": "3-2", "items": [], "footer": "测试页脚"},
+            True,
+            win.catalog,
+        )
+        ov.set_font_scale("xlarge")
+        self.assertEqual(ov.font_scale_mode, "xlarge")
+        self.assertGreater(ov.maximumWidth(), 450)
+        self.assertGreater(ov.detail_popup.maximumWidth(), 450)
+        ov.set_font_scale("normal")
+        self.assertEqual(ov.font_scale_mode, "normal")
+        self.assertEqual(ov.maximumWidth(), 416)
+
 
 if __name__ == "__main__":
     unittest.main()
