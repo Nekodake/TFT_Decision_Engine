@@ -226,6 +226,98 @@ class TrayAndHotfixTests(unittest.TestCase):
         self.assertEqual(ov.font_scale_mode, "normal")
         self.assertEqual(ov.maximumWidth(), 416)
 
+    def test_hover_detail_popup_toggle_and_right_click_button_fallback(self):
+        import tempfile
+        from pathlib import Path
+        from tft_assistant.overlay_model import DEFAULT_OVERLAY_PREFS, load_overlay_prefs, save_overlay_prefs
+        from tft_assistant.qt_ui.dialogs import QtSettingsDialog
+
+        self.assertTrue(DEFAULT_OVERLAY_PREFS["hover_detail_popup"])
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "overlay.json"
+            save_overlay_prefs({"hover_detail_popup": False}, path=p)
+            self.assertFalse(load_overlay_prefs(path=p)["hover_detail_popup"])
+
+        win = self._make_app()
+        ov = win._create_overlay()
+        self.addCleanup(ov.close_overlay)
+        sample_detail = {
+            "kind": "augment",
+            "augment_id": None,
+            "key": ("test", "sample"),
+            "name": "测试详情",
+            "tier_label": "S级",
+            "reasons": ["测试理由"],
+        }
+        ov.update_structured(
+            {
+                "signature": "test-hover-toggle",
+                "mode": "comps",
+                "hud_badge": "3-2",
+                "items": [],
+                "default_detail": sample_detail,
+                "footer": "测试页脚",
+            },
+            True,
+            win.catalog,
+        )
+
+        # Default ON: hover schedules popup timer, pin_btn reads "固定详情"
+        ov.set_hover_detail_enabled(True)
+        self.assertEqual(ov.pin_btn.text(), "固定详情")
+        ov._card_hover(None, sample_detail, True)
+        self.assertTrue(ov._hover_timer.isActive())
+        ov._fire_hover_popup()
+        self.assertTrue(ov.detail_popup.visible)
+        self.assertFalse(ov.detail_pinned)
+
+        # Turning OFF immediately hides unpinned hover popup and switches button to "展开详情"
+        ov.set_hover_detail_enabled(False)
+        self.assertFalse(ov.detail_popup.visible)
+        self.assertEqual(ov.pin_btn.text(), "展开详情")
+
+        # Hover & left-click do NOT open popup when hover_detail_enabled is False
+        ov._card_hover(None, sample_detail, True)
+        self.assertFalse(ov._hover_timer.isActive())
+        self.assertFalse(ov.detail_popup.visible)
+        ov._card_left_click(None, sample_detail)
+        self.assertFalse(ov.detail_popup.visible)
+
+        # Right-click opens & pins detail popup; second right-click closes it
+        ov._card_right_click(None, sample_detail)
+        self.assertTrue(ov.detail_pinned)
+        self.assertTrue(ov.detail_popup.visible)
+        self.assertEqual(ov.pin_btn.text(), "收起详情")
+        ov._card_right_click(None, sample_detail)
+        self.assertFalse(ov.detail_pinned)
+        self.assertFalse(ov.detail_popup.visible)
+        self.assertEqual(ov.pin_btn.text(), "展开详情")
+
+        # Top header button opens & closes detail popup
+        ov.pin_btn.click()
+        self.assertTrue(ov.detail_pinned)
+        self.assertTrue(ov.detail_popup.visible)
+        ov.pin_btn.click()
+        self.assertFalse(ov.detail_pinned)
+        self.assertFalse(ov.detail_popup.visible)
+
+        # SettingsDialog keeps Tab 1 & Tab 2 toggles synced
+        dlg = QtSettingsDialog(win)
+        self.addCleanup(dlg.close)
+        self.assertEqual(dlg.hover_detail_toggle.isChecked(), bool(win.hover_detail_popup))
+        self.assertEqual(dlg.pref_toggles["hover_detail_popup"].isChecked(), bool(win.hover_detail_popup))
+
+    def test_sponsors_list_ordering_and_no_amounts(self):
+        from tft_assistant.qt_ui.dialogs import load_local_sponsors
+
+        data = load_local_sponsors()
+        names = [row["name"] for row in data["sponsors"]]
+        self.assertEqual(names, ["馒头", "六百个提莫", "波奇", "黑山老妖", "AAA直升机批发科比"])
+        for row in data["sponsors"]:
+            combined = f"{row['name']} {row.get('note', '')}"
+            for forbidden in ("¥", "￥", "元", "100", "20", "15"):
+                self.assertNotIn(forbidden, combined)
+
 
 if __name__ == "__main__":
     unittest.main()

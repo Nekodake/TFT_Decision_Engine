@@ -48,6 +48,7 @@ DEFAULT_OVERLAY_PREFS = {
     "show_pacing_hint": True,
     "recording_mode": False,
     "overlay_compat_mode": False,
+    "hover_detail_popup": True,
     "launch_at_startup": False,
     "minimize_to_tray": False,
     "welcome_seen": False,
@@ -74,6 +75,7 @@ _BOOL_PREF_KEYS = (
     "show_pacing_hint",
     "recording_mode",
     "overlay_compat_mode",
+    "hover_detail_popup",
     "launch_at_startup",
     "minimize_to_tray",
     "welcome_seen",
@@ -3946,6 +3948,12 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             target_line = "通用评级（未锁阵，锁阵后自动按目标阵容调权）"
         top_name = items[0]["name"] if items else "识别中"
         sig = ("augments", hud_badge, target_line, tuple((it["id"], it["name"], it["tags"], it["fit_summary"], it.get("recommended_comps_line"), it["is_owned"]) for it in items))
+        hover_on = bool(cfg.get("hover_detail_popup", True))
+        aug_footer = (
+            f"左键记录已选 · 悬停/右键长看理由 · {CAPTURE_HOTKEY} 刷新"
+            if hover_on
+            else f"左键记录已选 · 右键/上方按钮看理由 · {CAPTURE_HOTKEY} 刷新"
+        )
         return {
             "mode": "augments",
             "comp_id": active_target_id,
@@ -3956,8 +3964,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             "shop_highlight_slots": [],
             "excluded_count": len(excluded),
             "collapsed_text": f"◆ 海克斯 · {stage_lbl}  |  ★ {top_name}",
-            "footer": f"左键记录已选 · 悬停/右键长看理由 · {CAPTURE_HOTKEY} 刷新",
-            "signature": sig,
+            "footer": aug_footer,
+            "signature": (*sig, hover_on),
         }
 
     # 1b) Armory / Anvil selection mode (Artifact / Radiant / Completed / Component / Emblem)
@@ -4034,6 +4042,12 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             "artifacts", armory_kind, hud_badge, target_line,
             tuple((it["id"], it["tags"], it["summary"], it.get("advice_line")) for it in art_items),
         )
+        hover_on = bool(cfg.get("hover_detail_popup", True))
+        art_footer = (
+            f"悬停/右键长看{kind_lbl}详情 · 选完自动返回盘面 · {CAPTURE_HOTKEY} 刷新"
+            if hover_on
+            else f"右键/上方按钮看{kind_lbl}详情 · 选完自动返回盘面 · {CAPTURE_HOTKEY} 刷新"
+        )
         return {
             "mode": "artifacts",
             "comp_id": active_target_id,
@@ -4045,8 +4059,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             "shop_highlight_slots": [],
             "excluded_count": len(excluded),
             "collapsed_text": f"◆ {badge_title} · ★ {top_art}",
-            "footer": f"悬停/右键长看{kind_lbl}详情 · 选完自动返回盘面 · {CAPTURE_HOTKEY} 刷新",
-            "signature": sig,
+            "footer": art_footer,
+            "signature": (*sig, hover_on),
         }
 
     stage_str = scan.get("stage") or ""
@@ -4307,8 +4321,12 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 "detail": detail,
                 "default_detail": detail,
                 "collapsed_text": collapsed_text,
-                "footer": f"悬停看详情 · 右键卡片长显站位/过渡 · {CAPTURE_HOTKEY} 刷新 · {QUICK_LOOKUP_HOTKEY} 快查",
-                "signature": sig,
+                "footer": (
+                    f"悬停看详情 · 右键卡片长显站位/过渡 · {CAPTURE_HOTKEY} 刷新 · {QUICK_LOOKUP_HOTKEY} 快查"
+                    if bool(cfg.get("hover_detail_popup", True))
+                    else f"右键卡片或点上方「展开详情」看站位/过渡 · {CAPTURE_HOTKEY} 刷新 · {QUICK_LOOKUP_HOTKEY} 快查"
+                ),
+                "signature": (*sig, bool(cfg.get("hover_detail_popup", True))),
             }
 
     # 3) Top 3 Direction Recommendations Mode
@@ -4528,6 +4546,10 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         "pool_count": len(allowed),
         "default_detail": items[0]["detail"] if items else None,
         "collapsed_text": collapsed_text,
-        "footer": f"{pool_prefix}悬停看详情 · 右键长显站位 · {CAPTURE_HOTKEY} 刷新",
-        "signature": sig,
+        "footer": (
+            f"{pool_prefix}悬停看详情 · 右键长显站位 · {CAPTURE_HOTKEY} 刷新"
+            if bool(cfg.get("hover_detail_popup", True))
+            else f"{pool_prefix}右键卡片或点上方「展开详情」看站位 · {CAPTURE_HOTKEY} 刷新"
+        ),
+        "signature": (*sig, bool(cfg.get("hover_detail_popup", True))),
     }

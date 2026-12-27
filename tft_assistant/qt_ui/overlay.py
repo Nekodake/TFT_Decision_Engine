@@ -1004,6 +1004,7 @@ class QtAdviceOverlay(QWidget):
 
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
+        self.hover_detail_enabled = bool(self.prefs.get("hover_detail_popup", True))
         self.font_scale_mode = str(self.prefs.get("overlay_font_scale") or "normal").strip().lower()
         self._font_scale = _font_scale_factor(self.font_scale_mode)
         self.detail_pinned = False
@@ -1086,6 +1087,7 @@ class QtAdviceOverlay(QWidget):
             )
             header.addWidget(self.s19_btn)
         self.pin_btn = _mini_btn("固定详情", self.toggle_detail_pin, active=False)
+        self._sync_pin_button()
         header.addWidget(self.pin_btn)
         self._reset_confirm_armed = False
         self._reset_confirm_timer = QTimer(self)
@@ -1413,10 +1415,26 @@ class QtAdviceOverlay(QWidget):
             self.on_exclude_comp(comp_id)
 
     def _sync_pin_button(self):
-        self.pin_btn.setText("收起详情" if self.detail_pinned else "固定详情")
+        if self.detail_pinned:
+            self.pin_btn.setText("收起详情")
+            self.pin_btn.setToolTip("收起当前展开的右侧详情弹窗")
+        elif self.hover_detail_enabled:
+            self.pin_btn.setText("固定详情")
+            self.pin_btn.setToolTip("固定展开右侧详情弹窗（也可鼠标悬停或右键卡片查看）")
+        else:
+            self.pin_btn.setText("展开详情")
+            self.pin_btn.setToolTip("展开/收起右侧详情弹窗（已关闭悬停展开，可点此或右键卡片展开）")
         self.pin_btn.setProperty("active", "true" if self.detail_pinned else "false")
         self.pin_btn.style().unpolish(self.pin_btn)
         self.pin_btn.style().polish(self.pin_btn)
+
+    def set_hover_detail_enabled(self, enabled: bool) -> None:
+        self.hover_detail_enabled = bool(enabled)
+        self.prefs["hover_detail_popup"] = self.hover_detail_enabled
+        if not self.hover_detail_enabled and not self.detail_pinned:
+            self._pending_hover = None
+            self._hide_popup_now()
+        self._sync_pin_button()
 
     def set_refreshing(self, busy: bool):
         if not self.refresh_btn:
@@ -1709,6 +1727,8 @@ class QtAdviceOverlay(QWidget):
             self._restore_full_pos = None
 
     def _card_hover(self, card, detail, entered):
+        if not self.hover_detail_enabled:
+            return
         if entered:
             if self.detail_pinned:
                 return
@@ -1754,7 +1774,7 @@ class QtAdviceOverlay(QWidget):
         self.detail_popup.show_for(None, self, detail, self._catalog, pinned=True)
 
     def _fire_hover_popup(self):
-        if self.detail_pinned or not self._pending_hover or not self.visible:
+        if not self.hover_detail_enabled or self.detail_pinned or not self._pending_hover or not self.visible:
             return
         card, detail = self._pending_hover
         if self._hovered_card is not card:
@@ -1818,10 +1838,7 @@ class QtAdviceOverlay(QWidget):
         self.structured_signature = None
         if self.detail_pinned or self.detail_popup.visible:
             self.detail_pinned = False
-            self.pin_btn.setText("固定详情")
-            self.pin_btn.setProperty("active", "false")
-            self.pin_btn.style().unpolish(self.pin_btn)
-            self.pin_btn.style().polish(self.pin_btn)
+            self._sync_pin_button()
             self._hide_popup_now()
         if text != self.text:
             self.text = text

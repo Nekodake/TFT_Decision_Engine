@@ -700,6 +700,17 @@ class QtSettingsDialog(QDialog):
         compat_row.addWidget(compat_hint, 1)
         ol.addLayout(compat_row)
 
+        hover_row = QHBoxLayout()
+        hover_row.setSpacing(10)
+        self.hover_detail_toggle = PillToggle("鼠标悬浮展开详情")
+        self.hover_detail_toggle.setChecked(bool(getattr(app_ref, "hover_detail_popup", True)))
+        self.hover_detail_toggle.toggled.connect(lambda c: self._on_tab1_shop_toggle("hover_detail_popup", c))
+        hover_row.addWidget(self.hover_detail_toggle)
+        hover_hint = QLabel("关闭后仅通过右键卡片或悬浮窗上方「展开详情」按钮打开详情")
+        hover_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        hover_row.addWidget(hover_hint, 1)
+        ol.addLayout(hover_row)
+
         tray_row = QHBoxLayout()
         tray_row.setSpacing(14)
         self.autostart_toggle = PillToggle("开机自动启动（静默进托盘）")
@@ -904,6 +915,7 @@ class QtSettingsDialog(QDialog):
             "按个人习惯自由开关悬浮窗内的额外提醒模块与自动巡检功能（即时生效并自动保存）。",
             [
                 ("auto_board_scan", "自动静默巡检盘面（1 阶段 3 秒 / 2 阶段起 5 秒）", "关闭后仅在按扫描快捷键或点悬浮窗「刷新」时扫描"),
+                ("hover_detail_popup", "鼠标悬浮自动展开右侧详情弹窗", "默认开启；关闭后仅通过右键点击卡片或悬浮窗上方「展开详情」按钮展开详情，避免鼠标经过误触"),
                 ("auto_new_match", "新对局自动重置状态", "切到下一局 1 阶段时自动解开旧锁阵、清空旧海克斯与装备"),
                 ("show_seraphine_alert", "2-1 ~ 2-3 萨勒芬妮解锁高亮提醒", "含萨勒芬妮阵容在 2-1~2-2 金标、2-3 首选红标提醒 D 4 次"),
                 ("show_reforge_hint", "重铸器多余散件重铸建议", "检测到备战席有重铸器时，计算重铸命中率并注明副C用途"),
@@ -957,6 +969,12 @@ class QtSettingsDialog(QDialog):
                 self.compat_mode_toggle.blockSignals(True)
                 self.compat_mode_toggle.setChecked(cmp_on)
                 self.compat_mode_toggle.blockSignals(False)
+        if "hover_detail_popup" in self.pref_toggles and hasattr(self, "hover_detail_toggle"):
+            hov_on = bool(self.pref_toggles["hover_detail_popup"].isChecked())
+            if self.hover_detail_toggle.isChecked() != hov_on:
+                self.hover_detail_toggle.blockSignals(True)
+                self.hover_detail_toggle.setChecked(hov_on)
+                self.hover_detail_toggle.blockSignals(False)
 
     def _on_tab1_shop_toggle(self, key, checked):
         tog = getattr(self, "pref_toggles", {}).get(key)

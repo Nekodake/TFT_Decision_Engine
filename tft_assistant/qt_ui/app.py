@@ -205,6 +205,7 @@ class QtApp(QMainWindow):
         self.shop_sound_enabled = prefs["shop_sound"]
         self.recording_mode = bool(prefs.get("recording_mode", False))
         self.overlay_compat_mode = bool(prefs.get("overlay_compat_mode", False))
+        self.hover_detail_popup = bool(prefs.get("hover_detail_popup", True))
         self.overlay_font_scale = str(prefs.get("overlay_font_scale") or "normal").strip().lower()
         self.minimize_to_tray = bool(prefs.get("minimize_to_tray", False))
         self.launch_at_startup = bool(prefs.get("launch_at_startup", False) or is_autostart_enabled())
@@ -843,6 +844,7 @@ class QtApp(QMainWindow):
         prefs["shop_sound"] = self.shop_sound_enabled
         prefs["auto_board_scan"] = self.auto_board_scan
         prefs["recording_mode"] = self.recording_mode
+        prefs["hover_detail_popup"] = self.hover_detail_popup
         prefs["overlay_font_scale"] = self.overlay_font_scale
         self.overlay_prefs = save_overlay_prefs(prefs)
 
@@ -908,6 +910,20 @@ class QtApp(QMainWindow):
             self.set_status("已关闭「悬浮窗防闪烁兼容模式」：恢复圆角毛玻璃透明悬浮窗。")
         debug.record("overlay.compat_mode_changed", enabled=self.overlay_compat_mode)
 
+    def set_hover_detail_popup(self, enabled):
+        val = bool(enabled)
+        self.hover_detail_popup = val
+        self.overlay_prefs["hover_detail_popup"] = val
+        self._persist_overlay_flags()
+        if self.overlay is not None:
+            self.overlay.set_hover_detail_enabled(val)
+        self.update_overlay()
+        if val:
+            self.set_status("已开启「鼠标悬浮展开详情」：鼠标移到悬浮窗卡片上即可自动展开右侧详情。")
+        else:
+            self.set_status("已关闭「鼠标悬浮展开详情」：现在仅右键点击卡片或点击悬浮窗上方「展开详情」按钮打开详情。")
+        debug.record("overlay.hover_detail_changed", enabled=val)
+
     def set_overlay_pref(self, key, enabled):
         val = bool(enabled)
         if key == "shop_highlight":
@@ -924,6 +940,9 @@ class QtApp(QMainWindow):
             return
         if key == "overlay_compat_mode":
             self.set_overlay_compat_mode(val)
+            return
+        if key == "hover_detail_popup":
+            self.set_hover_detail_popup(val)
             return
         if key == "launch_at_startup":
             self.set_launch_at_startup(val)
@@ -1029,6 +1048,7 @@ class QtApp(QMainWindow):
         self.shop_sound_enabled = bool(DEFAULT_OVERLAY_PREFS["shop_sound"])
         self.set_recording_mode(bool(DEFAULT_OVERLAY_PREFS["recording_mode"]))
         self.set_overlay_compat_mode(bool(DEFAULT_OVERLAY_PREFS["overlay_compat_mode"]))
+        self.set_hover_detail_popup(bool(DEFAULT_OVERLAY_PREFS["hover_detail_popup"]))
         self.auto_board_scan_changed(bool(DEFAULT_OVERLAY_PREFS["auto_board_scan"]))
         self._last_shop_fingerprint = None
         self._persist_overlay_flags()
