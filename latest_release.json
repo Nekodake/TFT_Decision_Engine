@@ -1,28 +1,28 @@
 {
-  "version": "1.4.8",
-  "tag": "v1.4.8",
-  "name": "云顶决策助手 TDE v1.4.8",
+  "version": "1.4.9",
+  "tag": "v1.4.9",
+  "name": "云顶决策助手 TDE v1.4.9",
   "published_at": "2026-12-27",
-  "size": 152343413,
-  "sha256": "32e463a6be460036a8232cf2d106d6abb7d7e3c23eca9462151dae933ef26706",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.8",
+  "size": 152346108,
+  "sha256": "c97fa9e999999a9eed8674e7a0008a767363e7c32c3054d4c90565fdb140f90b",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v1.4.9",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.8/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.9/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "f6e472ed31d59067",
-    "size": 9142369,
-    "sha256": "e16dc0dc221648b1fd766ff1b63ce81586bf8ca00563491ca75e65a200bba875",
+    "size": 9142900,
+    "sha256": "dee481cc057194bfaa339e2d4650e5c049b621d982efc6ff18bc8cc353c9c254",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.8/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.8/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.8/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.8/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.8/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.9/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.9/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.9/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v1.4.9/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v1.4.9/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 彻底修复对局中后期刷新商店或战斗特效遮挡时，顶部阶段号单帧 OCR 误判引发的「已锁定阵容突然自动重置解锁」问题：新增中后期盘面硬校验（等级 ≥ 5 / 激活羁绊 ≥ 3 / 穿戴成装且激活羁绊 ≥ 2 时绝不误判为 1 阶段新局），并在未经过大厅空窗或新游戏窗口句柄切换时强制连续 2 帧确认防抖；同时修复同赛季小补丁后台刷新时清空当前锁阵的问题。\n2. 主窗口右下角「新对局」旁新增紧凑型「赞助致谢」入口：黑金纯名字徽章墙展示社区赞助支持者名单，内置一键直达爱发电支持主页，并支持从国内高速镜像实时同步最新赞助名单（无需重新发包即可即时更新）。"
+  "notes": "1. 紧急修复开启「关闭后最小化到系统托盘」或「开机自动启动」后，托盘菜单绑定方法名错误（toggle_overlay_manual / show_update_dialog）导致的点击关闭仍直接退出、以及重启时报错 AttributeError 无法打开软件的问题；同时禁用隐藏至托盘期间子弹窗关闭引发的误退出（setQuitOnLastWindowClosed(False)）并加固托盘恢复焦点逻辑。\n2. 顺带修复海克斯三选一期间点击刷新按钮触发极速重扫时，读取校准配置引用不存在属性（self.calibration -> self._effective_calibration()）的潜在报错。"
 }
