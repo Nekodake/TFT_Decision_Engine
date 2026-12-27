@@ -546,6 +546,13 @@ class QtApp(QMainWindow):
         self.status_label.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 12px;")
         fl.addWidget(self.status_label, 1)
 
+        self.sponsors_btn = QPushButton("赞助致谢")
+        self.sponsors_btn.setProperty("variant", "ghost")
+        self.sponsors_btn.setToolTip("查看开源项目赞助致谢名单与爱发电支持主页")
+        self.sponsors_btn.setStyleSheet(f"color: {GOLD_HEX}; font-size: 11.5px; padding: 3px 10px;")
+        self.sponsors_btn.clicked.connect(lambda: self.open_sponsors_dialog())
+        fl.addWidget(self.sponsors_btn)
+
         new_btn = QPushButton("新对局")
         new_btn.setProperty("variant", "ghost")
         new_btn.clicked.connect(self.new_state)

@@ -913,17 +913,6 @@ class QtSettingsDialog(QDialog):
         self._sync_toggle_dependencies()
         self.tabs.addTab(toggles_tab, "商店高亮与提醒开关")
 
-        # Tab 3: Dedicated Sponsor Thank-You & Voluntary Support Tab
-        self.sponsors_panel = SponsorsPanel(fetch_remote=False)
-        self._sponsors_tab_idx = self.tabs.addTab(self.sponsors_panel, "赞助与致谢")
-        self._sponsors_refreshed = False
-        self.tabs.currentChanged.connect(self._on_tab_changed)
-
-    def _on_tab_changed(self, idx: int):
-        if idx == self._sponsors_tab_idx and not self._sponsors_refreshed:
-            self._sponsors_refreshed = True
-            self.sponsors_panel.refresh_remote()
-
     def _sync_toggle_dependencies(self):
         hl_on = bool(self.pref_toggles["shop_highlight"].isChecked())
         for k in ("shop_hl_priority", "shop_hl_core", "shop_hl_early"):
@@ -2009,7 +1998,7 @@ def fetch_remote_sponsors(timeout: float = 4.0) -> dict | None:
 
 
 class SponsorsPanel(QWidget):
-    """Reusable obsidian-gold sponsor thank-you wall & voluntary Aifadian support panel."""
+    """Compact obsidian-gold sponsor thank-you names & voluntary Aifadian support panel."""
 
     _remote_loaded = Signal(dict)
     _remote_failed = Signal()
@@ -2024,58 +2013,34 @@ class SponsorsPanel(QWidget):
         self._remote_failed.connect(self._on_remote_failed)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(6, 10, 6, 6)
-        root.setSpacing(12)
+        root.setContentsMargins(4, 4, 4, 2)
+        root.setSpacing(10)
 
         top = QHBoxLayout()
-        title = QLabel("TDE 赞助致谢名单")
-        title.setFont(qfont(13, True))
+        title = QLabel("赞助致谢")
+        title.setFont(qfont(12, True))
         title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         top.addWidget(title)
         top.addStretch(1)
         self._status_lbl = QLabel("免费开源 · 纯自愿支持")
-        self._status_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        self._status_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10.5px;")
         top.addWidget(self._status_lbl)
         root.addLayout(top)
 
-        intro_card = GlassCard(radius=11, clickable=False)
+        intro_card = GlassCard(radius=10, clickable=False)
         il = QVBoxLayout(intro_card)
-        il.setContentsMargins(14, 12, 14, 12)
-        il.setSpacing(6)
-        intro_lbl = QLabel(
-            "TDE 全部核心功能永久免费开源，无付费墙、不读取或修改游戏内存。"
-            "如果助手帮你多吃了一把鸡，欢迎在爱发电随缘发电支持项目长期维护与新赛季适配。"
-        )
+        il.setContentsMargins(12, 9, 12, 9)
+        il.setSpacing(4)
+        intro_lbl = QLabel("TDE 全部核心功能永久免费开源，感谢以下支持项目持续更新的老板：")
         intro_lbl.setWordWrap(True)
-        intro_lbl.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px; line-height: 1.45;")
+        intro_lbl.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11px;")
         il.addWidget(intro_lbl)
         self._hint_lbl = QLabel("")
         self._hint_lbl.setWordWrap(True)
         self._hint_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self._hint_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        self._hint_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10.5px;")
         il.addWidget(self._hint_lbl)
-
-        action_row = QHBoxLayout()
-        action_row.setSpacing(8)
-        self._afd_btn = QPushButton("前往爱发电支持作者")
-        self._afd_btn.setProperty("variant", "gold")
-        self._afd_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl(self._payload.get("aifadian_url") or AIFADIAN_URL))
-        )
-        action_row.addWidget(self._afd_btn)
-        self._refresh_btn = QPushButton("同步最新名单")
-        self._refresh_btn.setProperty("variant", "ghost")
-        self._refresh_btn.setToolTip("从项目仓库拉取最新赞助致谢名单（无需更新安装包）")
-        self._refresh_btn.clicked.connect(self.refresh_remote)
-        action_row.addWidget(self._refresh_btn)
-        action_row.addStretch(1)
-        il.addLayout(action_row)
         root.addWidget(intro_card)
-
-        sec_hdr = QLabel("特别鸣谢赞助者")
-        sec_hdr.setFont(qfont(10.5, True))
-        sec_hdr.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; padding-left: 2px;")
-        root.addWidget(sec_hdr)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -2085,10 +2050,27 @@ class SponsorsPanel(QWidget):
         host.setObjectName("sponsorsScrollHost")
         host.setStyleSheet("#sponsorsScrollHost { background: transparent; }")
         self._list_lay = QVBoxLayout(host)
-        self._list_lay.setContentsMargins(0, 0, 6, 0)
-        self._list_lay.setSpacing(8)
+        self._list_lay.setContentsMargins(2, 2, 4, 2)
+        self._list_lay.setSpacing(6)
         scroll.setWidget(host)
         root.addWidget(scroll, 1)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+        self._afd_btn = QPushButton("前往爱发电支持")
+        self._afd_btn.setProperty("variant", "gold")
+        self._afd_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl(self._payload.get("aifadian_url") or AIFADIAN_URL))
+        )
+        action_row.addWidget(self._afd_btn)
+        self._refresh_btn = QPushButton("同步名单")
+        self._refresh_btn.setProperty("variant", "ghost")
+        self._refresh_btn.setToolTip("从项目仓库拉取最新赞助致谢名单（无需更新安装包）")
+        self._refresh_btn.clicked.connect(self.refresh_remote)
+        action_row.addWidget(self._refresh_btn)
+        action_row.addStretch(1)
+        self.action_row = action_row
+        root.addLayout(action_row)
 
         self._render_sponsors()
 
@@ -2100,7 +2082,7 @@ class SponsorsPanel(QWidget):
             return
         self._loading = True
         self._refresh_btn.setEnabled(False)
-        self._status_lbl.setText("正在同步最新名单...")
+        self._status_lbl.setText("正在同步...")
 
         def _worker():
             remote = fetch_remote_sponsors(timeout=3.5)
@@ -2130,10 +2112,10 @@ class SponsorsPanel(QWidget):
         qq = self._payload.get("qq_group") or "1051977533"
         updated = self._payload.get("updated_at") or ""
         self._hint_lbl.setText(
-            f"发电后可在爱发电私信或在官方 QQ 群 {qq} 告知希望展示的昵称，将同步写入致谢名单。"
+            f"发电后可在爱发电私信或 QQ 群 {qq} 告知希望展示的昵称。"
         )
         if updated:
-            self._status_lbl.setText(f"免费开源 · 名单更新于 {updated}")
+            self._status_lbl.setText(f"免费开源 · 更新于 {updated}")
         else:
             self._status_lbl.setText("免费开源 · 纯自愿支持")
 
@@ -2141,62 +2123,69 @@ class SponsorsPanel(QWidget):
         anon = int(self._payload.get("anonymous_count") or 0)
 
         if sponsors:
-            for idx, item in enumerate(sponsors, start=1):
-                card = GlassCard(radius=10, clickable=False)
-                row = QHBoxLayout(card)
-                row.setContentsMargins(14, 10, 14, 10)
-                row.setSpacing(10)
-                row.addWidget(pill_badge(f"#{idx}", GOLD_BRIGHT_HEX))
-                name_lbl = QLabel(item["name"])
-                name_lbl.setFont(qfont(11.5, True))
-                name_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-                name_lbl.setStyleSheet(f"color: {FG_HEX};")
-                row.addWidget(name_lbl)
-                if item.get("note"):
-                    note_lbl = QLabel(item["note"])
-                    note_lbl.setWordWrap(True)
-                    note_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
-                    row.addWidget(note_lbl, 1)
-                else:
-                    row.addStretch(1)
-                self._list_lay.addWidget(card)
+            # Compact wrapping rows of clean name pills (no rank numbers, no giant leaderboard rows)
+            row_lay = None
+            row_chars = 0
+            max_row_chars = 36
+            for item in sponsors:
+                name = item["name"]
+                note = item.get("note") or ""
+                display = f"{name} · {note}" if note else name
+                est_len = sum(2 if ord(ch) > 127 else 1 for ch in display) + 4
+                if row_lay is None or (row_chars > 0 and row_chars + est_len > max_row_chars):
+                    if row_lay is not None:
+                        row_lay.addStretch(1)
+                    row_lay = QHBoxLayout()
+                    row_lay.setSpacing(6)
+                    self._list_lay.addLayout(row_lay)
+                    row_chars = 0
+                chip = QLabel(display)
+                chip.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                chip.setStyleSheet(
+                    "QLabel { "
+                    "background-color: rgba(27, 31, 42, 0.94); "
+                    "border: 1px solid rgba(229, 197, 122, 0.34); "
+                    f"color: {FG_HEX}; font-size: 11px; font-weight: 600; "
+                    "padding: 4px 10px; border-radius: 7px; }"
+                )
+                row_lay.addWidget(chip)
+                row_chars += est_len
+            if row_lay is not None:
+                row_lay.addStretch(1)
         else:
-            empty = QLabel("感谢每一位使用和反馈建议的玩家，期待首位署名赞助者。")
-            empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 12px;")
+            empty = QLabel("感谢每一位使用和反馈建议的玩家。")
+            empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
             self._list_lay.addWidget(empty)
 
         if anon > 0:
-            anon_lbl = QLabel(f"以及 {anon} 位默默支持的不留名赞助者（随时欢迎私信或进群补充署名）。")
+            anon_lbl = QLabel(f"以及 {anon} 位默默支持的不留名赞助者（欢迎私信或进群补充署名）。")
             anon_lbl.setWordWrap(True)
-            anon_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px; padding: 4px 2px;")
+            anon_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10.5px; padding-top: 4px;")
             self._list_lay.addWidget(anon_lbl)
 
         self._list_lay.addStretch(1)
 
 
 class QtSponsorsDialog(QDialog):
-    """Standalone dialog wrapper around SponsorsPanel."""
+    """Compact standalone dialog wrapper around SponsorsPanel."""
 
     def __init__(self, *, parent=None, fetch_remote: bool = True):
         super().__init__(parent)
-        self.setWindowTitle("赞助致谢与支持作者 — TDE")
-        self.resize(580, 480)
+        self.setWindowTitle("赞助致谢 — TDE")
+        self.resize(450, 270)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
         apply_dark_titlebar(self)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 10, 14, 14)
-        root.setSpacing(10)
+        root.setContentsMargins(14, 12, 14, 12)
+        root.setSpacing(6)
         self.panel = SponsorsPanel(parent=self, fetch_remote=fetch_remote)
         root.addWidget(self.panel, 1)
 
-        footer = QHBoxLayout()
-        footer.addStretch(1)
         close_btn = QPushButton("关闭")
         close_btn.setProperty("variant", "ghost")
         close_btn.clicked.connect(self.accept)
-        footer.addWidget(close_btn)
-        root.addLayout(footer)
+        self.panel.action_row.addWidget(close_btn)
 
     @property
     def _payload(self) -> dict:
