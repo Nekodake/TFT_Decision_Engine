@@ -145,6 +145,48 @@ class TestJccMode(unittest.TestCase):
         # TFT mode remains strict on separator-less 2-digit numbers to avoid false triggers.
         self.assertIsNone(_parse_hud_number("32", "stage", client_mode="tft"))
 
+    def test_jcc_deep_vertical_trait_ranks_first_and_scout_guard_blocks_hidden_shop(self):
+        from tft_assistant.board_directions import recommend_directions
+        from tft_assistant.qt_ui.app import _is_suspected_scout_frame
+
+        base_cat = DataStore().load()
+        snap = load_local_jcc_snapshot()
+        jcc_cat = apply_jcc_snapshot(base_cat, snap)
+
+        scan_7ionic = {
+            "stage": "6-2",
+            "level": 9,
+            "gold": 21,
+            "hp": 70,
+            "traits": [
+                {"id": "DA_Gwen19_UniqueTrait", "name": "灵罗吉他", "count": 1, "active": True},
+                {"id": "DA_MissFortune19_UniqueTrait", "name": "8比特音乐", "count": 1, "active": True},
+                {"id": "DA_DrMundo19_UniqueTrait", "name": "唱片大亨", "count": 1, "active": True},
+                {"id": "DA_IonicSpark19", "name": "离子火花", "count": 7, "active": True},
+                {"id": "DA_Hitmaker19", "name": "音乐制作人", "count": 2, "active": True},
+                {"id": "DA_Manager19", "name": "经纪人", "count": 2, "active": True},
+                {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
+                {"id": "DA_Frontman19", "name": "主唱", "count": 2, "active": True},
+            ],
+            "shop_units": [],
+            "inventory_items": [],
+            "equipped_items": [],
+            "recap_units": [],
+        }
+        recs = recommend_directions(scan_7ionic, jcc_cat)
+        self.assertTrue(recs["candidates"])
+        self.assertIn("离子火花", recs["candidates"][0]["name"])
+        self.assertGreater(recs["candidates"][0]["score"], recs["candidates"][1]["score"] + 15.0)
+
+        scout_scan = {
+            "stage": "6-2",
+            "level": None,
+            "gold": None,
+            "shop_units": [None, None, None, None, None],
+            "traits": [{"id": "DA_Heavenscale19", "name": "国风", "count": 2, "active": True}],
+        }
+        self.assertTrue(_is_suspected_scout_frame(scan_7ionic, scout_scan))
+
 
 if __name__ == "__main__":
     unittest.main()

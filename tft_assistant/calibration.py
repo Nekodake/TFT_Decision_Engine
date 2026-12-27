@@ -71,7 +71,7 @@ GEOMETRY_PROFILES: dict[str, dict] = {
         "stage_s1_rect": (0.428, 0.034, 0.462, 0.068),
         "level_hrect": (-0.528, 0.802, -0.460, 0.838),
         "level_alt_hrect": (-0.535, 0.800, -0.440, 0.842),
-        "gold_hrect": (0.042, 0.804, 0.135, 0.840),
+        "gold_hrect": (0.062, 0.804, 0.138, 0.840),
         "trait_x0_h": 0.138,
         "trait_x1_h": 0.248,
         "trait_cnt_x0_h": 0.134,

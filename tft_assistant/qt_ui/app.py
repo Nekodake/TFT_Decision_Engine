@@ -114,6 +114,15 @@ def _is_suspected_scout_frame(prev_scan, new_scan):
     new_traits = {t.get("id") for t in (new_scan.get("traits") or ()) if t.get("id") and t.get("active")}
     if len(prev_traits) >= 2 and len(new_traits) >= 2 and not (prev_traits & new_traits):
         return True
+    # Viewing an opponent's board hides the bottom shop/level/gold bar; even 1 disjoint active trait
+    # (or 2+ sudden bench items) with no shop HUD is a clear scout frame.
+    no_shop_hud = (
+        new_scan.get("level") is None
+        and new_scan.get("gold") is None
+        and not any(new_scan.get("shop_units") or ())
+    )
+    if no_shop_hud and len(prev_traits) >= 2 and len(new_traits) >= 1 and not (prev_traits & new_traits):
+        return True
     prev_eq = {base_item_id(x) for x in (prev_scan.get("equipped_items") or ()) if x and "Component_" not in x}
     new_eq = {base_item_id(x) for x in (new_scan.get("equipped_items") or ()) if x and "Component_" not in x}
     if len(prev_eq) >= 2 and len(new_eq) >= 2 and not (prev_eq & new_eq):
@@ -2471,6 +2480,22 @@ class QtApp(QMainWindow):
                 )
                 return
         self._pending_scout_ts = 0.0
+
+        # 2b) In Golden Spatula PC, dragging an item/unit or popping a loot orb temporarily fades out
+        # the entire left trait rail while Stage/Level/Shop remain visible. Preserve previous traits
+        # on that transient frame so recommendations never wipe or jump.
+        if (
+            self.game_client == "jcc"
+            and trigger == "auto"
+            and not (scan.get("traits") or ())
+            and not (scan.get("augment_choices") or ())
+            and isinstance(self.last_board_scan, dict)
+            and scan.get("stage")
+            and scan.get("stage") == self.last_board_scan.get("stage")
+            and sum(1 for t in (self.last_board_scan.get("traits") or ()) if t.get("active")) >= 2
+        ):
+            scan = dict(scan)
+            scan["traits"] = list(self.last_board_scan.get("traits") or ())
 
         prev_ref = dict(self.last_board_scan or {})
         if self._match_peak_stage is not None:

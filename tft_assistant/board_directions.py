@@ -719,6 +719,17 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
     shop = {key for key in scan.get("shop_units", []) if key}
     traits = {trait.get("name") or catalog.name(trait["id"]): 1.0 if trait.get("active") else .35
               for trait in scan.get("traits", [])}
+    trait_counts = {
+        trait.get("name") or catalog.name(trait["id"]): max(1, int(trait.get("count") or 1))
+        for trait in scan.get("traits", [])
+        if trait.get("active")
+    }
+    trait_weights = {
+        name: (1.0 + 0.55 * max(0, trait_counts.get(name, 1) - 2)) if w == 1.0 else w
+        for name, w in traits.items()
+    }
+    trait_weight_total = sum(trait_weights.values())
+    deep_vertical_traits = {name: cnt for name, cnt in trait_counts.items() if cnt >= 5}
     active = sum(weight == 1 for weight in traits.values())
     stage = str(scan.get("stage") or "").split("-")[0]
     stage_num = int(stage) if stage.isdigit() else None
@@ -777,7 +788,7 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             carry_items=carry_items, carry_damage=carry_damage, worn_parts=worn_parts,
         )
         shared = [name for name in entry["traits"] if name in traits]
-        trait_fit = sum(traits[name] for name in shared) / max(3, len(traits))
+        trait_fit = sum(trait_weights[name] for name in shared) / max(3.0, trait_weight_total)
         roster = list(dict.fromkeys(unit["id"] for unit in entry["units"]))
         matched = [unit for unit in roster if unit in board]
         matched_early = [u for u in early_units if u in board] if early_transition else []
@@ -919,9 +930,22 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             elif worth_wait_traits and (worth_wait_traits & entry_trait_set):
                 worth_wait_bonus = 0.06
                 worth_wait_reason = f"值得等待「{ww_name}」可搭阵容羁绊"
+        # Deep vertical trait commitment bonus: e.g. 7 Ionic Spark on board at Stage 4-6 is a massive
+        # board commitment that must outweigh splashing 2-3 cheap 2-piece traits from unrelated 5-cost comps.
+        vertical_bonus = 0.0
+        vertical_reason = None
+        if deep_vertical_traits:
+            matched_vert = [(name, cnt) for name, cnt in deep_vertical_traits.items() if name in entry_trait_set]
+            if matched_vert:
+                top_vname, top_vcnt = max(matched_vert, key=lambda kv: kv[1])
+                vertical_bonus = 0.28 if top_vcnt >= 7 else (0.22 if top_vcnt >= 6 else 0.16)
+                vertical_reason = f"★ 已成型高羁绊「{top_vcnt}{top_vname}」（核心体系锁阵信号）"
+            elif stage_num is not None and stage_num >= 4:
+                # Late-game board already committed to a 5+ vertical trait: dampen comps lacking it.
+                fit *= 0.72
         effective_fit = min(
             1.0,
-            fit + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus + art_bonus + reroll_star_bonus + worth_wait_bonus,
+            fit + vertical_bonus + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus + art_bonus + reroll_star_bonus + worth_wait_bonus,
         )
         # Never let a 0-card reroll comp float into Top 3 without seeing its core carry.
         if is_low_reroll and not carry_seen and matched_total == 0 and worth_wait_bonus <= 0:
@@ -942,6 +966,8 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             goal_tie = max(0.0, min(1.0, (8.0 - avg_placement) / 5.0)) if avg_placement < 9.0 else float(strength)
         score = round(100.0 * effective_fit + 0.40 * goal_tie + 0.05 * float(strength), 4)
         reasons = []
+        if vertical_reason:
+            reasons.append(vertical_reason)
         if worth_wait_reason:
             reasons.append(worth_wait_reason)
         if reroll_star_reason:
@@ -992,7 +1018,8 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             reasons.append(f"TFT Academy 专家评级 {entry['tier']}")
         else:
             metric = {"win": "吃鸡率", "top4": "前四率", "placement": "均衡均名"}[goal]
-            reasons.append(f"MetaTFT 平滑{metric}排名得分 {strength * 100:.1f}/100")
+            src_label = "金铲铲 DataJ" if (catalog.pack or {}).get("client_mode") == "jcc" else "MetaTFT"
+            reasons.append(f"{src_label} 平滑{metric}排名得分 {strength * 100:.1f}/100")
         ranked.append({
             "id": key, "name": entry["name"], "score": score, "fit_pct": round(100 * effective_fit),
             "badge": badge,

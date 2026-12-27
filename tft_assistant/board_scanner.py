@@ -171,8 +171,16 @@ def _trim_hud_text(bgr, gold=False):
     if bgr.size == 0:
         return bgr
     b, g, r = bgr[:, :, 0], bgr[:, :, 1], bgr[:, :, 2]
-    # Gold digits are crisp white/cream (high blue channel), whereas the adjacent coin icon is saturated yellow.
-    mask = ((b > 145) & (g > 155) & (r > 165)) if gold else ((b > 135) & (g > 135) & (r > 135))
+    # Gold digits are crisp neutral white/cream (high blue channel, low R-B saturation),
+    # whereas the adjacent shimmering coin icon is saturated yellow/gold (R - B >= 38).
+    if gold:
+        rb = r.astype(np.int16) - b.astype(np.int16)
+        mask = (b > 150) & (g > 160) & (r > 165) & (rb < 38)
+        bgr = bgr.copy()
+        coin_px = (rb >= 38) & (r > 95)
+        bgr[coin_px] = (24, 24, 28)
+    else:
+        mask = (b > 135) & (g > 135) & (r > 135)
     ys = np.flatnonzero(mask.sum(axis=1) >= 2)
     xs = np.flatnonzero(mask.sum(axis=0) >= 2)
     if ys.size >= 4 and xs.size >= 2:
@@ -919,13 +927,19 @@ class FastBoardScanner:
         for field, text, score in zip(crops, batch.txts, batch.scores):
             if field in values or field in ("level_alt", "stage_alt", "stage_s1"):
                 hud_raw[field] = {"text": text or "", "score": round(float(score or 0), 3)}
-            if field.startswith("hp_") and values["hp"] is None and text and float(score or 0) >= 0.88:
-                clean_hp = str(text).strip()
-                if clean_hp.isdigit():
-                    hp_val = int(clean_hp)
-                    if 1 <= hp_val <= 100:
-                        values["hp"] = hp_val
-                        hud_raw["hp"] = {"text": clean_hp, "score": round(float(score or 0), 3)}
+            if field.startswith("hp_") and values["hp"] is None and text:
+                min_hp_score = 0.80 if self.client_mode == "jcc" else 0.88
+                if float(score or 0) >= min_hp_score:
+                    clean_hp = str(text).strip()
+                    if not clean_hp.isdigit() and self.client_mode == "jcc":
+                        # Combat status dots/sword glyphs ('...70', 'X70') can precede HP digits in JCC.
+                        hp_m = re.search(r"(?<!\d)(\d{1,3})$", clean_hp)
+                        clean_hp = hp_m[1] if hp_m else ""
+                    if clean_hp.isdigit():
+                        hp_val = int(clean_hp)
+                        if 1 <= hp_val <= 100:
+                            values["hp"] = hp_val
+                            hud_raw["hp"] = {"text": clean_hp, "score": round(float(score or 0), 3)}
             if field.startswith("shop_"):
                 shop_raw[int(field[-1]) - 1] = text or ""
             if field.startswith("tcnt_") and text and float(score or 0) >= 0.72:
