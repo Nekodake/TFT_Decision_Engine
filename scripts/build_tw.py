@@ -1,6 +1,7 @@
-"""Build offline Taiwan (zh_TW) official TFT terminology dictionary from Riot Data Dragon."""
+"""Build offline Riot Data Dragon TFT terminology dictionaries (zh_TW / zh_MY)."""
 from __future__ import annotations
 
+import argparse
 import ctypes
 import json
 import sys
@@ -24,6 +25,26 @@ def to_simplified(text: str) -> str:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Build offline Riot Data Dragon TFT terminology dictionary (zh_TW / zh_MY)."
+    )
+    parser.add_argument(
+        "local_dir",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="Optional local directory containing champion/item/trait/augments JSON files.",
+    )
+    parser.add_argument(
+        "--locale",
+        default="zh_TW",
+        choices=("zh_TW", "zh_MY"),
+        help="Riot Data Dragon locale to build (default: zh_TW).",
+    )
+    args = parser.parse_args()
+    locale = args.locale
+    local_dir = args.local_dir
+
     catalog = DataStore().load()
     version = catalog.version
     pack_entities = catalog.entities
@@ -36,7 +57,6 @@ def main() -> int:
         "augment_text": {},
     }
 
-    local_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     for kind, filename in (
         ("champions", "champion"),
         ("items", "item"),
@@ -46,7 +66,7 @@ def main() -> int:
         if local_dir is not None:
             payload = (local_dir / f"{filename}.json").read_bytes()
         else:
-            url = f"https://ddragon.leagueoflegends.com/cdn/{version}/data/zh_TW/tft-{filename}.json"
+            url = f"https://ddragon.leagueoflegends.com/cdn/{version}/data/{locale}/tft-{filename}.json"
             print(f"Fetching {url} ...")
             with urlopen(url, timeout=30) as resp:
                 payload = resp.read()
@@ -57,20 +77,20 @@ def main() -> int:
         for key, row in (table.get("data") or {}).items():
             if key not in ent_map:
                 continue
-            tw_name = str(row.get("name") or "").strip()
-            if not tw_name:
+            loc_name = str(row.get("name") or "").strip()
+            if not loc_name:
                 continue
             src_name = str(ent_map[key].get("name") or "").strip()
             if src_name:
                 source[key] = src_name
-            simp = to_simplified(tw_name)
-            variants = [tw_name] if simp == tw_name else [tw_name, simp]
+            simp = to_simplified(loc_name)
+            variants = [loc_name] if simp == loc_name else [loc_name, simp]
             names[key] = variants
             if kind == "augments" and row.get("description"):
                 result["augment_text"][key] = str(row["description"])
         print(f"  {kind}: matched {len(names)} / {len(ent_map)} entities")
 
-    out_path = ROOT / "tft_assistant" / "assets" / "zh_TW.json"
+    out_path = ROOT / "tft_assistant" / "assets" / f"{locale}.json"
     out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {out_path} ({out_path.stat().st_size:,} bytes)")
     return 0

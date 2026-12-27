@@ -109,15 +109,24 @@ def _parse_trait(text, confidence, catalog, *, count_hint=None):
         identifier = catalog.resolve(name, "traits") or catalog.match_ocr(name, "traits")
     if not identifier and len(name) >= 3 and confidence >= .70:
         # Allow one wrong or missing glyph (e.g. '非王流'->'非主流', '爵十乐'->'爵士乐', '唱片大享'->'唱片大亨')
-        # only when a single S19 trait name matches uniquely.
+        # across official zh_CN, zh_TW, and zh_MY trait names only when a single S19 trait matches uniquely.
+        from .i18n import tw_entity_aliases
+        tw_traits = tw_entity_aliases("traits")
         matches = []
         for key, entry in catalog.entities["traits"].items():
-            candidate = normalized(entry["name"])
-            if len(candidate) < 3 or abs(len(candidate) - len(name)) > 1:
-                continue
-            changes = SequenceMatcher(None, name, candidate).get_opcodes()
-            errors = sum(max(b-a, d-c) for op, a, b, c, d in changes if op != "equal")
-            if errors == 1:
+            cand_names = [entry["name"]]
+            cand_names.extend(tw_traits.get(key) or ())
+            matched = False
+            for raw_cand in cand_names:
+                candidate = normalized(raw_cand)
+                if len(candidate) < 3 or abs(len(candidate) - len(name)) > 1:
+                    continue
+                changes = SequenceMatcher(None, name, candidate).get_opcodes()
+                errors = sum(max(b-a, d-c) for op, a, b, c, d in changes if op != "equal")
+                if errors == 1:
+                    matched = True
+                    break
+            if matched:
                 matches.append(key)
         if len(matches) == 1:
             identifier = matches[0]
@@ -342,9 +351,9 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
             exact_candidates.append(s)
     if not exact_candidates:
         return None, 0
-    # 0a. Dynamic pure-gold cashout augment cards (e.g. "获得21金币", "获得28金币")
+    # 0a. Dynamic pure-gold cashout augment cards (e.g. "获得21金币", "獲得28金幣")
     for cand_txt in exact_candidates:
-        m_gold = re.fullmatch(r"(?:立刻|立即)?获得\s*(\d{1,3})\s*金币", cand_txt)
+        m_gold = re.fullmatch(r"(?:立刻|立即)?[获獲]得\s*(\d{1,3})\s*金[币幣]", cand_txt)
         if m_gold:
             amt = int(m_gold.group(1))
             if 5 <= amt <= 200:
@@ -407,10 +416,16 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
     if len(norm) >= 3 and score >= 0.75:
         best_id, best_ratio, second_ratio = None, 0.0, 0.0
         for key, entry in aug_entities.items():
-            cand = normalized(entry.get("name", ""))
-            if not cand or abs(len(cand) - len(norm)) > 2:
-                continue
-            ratio = SequenceMatcher(None, norm, cand).ratio()
+            cand_names = [entry.get("name", "")]
+            cand_names.extend(tw_aug_map.get(key) or ())
+            ratio = 0.0
+            for raw_cand in cand_names:
+                cand = normalized(raw_cand)
+                if not cand or abs(len(cand) - len(norm)) > 2:
+                    continue
+                r = SequenceMatcher(None, norm, cand).ratio()
+                if r > ratio:
+                    ratio = r
             if ratio > best_ratio:
                 second_ratio = best_ratio
                 best_ratio = ratio
@@ -1122,7 +1137,7 @@ class FastBoardScanner:
                 b2 = cv2.cvtColor(np.asarray(image.crop((round(iw * 0.38), round(ih * 0.118), round(iw * 0.62), round(ih * 0.148)))), cv2.COLOR_RGB2BGR)
                 eb = self._recognize([b1, b2])
                 etxt = "".join(str(t or "") for t in (eb.txts or ()))
-                if ("格温" in etxt and any(k in etxt for k in ("剪", "打捞", "拆"))) or "打捞术" in etxt:
+                if (any(g in etxt for g in ("格温", "格溫", "关", "關")) and any(k in etxt for k in ("剪", "打捞", "打撈", "拆"))) or "打捞术" in etxt or "打撈術" in etxt:
                     gwen_salvage_encounter = True
             except Exception:
                 pass

@@ -513,8 +513,19 @@ class CompactAdviceTests(unittest.TestCase):
         with patch.object(QtCompPoolDialog, "exec", lambda d: opened.append((d.current_source, d.sort_mode)) or 0):
             win.show_comp_pool()
         self.assertEqual(len(opened), 1)
-        win.toggle_language()
-        win.toggle_language()
+        from tft_assistant.i18n import get_language, set_language
+        orig_lang = get_language()
+        try:
+            with patch(
+                "tft_assistant.qt_ui.app.set_language",
+                side_effect=lambda lang, persist=True: set_language(lang, persist=False),
+            ):
+                win.toggle_language()
+                win.toggle_language()
+                win.toggle_language()
+            self.assertEqual(get_language(), orig_lang)
+        finally:
+            set_language(orig_lang, persist=False)
 
 
 if __name__ == "__main__":

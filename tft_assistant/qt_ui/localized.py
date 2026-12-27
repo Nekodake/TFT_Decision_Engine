@@ -101,6 +101,7 @@ class QComboBox(_Qt.QComboBox):
     def __init__(self, *args, **kwargs):
         self._i18n_raw_items: list[str] = []
         self._i18n_raw_tip: str | None = None
+        self._i18n_verbatim: bool = False
         super().__init__(*args, **kwargs)
 
     def clear(self):
@@ -111,17 +112,20 @@ class QComboBox(_Qt.QComboBox):
         if args and isinstance(args[0], str):
             raw = args[0]
             self._i18n_raw_items.append(raw)
-            args = (ui_text(raw), *args[1:])
+            if not getattr(self, "_i18n_verbatim", False):
+                args = (ui_text(raw), *args[1:])
         elif len(args) >= 2 and isinstance(args[1], str):
             raw = args[1]
             self._i18n_raw_items.append(raw)
-            args = (args[0], ui_text(raw), *args[2:])
+            if not getattr(self, "_i18n_verbatim", False):
+                args = (args[0], ui_text(raw), *args[2:])
         super().addItem(*args)
 
     def setItemText(self, index: int, text: str):
         if 0 <= index < len(self._i18n_raw_items):
             self._i18n_raw_items[index] = text
-        super().setItemText(index, ui_text(text))
+        shown = text if getattr(self, "_i18n_verbatim", False) else ui_text(text)
+        super().setItemText(index, shown)
 
     def setToolTip(self, text):
         if isinstance(text, str):
@@ -130,9 +134,10 @@ class QComboBox(_Qt.QComboBox):
         super().setToolTip(text)
 
     def refresh_i18n(self):
-        for idx, raw in enumerate(self._i18n_raw_items):
-            if idx < self.count():
-                super().setItemText(idx, ui_text(raw))
+        if not getattr(self, "_i18n_verbatim", False):
+            for idx, raw in enumerate(self._i18n_raw_items):
+                if idx < self.count():
+                    super().setItemText(idx, ui_text(raw))
         if self._i18n_raw_tip is not None:
             super().setToolTip(ui_text(self._i18n_raw_tip))
 

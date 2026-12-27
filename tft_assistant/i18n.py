@@ -1,6 +1,6 @@
-"""Zero-dependency Simplified <-> Traditional Chinese (Taiwan TFT) engine.
+"""Zero-dependency Mainland / Taiwan Simplified (zh_MY) / Taiwan Traditional (zh_TW) TFT engine.
 
-- Uses Riot Data Dragon's official zh_TW terminology (tft_assistant/assets/zh_TW.json)
+- Uses Riot Data Dragon's official zh_TW (zh_TW.json) and zh_MY (zh_MY.json) terminology
   for exact Taiwan champion / item / trait / augment names.
 - Uses Windows native kernel32.LCMapStringW for zero-dependency general CJK conversion
   (preserving PyInstaller runtime ABI so lightweight ~9 MB incremental patches stay intact).
@@ -18,6 +18,13 @@ import sys
 
 _LANGUAGE_CACHE: str | None = None
 
+LANGUAGE_CHOICES: dict[str, str] = {
+    "zh_CN": "国服简中",
+    "zh_MY": "台服简中",
+    "zh_TW": "台服繁中",
+}
+LANGUAGE_ORDER: tuple[str, ...] = ("zh_CN", "zh_MY", "zh_TW")
+
 _LCMAP_SIMPLIFIED_CHINESE = 0x02000000
 _LCMAP_TRADITIONAL_CHINESE = 0x04000000
 
@@ -29,17 +36,25 @@ def _overlay_prefs_path() -> Path:
 
 def _normalize_lang(value: str | None) -> str:
     raw = str(value or "").strip().lower().replace("-", "_")
-    if raw in ("zh_tw", "tw", "hant", "zh_hant", "traditional", "1", "true", "yes"):
+    if raw in (
+        "zh_tw", "tw", "hant", "zh_hant", "traditional",
+        "tw_hant", "tw_trad", "1", "true", "yes",
+    ):
         return "zh_TW"
+    if raw in (
+        "zh_my", "my", "tw_simp", "tw_simplified", "tw_cn",
+        "zh_tw_simp", "zh_tw_cn", "tw简中", "台服简中",
+    ):
+        return "zh_MY"
     return "zh_CN"
 
 
 def get_language() -> str:
-    """Return active UI language ('zh_CN' or 'zh_TW')."""
+    """Return active UI language ('zh_CN', 'zh_MY', or 'zh_TW')."""
     global _LANGUAGE_CACHE
     env_tw = os.environ.get("TDE_TW")
     if env_tw is not None and env_tw.strip() != "":
-        return "zh_TW" if _normalize_lang(env_tw) == "zh_TW" else "zh_CN"
+        return _normalize_lang(env_tw)
     env_lang = os.environ.get("TDE_LANG")
     if env_lang:
         return _normalize_lang(env_lang)
@@ -61,8 +76,16 @@ def is_traditional() -> bool:
     return get_language() == "zh_TW"
 
 
+def is_tw_simplified() -> bool:
+    return get_language() == "zh_MY"
+
+
+def is_tw_server() -> bool:
+    return get_language() in ("zh_MY", "zh_TW")
+
+
 def set_language(lang: str, *, persist: bool = True) -> str:
-    """Set active UI language ('zh_CN' or 'zh_TW') and optionally persist to overlay.json."""
+    """Set active UI language ('zh_CN', 'zh_MY', or 'zh_TW') and optionally persist to overlay.json."""
     global _LANGUAGE_CACHE
     norm = _normalize_lang(lang)
     _LANGUAGE_CACHE = norm
@@ -85,22 +108,20 @@ def set_language(lang: str, *, persist: bool = True) -> str:
     return norm
 
 
-def _zh_tw_asset_path() -> Path:
-    base = Path(__file__).resolve().parent / "assets" / "zh_TW.json"
+def _zh_tw_asset_path(filename: str = "zh_TW.json") -> Path:
+    base = Path(__file__).resolve().parent / "assets" / filename
     if base.is_file():
         return base
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
-        alt = Path(meipass) / "tft_assistant" / "assets" / "zh_TW.json"
+        alt = Path(meipass) / "tft_assistant" / "assets" / filename
         if alt.is_file():
             return alt
     return base
 
 
-@lru_cache(maxsize=1)
-def load_tw_dictionary() -> dict:
-    """Load bundled official Taiwan zh_TW terminology table if present."""
-    p = _zh_tw_asset_path()
+def _load_locale_dictionary(filename: str) -> dict:
+    p = _zh_tw_asset_path(filename)
     if not p.is_file():
         return {"names": {}, "source": {}, "augment_text": {}}
     try:
@@ -108,6 +129,18 @@ def load_tw_dictionary() -> dict:
         return data if isinstance(data, dict) else {"names": {}, "source": {}, "augment_text": {}}
     except Exception:
         return {"names": {}, "source": {}, "augment_text": {}}
+
+
+@lru_cache(maxsize=1)
+def load_tw_dictionary() -> dict:
+    """Load bundled official Taiwan zh_TW terminology table if present."""
+    return _load_locale_dictionary("zh_TW.json")
+
+
+@lru_cache(maxsize=1)
+def load_tw_my_dictionary() -> dict:
+    """Load bundled official Riot zh_MY (TW Simplified Chinese) terminology table if present."""
+    return _load_locale_dictionary("zh_MY.json")
 
 
 def _win_lcmap(text: str, locale: int, flags: int) -> str:
@@ -252,33 +285,34 @@ _UI_TW_TERMS: dict[str, str] = {
 }
 
 
-@lru_cache(maxsize=1)
-def _tw_converter_rules() -> tuple[re.Pattern | None, dict[str, str]]:
-    table = load_tw_dictionary()
+def _compile_term_rules(table: dict, ui_terms: dict[str, str]) -> tuple[re.Pattern | None, dict[str, str]]:
+    """Build a longest-match-first regex mapping CN names -> locale names without prefix collisions."""
     words: dict[str, str] = {}
-    # Load official Riot zh_TW names: augments -> items -> traits -> champions
-    # so shorter champion/trait names do not overwrite longer composite names.
+    # Order augments -> items -> traits -> champions so shorter names do not overwrite composite names.
     src_map = table.get("source") or {}
     names_map = table.get("names") or {}
     for kind in ("augments", "items", "traits", "champions"):
         kind_src = src_map.get(kind) or {}
         kind_names = names_map.get(kind) or {}
         for key, cn_name in kind_src.items():
-            tw_list = kind_names.get(key) or []
-            if not cn_name or not tw_list:
+            loc_list = kind_names.get(key) or []
+            if not cn_name or not loc_list:
                 continue
-            dest = str(tw_list[0]).strip()
+            dest = str(loc_list[0]).strip()
             if not dest:
                 continue
             words[str(cn_name)] = dest
             words.setdefault(dest, dest)
-    words.update(_UI_TW_TERMS)
+    words.update(ui_terms)
     if not words:
         return None, {}
-    # Longest match first prevents partial prefix collisions (e.g. '云顶决策助手' before '云顶').
     ordered = sorted(words.keys(), key=len, reverse=True)
-    pattern = re.compile("|".join(re.escape(k) for k in ordered))
-    return pattern, words
+    return re.compile("|".join(re.escape(k) for k in ordered)), words
+
+
+@lru_cache(maxsize=1)
+def _tw_converter_rules() -> tuple[re.Pattern | None, dict[str, str]]:
+    return _compile_term_rules(load_tw_dictionary(), _UI_TW_TERMS)
 
 
 @lru_cache(maxsize=8192)
@@ -301,15 +335,70 @@ def to_traditional(text: str) -> str:
     return "".join(out)
 
 
+# Curated Riot zh_MY (TW Simplified Chinese) TFT game terminology.
+# Intentionally excludes general Mainland software UI terms (设置/窗口/鼠标/日志/数据)
+# so prose remains natural Simplified Chinese.
+_UI_TW_MY_TERMS: dict[str, str] = {
+    "云顶决策助手": "联盟战棋决策助手",
+    "云顶之弈": "联盟战棋",
+    "云顶": "战棋",
+    "海克斯": "增幅装置",
+    "羁绊": "特性",
+    "弈子": "英雄",
+    "棋子": "英雄",
+    "散件": "基础装备",
+    "成装": "完整装备",
+    "纹章": "徽章",
+    "选秀": "联合征召",
+    "备战席": "备战区",
+    "锻造器": "铁砧",
+    "光明装": "圣光装备",
+    "光明版": "圣光版",
+    "奥恩神器": "鄂尔神器",
+    "拆卸器": "移除器",
+    "打捞术": "拆解器",
+    "打捞桶": "拆解桶",
+}
+
+
+@lru_cache(maxsize=1)
+def _tw_my_converter_rules() -> tuple[re.Pattern | None, dict[str, str]]:
+    return _compile_term_rules(load_tw_my_dictionary(), _UI_TW_MY_TERMS)
+
+
+@lru_cache(maxsize=8192)
+def to_tw_simplified(text: str) -> str:
+    """Convert Mainland Simplified Chinese TFT text to TW Simplified (Riot zh_MY) terminology."""
+    if not text or text.isascii():
+        return text
+    pattern, words = _tw_my_converter_rules()
+    if pattern is None:
+        return text
+    return pattern.sub(lambda m: words[m.group(0)], text)
+
+
 def ui_text(text: str) -> str:
     """Localize presentation text for the active UI language; returns text unchanged in zh_CN."""
-    if not isinstance(text, str) or not text or not is_traditional():
+    if not isinstance(text, str) or not text:
         return text
-    return to_traditional(text)
+    lang = get_language()
+    if lang == "zh_TW":
+        return to_traditional(text)
+    if lang == "zh_MY":
+        return to_tw_simplified(text)
+    return text
 
 
 def tw_entity_aliases(kind: str) -> dict[str, list[str]]:
-    """Return {entity_id: [tw_name, simplified_tw_name, ...]} for OCR and search indexing."""
-    table = load_tw_dictionary()
-    raw = (table.get("names") or {}).get(kind) or {}
-    return {k: list(v) for k, v in raw.items() if isinstance(v, list) and v}
+    """Return {entity_id: [tw_name, simplified_tw_name, zh_my_name, ...]} for OCR and search indexing."""
+    merged: dict[str, list[str]] = {}
+    for table in (load_tw_dictionary(), load_tw_my_dictionary()):
+        raw = (table.get("names") or {}).get(kind) or {}
+        for k, vals in raw.items():
+            if not isinstance(vals, list) or not vals:
+                continue
+            bucket = merged.setdefault(k, [])
+            for v in vals:
+                if isinstance(v, str) and v and v not in bucket:
+                    bucket.append(v)
+    return merged

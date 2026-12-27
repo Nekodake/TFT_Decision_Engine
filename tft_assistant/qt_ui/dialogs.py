@@ -21,6 +21,7 @@ from ..hotkeys import (
     CAPTURE_HOTKEY, QUICK_LOOKUP_HOTKEY, hotkey_conflict_warning,
     parse_hotkey, save_hotkey_config, vk_to_key_name,
 )
+from ..i18n import LANGUAGE_CHOICES, get_language, tw_entity_aliases, ui_text
 from ..lookup import augment_search, comp_choices, compare_augments, component_plan, find_comp
 from ..overlay_model import resolve_positioning
 from .theme import (
@@ -252,14 +253,25 @@ class QtQuickAddAugmentDialog(QDialog):
     def _refresh(self, query):
         q = str(query or "").strip().casefold()
         self.list_widget.clear()
+        tw_augs = tw_entity_aliases("augments")
         count = 0
         for aid, name in self._all_items:
             if aid in self.owned_ids:
                 continue
+            shown = ui_text(name)
             norm_nm = name.replace("丶", "").replace("灬", "").replace("犭王", "狂").casefold()
-            if q and (q not in name.casefold()) and (q not in norm_nm) and (q not in aid.casefold()):
-                continue
-            item = QListWidgetItem(name)
+            if q:
+                aliases = tw_augs.get(aid) or ()
+                matched = (
+                    (q in name.casefold())
+                    or (q in norm_nm)
+                    or (q in shown.casefold())
+                    or (q in aid.casefold())
+                    or any(q in str(a).casefold() for a in aliases)
+                )
+                if not matched:
+                    continue
+            item = QListWidgetItem(shown)
             item.setData(Qt.ItemDataRole.UserRole, aid)
             self.list_widget.addItem(item)
             count += 1
@@ -755,6 +767,24 @@ class QtSettingsDialog(QDialog):
         font_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
         font_row.addWidget(font_hint, 1)
         ol.addLayout(font_row)
+
+        server_row = QHBoxLayout()
+        server_row.setSpacing(10)
+        server_lbl = QLabel("区服与术语显示")
+        server_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 12px; font-weight: 700;")
+        server_row.addWidget(server_lbl)
+        self.server_switch = SegmentedSwitch(
+            LANGUAGE_CHOICES,
+            get_language(),
+            verbatim=True,
+        )
+        self.server_switch.changed.connect(app_ref.set_language_mode)
+        server_row.addWidget(self.server_switch)
+        server_hint = QLabel("台服简中显示台服简体官方术语（如 亚索→犽宿、心之钢→雄心之钢），实时生效")
+        server_hint.setWordWrap(True)
+        server_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        server_row.addWidget(server_hint, 1)
+        ol.addLayout(server_row)
         dl.addWidget(ocard)
 
         # Custom Hotkeys Card
@@ -834,7 +864,8 @@ class QtSettingsDialog(QDialog):
         sl.addLayout(brow)
         dl.addWidget(scard)
         dl.addStretch(1)
-        self.tabs.addTab(data_tab, "悬浮窗 · 热键 · 赛季数据")
+        self._i18n_tab_titles = ["悬浮窗 · 热键 · 赛季数据", "商店高亮与提醒开关"]
+        self.tabs.addTab(data_tab, ui_text(self._i18n_tab_titles[0]))
 
         # Tab 2: Granular Shop Highlight & Helper Toggle Switches
         toggles_tab = QWidget()
@@ -939,7 +970,15 @@ class QtSettingsDialog(QDialog):
         tl_outer.addLayout(tfoot)
 
         self._sync_toggle_dependencies()
-        self.tabs.addTab(toggles_tab, "商店高亮与提醒开关")
+        self.tabs.addTab(toggles_tab, ui_text(self._i18n_tab_titles[1]))
+
+    def refresh_i18n(self):
+        super().refresh_i18n()
+        for idx, raw in enumerate(getattr(self, "_i18n_tab_titles", ())):
+            if idx < self.tabs.count():
+                self.tabs.setTabText(idx, ui_text(raw))
+        if hasattr(self, "server_switch") and self.server_switch is not None:
+            self.server_switch.set_value(get_language(), emit=False)
 
     def _sync_toggle_dependencies(self):
         hl_on = bool(self.pref_toggles["shop_highlight"].isChecked())

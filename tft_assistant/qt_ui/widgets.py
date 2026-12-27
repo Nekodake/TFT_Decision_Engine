@@ -12,6 +12,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QToolTip, QVBoxLayout, QWidget
 from .localized import QCheckBox, QLabel, QPushButton
 
+from ..i18n import ui_text
 from ..unit_identity import reference_directory
 from ..visual_attributes import item_directory
 from .theme import (
@@ -511,7 +512,7 @@ class SegmentedSwitch(QFrame):
 
     changed = Signal(str)
 
-    def __init__(self, choices, initial=None, parent=None):
+    def __init__(self, choices, initial=None, parent=None, *, verbatim=False):
         super().__init__(parent)
         self.setStyleSheet(
             "SegmentedSwitch { background-color: rgba(255, 255, 255, 0.045); "
@@ -524,6 +525,9 @@ class SegmentedSwitch(QFrame):
         self._value = initial or next(iter(choices))
         for key, label in choices.items():
             btn = QPushButton(label, self)
+            if verbatim:
+                btn._i18n_verbatim = True
+                btn.setText(label)
             btn.setProperty("variant", "seg")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _=False, k=key: self.set_value(k, emit=True))
@@ -584,9 +588,22 @@ class ChampionPortrait(QWidget):
             target_lbl = "三星" if is_star else "二星"
             done_now = (self.stars >= 3) if is_star else (self.stars >= 2)
             state_lbl = f"已标记{target_lbl}（商店停亮）· 单击恢复高亮" if done_now else f"单击快速标记已{target_lbl}（立即停止商店高亮）"
-            self.setToolTip(f"{base_tip}\n{state_lbl}")
+            self._i18n_raw_tip = f"{base_tip}\n{state_lbl}"
         else:
-            self.setToolTip(base_tip)
+            self._i18n_raw_tip = base_tip
+        self.setToolTip(self._i18n_raw_tip)
+
+    def setToolTip(self, text):
+        if isinstance(text, str):
+            self._i18n_raw_tip = text
+            text = ui_text(text)
+        super().setToolTip(text)
+
+    def refresh_i18n(self):
+        raw_tip = getattr(self, "_i18n_raw_tip", None)
+        if raw_tip is not None:
+            super().setToolTip(ui_text(raw_tip))
+        self.update()
 
     def mousePressEvent(self, event):
         if self._on_click and event.button() == Qt.MouseButton.LeftButton:
@@ -626,7 +643,7 @@ class ChampionPortrait(QWidget):
         else:
             painter.setPen(QColor(MUTED_HEX if self.dim else FG_HEX))
             painter.setFont(qfont(8, True))
-            painter.drawText(outer, Qt.AlignmentFlag.AlignCenter, (self.unit.get("name") or "?")[:2])
+            painter.drawText(outer, Qt.AlignmentFlag.AlignCenter, ui_text(self.unit.get("name") or "?")[:2])
 
         show_star_bar = self.is_star or self.stars >= 2
         if show_star_bar:
@@ -668,7 +685,7 @@ class ChampionPortrait(QWidget):
             name_color = SUCCESS_HEX if self.in_shop else (GOLD_BRIGHT_HEX if self.is_star else (MUTED_HEX if self.dim else FG_SOFT_HEX))
             painter.setPen(QColor(name_color))
             painter.setFont(qfont(7, self.in_shop))
-            painter.drawText(QRectF(0, s + 1, self.width(), 14), Qt.AlignmentFlag.AlignCenter, (self.unit.get("name") or "")[:4])
+            painter.drawText(QRectF(0, s + 1, self.width(), 14), Qt.AlignmentFlag.AlignCenter, ui_text(self.unit.get("name") or "")[:4])
         painter.end()
 
 
@@ -684,6 +701,9 @@ class HexBoardWidget(QWidget):
         self.setMinimumHeight(height)
         self.setMaximumHeight(height + 10)
 
+    def refresh_i18n(self):
+        self.update()
+
     def mouseMoveEvent(self, event):
         pos = event.position()
         for cx, cy, r, unit in self._hex_centers:
@@ -692,7 +712,7 @@ class HexBoardWidget(QWidget):
                     label = unit.get("tooltip") or unit.get("name", "")
                 else:
                     label = unit.get("name", "") + (" ★★★（优先追三）" if (unit.get("is_three_star") or unit.get("stars") == 3) else "")
-                QToolTip.showText(event.globalPosition().toPoint(), label, self)
+                QToolTip.showText(event.globalPosition().toPoint(), ui_text(label), self)
                 return
         QToolTip.hideText()
         super().mouseMoveEvent(event)
@@ -768,7 +788,7 @@ class HexBoardWidget(QWidget):
                 painter.setBrush(QColor(GOLD_BRIGHT_HEX))
                 painter.drawPolygon(diamond)
 
-                short_lbl = str(unit.get("short_label") or unit.get("name") or "")[:2]
+                short_lbl = ui_text(str(unit.get("short_label") or unit.get("name") or ""))[:2]
                 lbl_rect = QRectF(cx - radius * 0.85, y - radius * 0.18, radius * 1.70, radius * 0.92)
                 painter.setPen(QColor("#FFF8EE"))
                 painter.setFont(qfont(8 if step < 44 else 9, True))
@@ -842,7 +862,20 @@ class ComponentTile(QWidget):
         self.pixmap = icon_cache.get(identifier, 28, item=True, radius=6) if icon_cache else None
         self.setFixedSize(34, 34)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip(f"{name}（左键 +1 / 右键 -1）")
+        self._i18n_raw_tip = f"{name}（左键 +1 / 右键 -1）"
+        self.setToolTip(self._i18n_raw_tip)
+
+    def setToolTip(self, text):
+        if isinstance(text, str):
+            self._i18n_raw_tip = text
+            text = ui_text(text)
+        super().setToolTip(text)
+
+    def refresh_i18n(self):
+        raw_tip = getattr(self, "_i18n_raw_tip", None)
+        if raw_tip is not None:
+            super().setToolTip(ui_text(raw_tip))
+        self.update()
 
     def set_count(self, count):
         if self.count != count:
@@ -880,7 +913,7 @@ class ComponentTile(QWidget):
         else:
             painter.setPen(QColor(FG_HEX))
             painter.setFont(qfont(7, True))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self.comp_name[:2])
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, ui_text(self.comp_name)[:2])
         border = QColor(GOLD_BRIGHT_HEX) if (self.count > 0 or self._hover) else QColor(229, 197, 122, 58)
         painter.setPen(QPen(border, 1.6 if self.count > 0 else 1.0))
         painter.drawPath(path)
