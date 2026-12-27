@@ -8,6 +8,7 @@
   面向《云顶之弈》国服 PC 端的纯本地 2D 视觉决策助手<br/>
   无付费 API 依赖 · 不读取内存 · 不模拟键鼠操作 · 100% 绿色合规<br/>
   <strong>官方玩家交流与反馈 QQ 群：<code>1051977533</code></strong>
+  支持作者：https://ifdian.net/a/NekodakeRise
 </p>
 
 ---
