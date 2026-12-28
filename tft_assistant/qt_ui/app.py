@@ -2771,7 +2771,9 @@ class QtApp(QMainWindow):
         finally:
             self.capture_inflight = False
             if should_hide_for_scan and self.overlay is not None and not self.closed:
-                self.overlay._set_visible(True)
+                restore_fn = getattr(self.overlay, "_set_visible", None)
+                if callable(restore_fn):
+                    restore_fn(True)
             self._capture_hidden_overlay = False
         self._start_board_scan(image, catalog, restore=restore, trigger=trigger)
 
