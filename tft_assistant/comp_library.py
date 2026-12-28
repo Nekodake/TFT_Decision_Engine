@@ -336,13 +336,23 @@ class CompLibrary:
                 traits.append(self.catalog.name(resolved))
         return list(dict.fromkeys(traits))
 
+    # Trait-granted items produced by playing the trait itself (not pre-existing drop prerequisites).
+    _TRAIT_GRANTED_NON_PREREQ_ITEMS = frozenset({"DA_Heavenscale19_DangerousItem"})
+
     def _special_condition_from_guide(self, guide, *, inferred=False):
         if guide.get("tier") != "X":
             return None
         primary_id = guide["builds"][0].get("unit") if guide.get("builds") else None
         unit_name = self.catalog.name(primary_id) if primary_id else ""
-        augments = [self.catalog.name(key) for key in guide.get("required_augments", [])]
-        items = [self.catalog.name(key) for key in guide.get("required_items", [])]
+        raw_req_augs = list(guide.get("required_augments", []))
+        raw_req_items = list(guide.get("required_items", []))
+        req_items = [k for k in raw_req_items if k not in self._TRAIT_GRANTED_NON_PREREQ_ITEMS]
+        # If the only listed prerequisite was a trait-granted item (e.g. Gu Feng's 异兽绘卷),
+        # treat the comp as a normal playable comp rather than hard-locking it out of recommendations.
+        if raw_req_items and not req_items and not raw_req_augs and not guide.get("requirements_unknown"):
+            return None
+        augments = [self.catalog.name(key) for key in raw_req_augs]
+        items = [self.catalog.name(key) for key in req_items]
         if augments:
             badge = f"{unit_name}特殊强化" if unit_name else "特殊强化"
             label = f"{badge}「{' / '.join(augments)}」"
@@ -358,8 +368,8 @@ class CompLibrary:
         # A MetaTFT entry may inherit this gate. Display names alone can be ambiguous.
         return {"badge": badge, "label": label, "kind": kind, "unit": unit_name, "names": names,
                 "inferred": inferred, "source": "TFT Academy X 级指南",
-                "required_augments": list(guide.get("required_augments", [])),
-                "required_items": list(guide.get("required_items", [])),
+                "required_augments": raw_req_augs,
+                "required_items": req_items,
                 "requirements_unknown": bool(guide.get("requirements_unknown"))}
 
     def _special_condition(self, comp):

@@ -555,6 +555,87 @@ class TrayAndHotfixTests(unittest.TestCase):
         self.assertEqual(disabled_calls, [True])
         self.assertEqual(switched_calls, ["tft"])
 
+    def test_gu_feng_unblocked_from_trait_item_and_recap_clears_sold_and_scout_units(self):
+        from tft_assistant.board_directions import BoardScanStabilizer, recommend_directions
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.data import DataStore
+
+        cat = DataStore().load()
+        # 1) Gu Feng (国风 · 霞) must NOT be hard-locked by trait-granted 异兽绘卷 (DA_Heavenscale19_DangerousItem).
+        mt_lib = CompLibrary(cat, "metatft")
+        gu_entries = [e for e in mt_lib.entries("win", all_comps=True, limit=None) if "国风" in e["name"]]
+        self.assertTrue(gu_entries, "Expected MetaTFT Gu Feng comp in catalog")
+        for e in gu_entries:
+            self.assertIsNone(e.get("special_condition"))
+        scan_gf = {
+            "stage": "4-1", "level": 8, "gold": 30,
+            "traits": [{"id": "DA_Heavenscale19", "name": "国风", "count": 3, "active": True}],
+            "recap_units": [{"id": "DA_Xayah19", "name": "霞"}, {"id": "DA_LeeSin19", "name": "李青"}],
+            "equipped_items": ["DA_Item_GuinsoosRageblade"],
+            "inventory_items": [],
+            "shop_units": [None] * 5,
+        }
+        rec_gf = recommend_directions(scan_gf, cat, source="metatft", goal="win", limit=5)
+        rec_names = [c["name"] for c in rec_gf["candidates"]]
+        self.assertTrue(any("国风" in n for n in rec_names), f"Gu Feng missing from top recs: {rec_names}")
+
+        # Real Hero Augment comps (e.g. Kennen) must remain gated without their Hero Augment.
+        kennen_entries = [e for e in mt_lib.entries("win", all_comps=True, limit=None) if e["id"] == "431003"]
+        self.assertTrue(kennen_entries and kennen_entries[0].get("special_condition"))
+
+        # 2) BoardScanStabilizer replaces sold early-game units on stage change during combat (no phantom ghosts).
+        stab = BoardScanStabilizer()
+        f_35 = {
+            "stage": "3-5", "level": 7, "gold": 40, "in_combat": True,
+            "traits": [{"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True}],
+            "recap_units": [
+                {"id": "DA_Zoe19", "name": "佐伊"},
+                {"id": "DA_Kennen19", "name": "凯南"},
+                {"id": "DA_Bard19", "name": "巴德"},
+                {"id": "DA_Galio19", "name": "加里奥"},
+            ],
+            "shop_units": ["DA_Ahri19", None, None, None, None],
+        }
+        out_35 = stab.stabilize(f_35, now_ts=100.0)
+        self.assertEqual({u["id"] for u in out_35["recap_units"]}, {"DA_Zoe19", "DA_Kennen19", "DA_Bard19", "DA_Galio19"})
+
+        # Stage 4-2 pivot: Zoe & Kennen sold, replaced by Mel, Mundo, Annie, Jax, Vi.
+        f_42 = {
+            "stage": "4-2", "level": 8, "gold": 12, "in_combat": True,
+            "traits": [{"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True}],
+            "recap_units": [
+                {"id": "DA_Mel19", "name": "梅尔"},
+                {"id": "DA_DrMundo19", "name": "蒙多医生"},
+                {"id": "DA_Annie19", "name": "安妮"},
+                {"id": "DA_Jax19", "name": "贾克斯"},
+                {"id": "DA_Vi19", "name": "蔚"},
+            ],
+            "shop_units": ["DA_Sona19", None, None, None, None],
+        }
+        out_42 = stab.stabilize(f_42, now_ts=105.0)
+        ids_42 = {u["id"] for u in out_42["recap_units"]}
+        self.assertNotIn("DA_Zoe19", ids_42)
+        self.assertNotIn("DA_Kennen19", ids_42)
+        self.assertEqual(ids_42, {"DA_Mel19", "DA_DrMundo19", "DA_Annie19", "DA_Jax19", "DA_Vi19"})
+
+        # 3) Scouting opponent who shares Bodyguard trait (no shop HUD) is caught and never pollutes recap.
+        scout_frame = {
+            "stage": "4-2", "level": None, "gold": None, "in_combat": True,
+            "traits": [{"id": "DA_Bodyguard19", "name": "护卫", "count": 4, "active": True}],
+            "recap_units": [
+                {"id": "DA_Jinx19", "name": "金克丝"},
+                {"id": "DA_Kaisa19", "name": "卡莎"},
+                {"id": "DA_Jax19", "name": "贾克斯"},
+                {"id": "DA_Nautilus19", "name": "诺提勒斯"},
+            ],
+            "shop_units": [None] * 5,
+        }
+        self.assertTrue(app_mod._is_suspected_scout_frame(out_42, scout_frame))
+        # Even if passed directly to stabilizer, no_shop_hud must NOT overwrite _match_recap_units.
+        stab.stabilize(scout_frame, now_ts=108.0)
+        self.assertNotIn("DA_Jinx19", stab._match_recap_units)
+        self.assertNotIn("DA_Kaisa19", stab._match_recap_units)
+
 
 if __name__ == "__main__":
     unittest.main()

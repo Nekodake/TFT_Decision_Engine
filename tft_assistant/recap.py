@@ -198,15 +198,21 @@ def _jcc_portrait_rows(image):
             break
         br, bg, bb = bar_patch[:, :, 0].astype(np.float32), bar_patch[:, :, 1].astype(np.float32), bar_patch[:, :, 2].astype(np.float32)
         # Because _jcc_recap_panel_open already verified the exact panel frame, 3-button bar, and active gold tab,
-        # allow short damage bars (e.g. 500-damage frontline tanks on row 8) down to 0.6% bar fill.
-        has_bar = float((((bb > 160) & (bg > 130) & (br < 95)) | ((br > 175) & (bg > 55) & (bg < 145) & (bb < 65)) | ((br > 200) & (bg > 200) & (bb > 200))).mean()) >= 0.006
+        # accept Damage (blue/orange/white), Tanked/Shield/Heal (green/teal), and 0-damage trait bots (white digits
+        # right of the portrait) so frontline/support units on row 7-8 are never dropped.
+        colored_bar = float((
+            ((bb > 160) & (bg > 130) & (br < 95))
+            | ((br > 175) & (bg > 55) & (bg < 145) & (bb < 65))
+            | ((bg > 135) & (bg > br + 18))
+            | ((br > 200) & (bg > 200) & (bb > 200))
+        ).mean())
+        text_patch = img_rgb[y0:min(btn_bar_top - 1, y0 + vis_h), bar_x0:bar_x1]
+        has_digits = bool(text_patch.size and float((text_patch.min(axis=2) > 165).mean()) >= 0.002)
+        has_bar = colored_bar >= 0.004 or has_digits
         slot_patch = img_rgb[y0:y0 + vis_h, x0:min(width, x0 + size)]
         has_icon = bool(slot_patch.size and float(slot_patch.std()) >= 24.0 and float(slot_patch.max()) >= 110)
         if has_bar and has_icon:
             boxes.append([x0, y0, size, size])
-        elif boxes:
-            # Rows are tightly packed from top to bottom with zero empty gaps.
-            break
     if not boxes:
         return [], "没有发现输出统计头像；请展开我方输出统计"
     return boxes, None

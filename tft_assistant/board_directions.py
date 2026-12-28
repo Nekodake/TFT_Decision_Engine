@@ -58,14 +58,22 @@ def detect_held_emblems(scan, catalog) -> list[dict]:
     return found
 
 
+_NON_PREREQ_TRAIT_ITEMS = frozenset({"DA_Heavenscale19_DangerousItem"})
+
+
 def _eligible(comp, special, augments, held):
     # A qualifying X guide can also be inferred for a MetaTFT cluster.
     requirements = special or comp
     if requirements.get("requirements_unknown"):
         return False
     required_augments = set(requirements.get("required_augments", ()))
-    required_items = Counter(requirements.get("required_items", ()))
+    required_items = Counter(
+        k for k in requirements.get("required_items", ())
+        if k not in _NON_PREREQ_TRAIT_ITEMS
+    )
     if special:
+        if not required_augments and not required_items:
+            return True
         return bool((required_augments and required_augments <= augments)
                     or (required_items and required_items <= held))
     # Ordinary guides may explicitly require an emblem or an augment too.
@@ -194,6 +202,7 @@ class BoardScanStabilizer:
         # Match-level persistence for last confirmed recap units (preserved across rounds when player
         # closes the right-side Damage Recap panel, automatically pruned if unit's traits vanish).
         self._match_recap_units: dict[str, dict] = {}
+        self._match_recap_stage: str | None = None
         # Match-level persistence for player HP & monotonic level (carried across dimmed/occluded frames)
         self._match_hp: int | None = None
         self._pending_hp_drop: tuple[int, int] | None = None
@@ -211,6 +220,7 @@ class BoardScanStabilizer:
         self._match_equipped_unseen_prep.clear()
         self._match_unit_stars.clear()
         self._match_recap_units.clear()
+        self._match_recap_stage = None
         self._match_hp = None
         self._pending_hp_drop = None
         self._match_level = None
@@ -387,13 +397,35 @@ class BoardScanStabilizer:
         else:
             out["in_combat"] = False
 
-        # 3. Board recap units anti-occlusion: during combat never drop previously seen units as they die;
-        #    during prep preserve last confirmed units when panel flickers empty or player switches to leaderboard,
-        #    pruning any cached unit whose traits have vanished from the current left rail.
+        # 3. Board recap units anti-occlusion:
+        #    - During combat, merge ONLY frames from the SAME stage so previously sold units from earlier
+        #      rounds never bleed into a mid/late pivot (e.g. Lv8/9 Smeech roll-down).
+        #    - During prep, preserve last confirmed units when panel flickers empty or player switches to leaderboard,
+        #      pruning any cached unit whose traits have vanished from the current left rail.
         cur_recap = list(out.get("recap_units") or [])
+        cur_stage_str = str(out.get("stage") or "").strip() or None
+        raw_no_shop_hud = (
+            scan.get("level") is None
+            and scan.get("gold") is None
+            and not any(scan.get("shop_units") or ())
+            and not scan.get("augment_choices")
+        )
+        cur_recap_ids = {u["id"] for u in cur_recap if isinstance(u, dict) and u.get("id")}
+        suspected_scout_recap = bool(
+            raw_no_shop_hud
+            and len(self._match_recap_units) >= 3
+            and len(cur_recap_ids) >= 3
+            and len(cur_recap_ids - set(self._match_recap_units)) >= 2
+        )
+        if suspected_scout_recap:
+            cur_recap = []
+            out["recap_units"] = []
         if out.get("in_combat"):
             merged_recap = {u["id"]: u for u in cur_recap if isinstance(u, dict) and u.get("id")}
             for prev in reversed(recent):
+                prev_stage = str(prev.get("stage") or "").strip() or None
+                if cur_stage_str and prev_stage and prev_stage != cur_stage_str:
+                    continue
                 for u in (prev.get("recap_units") or []):
                     if isinstance(u, dict) and u.get("id") and u["id"] not in merged_recap:
                         merged_recap[u["id"]] = u
@@ -439,17 +471,31 @@ class BoardScanStabilizer:
                 else:
                     out["recap_units"] = restored
 
-        # Update match-level recap unit snapshot whenever the right-side Recap panel actually yields units.
-        # Guard against a 1-2 unit partial early-combat damage tick overwriting a full 7-9 unit board snapshot!
-        if cur_recap:
-            if out.get("in_combat") or (len(self._match_recap_units) >= 4 and len(cur_recap) <= 2):
-                for u in (out.get("recap_units") or cur_recap):
-                    if isinstance(u, dict) and u.get("id"):
-                        self._match_recap_units[u["id"]] = dict(u)
+        # Update match-level recap unit snapshot whenever the right-side Recap panel actually yields units
+        # on our own board (never let scout/carousel frames with no shop HUD pollute _match_recap_units!).
+        # Replace stale previous-round units once a new stage reports >=3 live units so sold early-game
+        # units never accumulate as phantom ghosts during Stage 4/5 pivots.
+        if cur_recap and not suspected_scout_recap:
+            fresh_list = list(out.get("recap_units") or cur_recap)
+            stage_changed = bool(cur_stage_str and self._match_recap_stage and cur_stage_str != self._match_recap_stage)
+            if stage_changed and len(cur_recap) >= 3:
+                self._match_recap_units = {
+                    u["id"]: dict(u) for u in fresh_list if isinstance(u, dict) and u.get("id")
+                }
+                self._match_recap_stage = cur_stage_str
+            elif out.get("in_combat") or (len(self._match_recap_units) >= 4 and len(cur_recap) <= 2):
+                if not stage_changed:
+                    for u in fresh_list:
+                        if isinstance(u, dict) and u.get("id"):
+                            self._match_recap_units[u["id"]] = dict(u)
+                    if cur_stage_str and not self._match_recap_stage:
+                        self._match_recap_stage = cur_stage_str
             else:
                 self._match_recap_units = {
                     u["id"]: dict(u) for u in cur_recap if isinstance(u, dict) and u.get("id")
                 }
+                if cur_stage_str:
+                    self._match_recap_stage = cur_stage_str
 
         # 3.5 Latch confirmed 2★ / 3★ star levels per board unit so transient star-OCR flickers never
         #     re-highlight already 2-star non-3-star core cards in the shop.

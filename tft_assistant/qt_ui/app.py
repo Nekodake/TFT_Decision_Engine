@@ -126,6 +126,13 @@ def _is_suspected_scout_frame(prev_scan, new_scan):
     )
     if no_shop_hud and len(prev_traits) >= 2 and len(new_traits) >= 1 and not (prev_traits & new_traits):
         return True
+    # When scouting an opponent who shares a common trait (e.g. Bodyguard/Mage), the bottom shop HUD
+    # still vanishes while the right-side recap suddenly switches to the opponent's champions.
+    if no_shop_hud:
+        prev_recap = {u.get("id") for u in (prev_scan.get("recap_units") or ()) if isinstance(u, dict) and u.get("id")}
+        new_recap = {u.get("id") for u in (new_scan.get("recap_units") or ()) if isinstance(u, dict) and u.get("id")}
+        if len(prev_recap) >= 3 and len(new_recap) >= 3 and len(new_recap - prev_recap) >= 2:
+            return True
     prev_eq = {base_item_id(x) for x in (prev_scan.get("equipped_items") or ()) if x and "Component_" not in x}
     new_eq = {base_item_id(x) for x in (new_scan.get("equipped_items") or ()) if x and "Component_" not in x}
     if len(prev_eq) >= 2 and len(new_eq) >= 2 and not (prev_eq & new_eq):
