@@ -17,7 +17,8 @@ sys.path.insert(0, str(ROOT))
 from tft_assistant import APP_VERSION, GITHUB_REPO
 from tft_assistant.augment_pillar import augment_icon_directory
 from tft_assistant.data import DATA, DataStore
-from tft_assistant.unit_identity import reference_directory
+from tft_assistant.jcc_data import local_jcc_snapshot_path
+from tft_assistant.unit_identity import jcc_reference_directory, reference_directory
 from tft_assistant.updater import PATCH_ASSET_NAME, compute_runtime_fingerprint
 from tft_assistant.visual_attributes import item_directory
 
@@ -87,6 +88,15 @@ def main() -> int:
     if src_augs.is_dir():
         dst_augs = dst_data / "assets" / "augments" / src_augs.name
         shutil.copytree(src_augs, dst_augs)
+    src_jcc_snap = local_jcc_snapshot_path(catalog.season)
+    if src_jcc_snap.is_file():
+        dst_jcc_dir = dst_data / "jcc"
+        dst_jcc_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_jcc_snap, dst_jcc_dir / src_jcc_snap.name)
+    src_jcc_champs = jcc_reference_directory(catalog)
+    if src_jcc_champs.is_dir():
+        dst_jcc_champs = dst_data / "assets" / "jcc_champions" / src_jcc_champs.name
+        shutil.copytree(src_jcc_champs, dst_jcc_champs)
 
     for doc_name in ("README.md", "USER_GUIDE.md", "LICENSE"):
         src_doc = ROOT / doc_name
@@ -194,7 +204,7 @@ def main() -> int:
         manifest = {
             "version": APP_VERSION,
             "tag": tag,
-            "name": f"云顶决策助手 TDE {tag}",
+            "name": f"云铲决策助手 TDE {tag}",
             "published_at": datetime.now().strftime("%Y-%m-%d"),
             "size": size_bytes,
             "sha256": digest,

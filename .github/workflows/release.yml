@@ -44,7 +44,7 @@ jobs:
         run: |
           $script = @'
           from tft_assistant.data import DATA, DataStore
-          from tft_assistant.unit_identity import fetch_portraits
+          from tft_assistant.unit_identity import fetch_jcc_portraits, fetch_portraits
           from tft_assistant.visual_attributes import fetch_items
           from tft_assistant.augment_pillar import fetch_augment_icons
 
@@ -69,14 +69,19 @@ jobs:
           c_cnt = fetch_portraits(cat, DATA / "assets" / "champions")
           i_cnt = fetch_items(cat, DATA / "assets" / "items")
           a_cnt = fetch_augment_icons(cat, DATA / "assets" / "augments")
-          print(f"Offline icons ready: champions={c_cnt}, items={i_cnt}, augments={a_cnt}")
+          try:
+              j_cnt = fetch_jcc_portraits(cat, DATA / "assets" / "jcc_champions")
+          except Exception as err:
+              print(f"JCC portraits prefetch skipped ({err})")
+              j_cnt = 0
+          print(f"Offline icons ready: champions={c_cnt}, items={i_cnt}, augments={a_cnt}, jcc_champions={j_cnt}")
           '@
           python -c $script
 
       - name: Run unit tests before packaging
         shell: pwsh
         run: |
-          python -m unittest tests.test_item_intelligence tests.test_artifacts tests.test_early_and_unlocks tests.test_updater tests.test_match_audit_fixes tests.test_tray_and_hotfixes tests.test_auto_reset_guard tests.test_tw_simplified -v
+          python -m unittest tests.test_item_intelligence tests.test_artifacts tests.test_early_and_unlocks tests.test_updater tests.test_match_audit_fixes tests.test_tray_and_hotfixes tests.test_auto_reset_guard tests.test_tw_simplified tests.test_jcc_mode -v
 
       - name: Build TDE.exe, smoke-test, pack zip and update latest_release.json
         shell: pwsh
@@ -199,7 +204,7 @@ jobs:
               }
             }
           } else {
-            gh release create $tag @assetsToUpload --title "云顶决策助手 TDE $tag 正式便携版（S19 棱彩音乐盛典）" --generate-notes --latest
+            gh release create $tag @assetsToUpload --title "云铲决策助手 TDE $tag 正式便携版（S19 棱彩音乐盛典）" --generate-notes --latest
             if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
             if ($runtimeHash) {
               $created = gh api "repos/${{ github.repository }}/releases/tags/$tag" | ConvertFrom-Json
