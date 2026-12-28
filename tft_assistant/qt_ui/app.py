@@ -1272,6 +1272,15 @@ class QtApp(QMainWindow):
             return
         self.state.target_comp = str(identifier) if comp else None
         self._last_shop_fingerprint = None
+        if comp and self.collab_shop_highlight:
+            from ..s19_mechanics import SONA_ID
+            is_sona_target = bool(
+                SONA_ID in (comp.get("units") or ())
+                or "琴女" in str(comp.get("name") or "")
+                or "娑娜" in str(comp.get("name") or "")
+            )
+            if not is_sona_target:
+                self.collab_shop_highlight = False
         if self.state.target_comp:
             self.excluded_comps.discard(self.state.target_comp)
         self.saved_target = {"id": str(identifier), "season": catalog.season, "patch": catalog.patch} if comp else None
@@ -3179,7 +3188,9 @@ class QtApp(QMainWindow):
                                 "slot": idx,
                                 "id": uid,
                                 "name": f"♪{cat.name(uid)}" if cat else uid,
-                                "priority": True,
+                                "style": "collab",
+                                "tag": "♪ 合奏",
+                                "priority": False,
                             })
                 if self.smeech_highlight_units and self.last_board_scan:
                     cat = self.ranking_catalog or self.catalog
@@ -3191,7 +3202,9 @@ class QtApp(QMainWindow):
                                 "slot": idx,
                                 "id": uid,
                                 "name": f"🔓{cat.name(uid)}" if cat else uid,
-                                "priority": True,
+                                "style": "smeech",
+                                "tag": "🔓 史密奇",
+                                "priority": False,
                             })
                 self.shop_highlight.update_highlights(
                     win_obj.handle if win_obj else None,

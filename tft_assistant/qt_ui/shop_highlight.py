@@ -18,6 +18,8 @@ _LOW_KEY_STYLES = ("early", "holder")
 _HIGHLIGHT_STYLES = {
     "priority": (GOLD_BRIGHT_HEX, "★ 追三"),
     "pair": (GOLD_BRIGHT_HEX, "★ 对子"),
+    "collab": (GOLD_BRIGHT_HEX, "♪ 合奏"),
+    "smeech": (GOLD_BRIGHT_HEX, "🔓 史密奇"),
     "econ": ("#F7B955", "经济"),
     "early": ("#5CC8FF", "打工"),
     "holder": ("#5CC8FF", "打工"),
