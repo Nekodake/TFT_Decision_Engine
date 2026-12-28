@@ -605,6 +605,58 @@ class TestJccMode(unittest.TestCase):
         finally:
             tools_dlg.close()
 
+    def test_jcc_augment_aliases_hitmaker_trait_guard_and_lv9_shop_cleanup(self):
+        from tft_assistant.board_scanner import _parse_trait, _resolve_augment_ocr_detailed
+        from tft_assistant.overlay_model import build_overlay_payload
+        from tft_assistant.s19_mechanics import SONA_ID, load_s19_mechanics
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+
+        # 1) Golden Spatula CN augment renames resolve cleanly to canonical S19 entity IDs
+        expected_aliases = {
+            "拼盘天梯": "DA_TraitLadder",
+            "核心位的觉悟": "DA_FindYourCenter",
+            "交给运气": "DA_RadiantRascal",
+            "嘀嘀街区": "DA_TradeSector",
+            "嘀嘀街区加强版": "DA_TradeSectorPlus",
+            "8级嘀干的传说": "DA_EpicRolldown",
+            "金鳞精粹": "DA_ShimmerscaleEssence",
+            "秘法帮派 II++": "DA_BandOfThievesIIPlusPlus",
+            "纹章树": "DA_TheTraitTree",
+            "爆点 II": "DA_TheDropGold",
+        }
+        for raw_name, expected_id in expected_aliases.items():
+            aid, qual = _resolve_augment_ocr_detailed(raw_name, 0.99, jcc_cat)
+            self.assertEqual(aid, expected_id, f"Failed to resolve JCC augment alias: {raw_name}")
+            self.assertEqual(qual, 3)
+
+        # 2) 1-char OCR typo on '音乐制作人' ('自乐制作人' / '音东制作人') must NEVER be hijacked by TW '制作人' (Sona)
+        for typo in ("自乐制作人", "音东制作人"):
+            parsed = _parse_trait(typo, 0.96, jcc_cat)
+            self.assertIsNotNone(parsed)
+            self.assertEqual(parsed["id"], "DA_Hitmaker19")
+            self.assertFalse(parsed["active"])
+
+        # 3) Lv9 Smeech phase does NOT pollute shop highlights with low-cost Collab units (e.g. Karthus)
+        sona_comp = next(c for c in jcc_cat.pack["comps"] if SONA_ID in (c.get("units") or []) or "琴女" in c.get("name", ""))
+        mech = load_s19_mechanics()
+        g25 = next(g for g in mech["collab_groups"] if g["id"] == 25)["units"]
+        pl_lv9 = build_overlay_payload(
+            {"stage": "4-6", "level": 9, "gold": 26, "hp": 97, "traits": [], "shop_units": ["DA_Karthus19"]},
+            jcc_cat,
+            target_comp=sona_comp["id"],
+            collab_units=g25,
+            collab_group_id=25,
+        )
+        self.assertEqual(pl_lv9["sona_plan"]["active_phase"], "smeech")
+        self.assertNotIn("DA_Karthus19", pl_lv9["sona_plan"]["phase_shop_ids"])
+
+        # 4) Verify app.py has ZERO unbound contextvars.copy_context calls (both armory & aug reroll fast scans)
+        import inspect
+        import tft_assistant.qt_ui.app as qt_app_mod
+        src = inspect.getsource(qt_app_mod)
+        self.assertNotIn("contextvars.copy_context", src)
+
 
 if __name__ == "__main__":
     unittest.main()

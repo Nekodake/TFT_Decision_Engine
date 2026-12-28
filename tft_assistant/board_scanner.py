@@ -75,6 +75,10 @@ _TRAIT_OCR_ALIASES = {
     "唱片大享": "唱片大亨",
     "非王流": "非主流",
     "独立音乐": "独立音乐人",
+    "自乐制作人": "音乐制作人",
+    "主接": "主宰",
+    "克典乐": "古典乐",
+    "进击鼓手": "迅击鼓手",
 }
 
 
@@ -107,10 +111,10 @@ def _parse_trait(text, confidence, catalog, *, count_hint=None):
             name = name[prefix.end():]
             if name in _TRAIT_OCR_ALIASES:
                 name = _TRAIT_OCR_ALIASES[name]
-        identifier = catalog.resolve(name, "traits") or catalog.match_ocr(name, "traits")
+        identifier = catalog.resolve(name, "traits")
     if not identifier and len(name) >= 3 and confidence >= .70:
-        # Allow one wrong or missing glyph (e.g. '非王流'->'非主流', '爵十乐'->'爵士乐', '唱片大享'->'唱片大亨')
-        # across official zh_CN, zh_TW, and zh_MY trait names only when a single S19 trait matches uniquely.
+        # Check exact-length/1-edit distance against official trait names BEFORE substring match_ocr
+        # so 1-char OCR errors on '音乐制作人' (e.g. '自乐制作人') NEVER get hijacked by TW alias '制作人' (Sona)!
         from .i18n import tw_entity_aliases
         tw_traits = tw_entity_aliases("traits")
         matches = []
@@ -131,6 +135,8 @@ def _parse_trait(text, confidence, catalog, *, count_hint=None):
                 matches.append(key)
         if len(matches) == 1:
             identifier = matches[0]
+    if not identifier:
+        identifier = catalog.match_ocr(name, "traits")
     # Exact/fuzzy resolve requires >= 0.70 unless exact catalog name matched at >= 0.65.
     if identifier and confidence < .70 and catalog.resolve(name, "traits") != identifier:
         return None
@@ -306,6 +312,28 @@ _AUG_OCR_ALIASES: dict[str, str] = {
     "掷骰犭王人": "DA_Renegade19_HighRolling",
     "轻量魔法投掷": "DA_SlightlyMagicRoll",
     "轻量级魔法投掷": "DA_SlightlyMagicRoll",
+    # Golden Spatula (金铲铲) official CN augment renames -> shared S19 TFT entity IDs
+    "拼盘天梯": "DA_TraitLadder",
+    "核心位的觉悟": "DA_FindYourCenter",
+    "交给运气": "DA_RadiantRascal",
+    "爆点": "DA_TheDrop",
+    "爆点I": "DA_TheDrop",
+    "爆点II": "DA_TheDropGold",
+    "嘀嘀街区": "DA_TradeSector",
+    "嘀嘀街区+": "DA_TradeSectorPlus",
+    "嘀嘀街区加强版": "DA_TradeSectorPlus",
+    "嘀个痛快": "DA_RollingForDays",
+    "嘀个痛快！": "DA_RollingForDays",
+    "嘀个痛快I": "DA_RollingForDays",
+    "嘀个痛快！I": "DA_RollingForDays",
+    "8级嘀干的传说": "DA_EpicRolldown",
+    "金鳞精粹": "DA_ShimmerscaleEssence",
+    "秘法帮派": "DA_BandOfThieves",
+    "秘法帮派II": "DA_BandOfThievesII",
+    "秘法帮派II+": "DA_BandOfThievesIIPlus",
+    "秘法帮派II++": "DA_BandOfThievesIIPlusPlus",
+    "纹章树": "DA_TheTraitTree",
+    "纹章树+": "DA_TheTraitTreePlus",
 }
 
 # Known RapidOCR character confusions for Traditional Chinese shop names containing rare CJK glyphs
@@ -431,12 +459,12 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
     cleaned = re.sub(r"^[\s·•●○.,:;|!！?？\[\]()（）「」【】\-—_]+|[\s·•●○.,:;|!！?？\[\]()（）「」【】\-—_]+$", "", exact_candidates[-1])
     if not cleaned:
         return None, 0
-    if score >= 0.72:
+    if len(cleaned) >= 3 and score >= 0.78:
         identifier = catalog.match_ocr(cleaned, "augments")
         if identifier:
             return identifier, 1
     norm = normalized(cleaned)
-    if len(norm) >= 3 and score >= 0.75:
+    if len(norm) >= 3 and score >= 0.78:
         best_id, best_ratio, second_ratio = None, 0.0, 0.0
         for key, entry in aug_entities.items():
             cand_names = [entry.get("name", "")]
@@ -822,12 +850,44 @@ def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft"):
     # than active traits because they lack a count box, so start label at trait_x0_h*h/w to capture full
     # inactive names, while dedicated full-height tcnt_i captures authoritative active counts (e.g. '3', '9').
     tdy0, tdy1 = g.get("trait_label_dy", (-0.0155, 0.0065))
+    trait_dy = 0.0
+    if client_mode == "jcc":
+        # Golden Spatula's trait rail shifts vertically (~+0.010*h) when scrolled to page 2 (11+ traits, '^' arrow).
+        # Snap trait_dy in <0.2ms by maximizing dark semi-transparent trait-plate coverage at row centers vs gaps.
+        tx0 = max(0, min(w - 1, round(((g["trait_x0_h"] + 0.004) * h / w + trait_dx) * w)))
+        tx1 = max(tx0 + 4, min(w, round(((g["trait_x0_h"] + 0.068) * h / w + trait_dx) * w)))
+        strip = np.asarray(image.crop((tx0, 0, tx1, h)))
+        if strip.ndim == 3 and strip.size:
+            dark_row = (strip.mean(axis=2) < 82).mean(axis=1)
+            step_px = g["trait_step_y"] * h
+            half_band = max(2, round(0.015 * h))
+            gap_band = max(2, round(0.005 * h))
+            best_score, best_dy = -1e9, 0.0
+            zero_score = 0.0
+            for dy_step in range(-2, 16):  # -0.004 .. +0.030 in 0.002 steps
+                cand_dy = dy_step * 0.002
+                s_val = 0.0
+                for ri in range(6):
+                    cy = round((g["trait_y0"] + g["trait_step_y"] * ri + cand_dy + 0.001) * h)
+                    gy = round(cy + step_px * 0.5)
+                    if 0 <= cy - half_band and cy + half_band < h:
+                        s_val += float(dark_row[cy - half_band:cy + half_band + 1].mean())
+                    if 0 <= gy - gap_band and gy + gap_band < h:
+                        s_val -= float(dark_row[gy - gap_band:gy + gap_band + 1].mean())
+                if dy_step == 0:
+                    zero_score = s_val
+                if s_val > best_score:
+                    best_score = s_val
+                    best_dy = cand_dy
+            # Only shift off calibrated Page-1 y0 when Page-2 scroll produces a clear dark-plate jump
+            if best_score > 0.60 and (best_score - zero_score) >= 0.80:
+                trait_dy = best_dy
     for i in range(10):
-        y = g["trait_y0"] + g["trait_step_y"] * i
+        y = g["trait_y0"] + g["trait_step_y"] * i + trait_dy
         label = crop(g["trait_x0_h"]*h/w + trait_dx, y + tdy0, g["trait_x1_h"]*h/w + trait_dx, y + tdy1)
         if np.mean(label.min(axis=2) > 90) >= .020:
             crops[f"trait_{i}"] = label
-            cnt_box = crop(g["trait_cnt_x0_h"]*h/w + trait_dx, y-.0145, g["trait_cnt_x1_h"]*h/w + trait_dx, y+.0155)
+            cnt_box = crop(g["trait_cnt_x0_h"]*h/w + trait_dx, y-.0155, g["trait_cnt_x1_h"]*h/w + trait_dx, y+.0155)
             # Active trait count badges have crisp bright white digits (min_rgb > 160); grey inactive names do not.
             if np.mean(cnt_box.min(axis=2) > 160) >= .018:
                 crops[f"tcnt_{i}"] = cnt_box

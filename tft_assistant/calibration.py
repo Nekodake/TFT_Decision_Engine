@@ -78,7 +78,7 @@ GEOMETRY_PROFILES: dict[str, dict] = {
         "trait_cnt_x1_h": 0.161,
         "trait_y0": 0.1925,
         "trait_step_y": 0.0548,
-        "trait_label_dy": (-0.0190, 0.0095),
+        "trait_label_dy": (-0.0180, 0.0105),
         "trait_preview_x0_h": 0.136,
         "trait_preview_x1_h": 0.248,
         "trait_preview_y0": 0.170,

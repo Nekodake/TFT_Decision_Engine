@@ -95,6 +95,28 @@ _JCC_ITEM_ALIASES: dict[str, str] = {
 }
 
 
+_JCC_AUGMENT_ALIASES: dict[str, str] = {
+    "拼盘天梯": "羁绊天梯",
+    "核心位的觉悟": "C位的觉悟",
+    "交给运气": "光明无赖",
+    "爆点": "Drop",
+    "爆点 I": "Drop",
+    "爆点 II": "Drop II",
+    "嘀嘀街区": "DD街区",
+    "嘀嘀街区加强版": "DD街区+",
+    "嘀个痛快！ I": "D个痛快！",
+    "嘀个痛快！": "D个痛快！",
+    "8级嘀干的传说": "8级D干的传说",
+    "金鳞精粹": "金鳞精萃",
+    "秘法帮派": "窃贼帮派",
+    "秘法帮派 II": "窃贼帮派 II",
+    "秘法帮派 II+": "窃贼帮派 II+",
+    "秘法帮派 II++": "窃贼帮派 II++",
+    "纹章树": "羁绊树",
+    "纹章树+": "羁绊树+",
+}
+
+
 _JCC_HERO_AUGMENT_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("他是电", "凯南强化", "凯南专属"), "DA_Kennen19_HeroAugment"),
     (("提伯斯", "安妮专属", "安妮强化"), "DA_Annie19_HeroAugment"),
@@ -443,7 +465,7 @@ def fetch_dataj_snapshot(
         aname = str(row.get("name") or "").strip()
         if not aname:
             continue
-        aid = _resolve_entity(base_catalog, aname, "augments")
+        aid = _resolve_entity(base_catalog, aname, "augments", extra_aliases=_JCC_AUGMENT_ALIASES)
         if not aid:
             unresolved_augments.append(aname)
             continue

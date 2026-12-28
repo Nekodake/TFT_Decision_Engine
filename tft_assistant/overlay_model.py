@@ -4430,9 +4430,12 @@ def build_sona_and_smeech_plan(
             else:
                 phase_headline = f"② 史密奇9羁绊备战（当前 {cnt}/9 非单人）"
                 phase_tip = ((smeech_live or {}).get("summary") or "缺羁绊可顺手挂巴德+贾克斯") + " · 点「📸拍快照」固定方案"
-                show_ids = list(dict.fromkeys([*add_ids, *((smeech_live or {}).get("snapshot_units") or []), *collab_list[:4]]))[:9]
+                show_ids = list(dict.fromkeys([*add_ids, *((smeech_live or {}).get("snapshot_units") or [])]))[:9]
+                if not show_ids:
+                    show_ids = list(collab_list[:4])
                 phase_roster = [_unit_tile(u, is_star=False) for u in show_ids]
-                phase_shop_ids = list(dict.fromkeys([*add_ids, *collab_list[:3]]))
+                # At Lv9+, only highlight Smeech solver add_ids so low-cost Collab units (e.g. Karthus) aren't flagged as '(打工)'!
+                phase_shop_ids = list(dict.fromkeys(add_ids))
     elif active_phase == "lv9":
         lv9_units = list((lv9_plan or {}).get("units") or [])
         track_tag = "泽丽+史密奇" if active_track == "ad" else "卡牌+史密奇"

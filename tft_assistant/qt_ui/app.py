@@ -2066,7 +2066,7 @@ class QtApp(QMainWindow):
         self.aug_reroll_busy = True
         generation = self.capture_generation
         cal = dict(self._effective_calibration())
-        context = contextvars.copy_context()
+        context = copy_context()
 
         def run():
             try:
@@ -2127,7 +2127,7 @@ class QtApp(QMainWindow):
             return
         self.armory_scan_busy = True
         generation = self.capture_generation
-        context = contextvars.copy_context()
+        context = copy_context()
 
         def run():
             try:
