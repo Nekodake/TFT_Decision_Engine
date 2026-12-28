@@ -1,28 +1,28 @@
 {
-  "version": "2.0.1",
-  "tag": "v2.0.1",
-  "name": "云铲决策助手 TDE v2.0.1",
+  "version": "2.0.2",
+  "tag": "v2.0.2",
+  "name": "云铲决策助手 TDE v2.0.2",
   "published_at": "2026-12-28",
-  "size": 155915651,
-  "sha256": "a2354bff065fd5fb6a6c832d842374dbb209f3c70e85f4a551ccd7a7c823fdb6",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.0.1",
+  "size": 155908606,
+  "sha256": "57eb347d2c1098ce6e2276c2be55880ecf8b6942f03a8b4a9854a2bb0fdcc4cc",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.0.2",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.1/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.2/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "f6e472ed31d59067",
-    "size": 9449912,
-    "sha256": "f63dcd0169cc4c5914b45b02c3717f1e197fa0c24bdd03deb13d533556c6b42d",
+    "size": 9456642,
+    "sha256": "2c29ace3eedcb6dc8b3b8edff23476d3e1c61a1e49da57c4ba938de53f24bc09",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.1/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.1/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.1/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.1/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.1/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.2/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.2/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.2/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.2/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.2/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 【修复系统托盘右键菜单“白底白字”空白问题】为全局 QMenu 及系统托盘右键菜单补充曜石深底香槟金样式（MENU_QSS），彻底修复 Windows 浅色主题下最小化到托盘后右键菜单呈现白框无字的问题。\n2. 【悬浮窗自动巡检防闪烁与详情/站位阅读保护】收紧海克斯区域重叠判定右边界（0.81→0.785）避免 1080p 默认右侧悬浮窗误触扫描前隐藏；用户在浏览阵容详情/站位弹窗时自动巡检不再隐藏悬浮窗，鼠标停留在详情窗内也不因阵容名次波动被强行关闭；同阵容刷新时保留详情滚动位置，不再自动跳回顶部；即便在老系统触发了扫描前隐藏，截图完成后（~20ms）也会立即恢复显示而不再等待 OCR 结束。\n3. 【更新社区赞助致谢名单】特别鸣谢新增赞助老板：淡墨、乐乐乐乐乐（与馒头、六百个提莫、波奇、黑山老妖、AAA直升机批发科比及不留名支持者一同收录至应用内致谢页）。"
+  "notes": "1. 【修复精简建议窗随对局慢慢偏移】为精简建议模式新增独立锚点（_compact_anchor_pos，仅在玩家手动拖拽时更新），且仅当宽高或越界钳位坐标真实变化时才调用 resize/move，彻底消除 Windows 125%/150% DPI 缩放往返舍入导致的持续漂移与贴底越顶越高问题。\n2. 【修复高速 D 牌时商店亮框乱飘与瞬移】drain_shop_scan 应用亮框前增加 ~2ms 实时 80×10 商店指纹比对，若玩家在 OCR 期间已按 D 换页则立即丢弃过期旧帧并重扫新页，杜绝把上一页亮框画到新牌上；空页 D 牌改为透明重绘清屏、不再反复隐藏清空几何缓存，且首次显隐先物理像素定位再显示，消除高 DPI/多屏跳变。\n3. 【修复金铲铲阵容码无法导入问题】悬浮窗详情「复制码」全面接入金铲铲原生【阵容码】（覆盖 30/31 套 DataTFT 攻略与 27/35 套 dataj 榜单），金铲铲模式下不再错误回退复制云顶 02...TFTSet19 代码；复制提示同步注明金铲铲导入路径（阵容 → 新建阵容 → 导入代码）。\n4. 【新增自定义推荐池滤空与云/铲模式错配一键提示】当自定义推荐池导致当前无匹配阵容时，不再仅显示“等待识别更多盘面线索…”，而是明确提示并提供「关闭池限制」一键按钮；检测到当前云/铲模式与前台游戏窗口不匹配时，悬浮窗顶部自动弹出提示条与「切回云顶 / 切回铲铲」一键按钮。\n5. 【合入社区 PR #7（感谢 @Qinruiy）优化云顶/台服本人血量定位】在云顶之弈端优先通过金色箭头、大头像外圈与血量弧定位本人血量框，并对个位数血量收紧裁剪提升 OCR 置信度，未唯一命中时自动回退原有搜索（与金铲铲端完全隔离）。\n6. 【更新社区赞助致谢名单】特别鸣谢新增赞助者 oyenne，已同步收录至应用内致谢页。"
 }
