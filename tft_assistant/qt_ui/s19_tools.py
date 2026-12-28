@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout,
+    QApplication, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
     QScrollArea, QSplitter, QStackedWidget,
     QVBoxLayout, QWidget,
 )
@@ -18,6 +18,7 @@ from .localized import QComboBox, QDialog, QLabel, QLineEdit, QPushButton
 from ..s19_mechanics import (
     SMEECH_ID,
     SONA_ID,
+    beam_solve_smeech_9,
     build_smeech_meta_presets,
     evaluate_collab_group,
     list_unlockable_champions,
@@ -170,9 +171,15 @@ class QtS19ToolsDialog(QDialog):
 
         # Smeech calculator state
         self.smeech_board: list[str] = []
+        self.smeech_unit_stars: dict[str, int] = {}
         self.smeech_level: int = 9
         self.smeech_emblems: dict[str, int] = {}
         self.smeech_collab_units: list[str] = []
+        self.smeech_view_mode: str = "patch"
+        self.smeech_beam_sort: str = "easiest"
+        self.smeech_beam_keep_board: bool = True
+        self.smeech_beam_page: int = 0
+        self._smeech_beam_cache: tuple | None = None
         self._smeech_pick_buttons: dict[str, _UnitPickButton] = {}
         self._smeech_presets = build_smeech_meta_presets(self.pack, self.mechanics)
 
@@ -525,11 +532,17 @@ class QtS19ToolsDialog(QDialog):
 
     def _clear_smeech_board(self):
         self.smeech_board = []
+        self.smeech_unit_stars = {}
+        self.smeech_beam_page = 0
+        self._smeech_beam_cache = None
         self._sync_smeech_buttons()
         self._refresh_smeech_result()
 
     def _apply_smeech_preset(self, preset: dict):
         self.smeech_board = list(preset.get("units_without_smeech") or [])
+        self.smeech_unit_stars = {}
+        self.smeech_beam_page = 0
+        self._smeech_beam_cache = None
         self.level_combo.setCurrentIndex(2)  # 9 级
         self.smeech_level = 9
         self._sync_smeech_buttons()
@@ -542,6 +555,13 @@ class QtS19ToolsDialog(QDialog):
         units = [u for u in (live.get("units") or []) if u in (self.mechanics.get("champions") or {}) and u != SMEECH_ID]
         if units:
             self.smeech_board = list(dict.fromkeys(units))
+        raw_stars = live.get("unit_stars")
+        self.smeech_unit_stars = {
+            str(k): int(v) for k, v in (raw_stars or {}).items()
+            if k and isinstance(v, (int, float)) and int(v) >= 1
+        }
+        self.smeech_beam_page = 0
+        self._smeech_beam_cache = None
         lv = live.get("level")
         if isinstance(lv, int) and 7 <= lv <= 10:
             self.smeech_level = lv
@@ -550,6 +570,54 @@ class QtS19ToolsDialog(QDialog):
                 self.level_combo.setCurrentIndex(idx)
         self._sync_smeech_buttons()
         self._refresh_smeech_result()
+
+    def _set_smeech_view_mode(self, mode: str):
+        if mode in ("patch", "beam") and mode != self.smeech_view_mode:
+            self.smeech_view_mode = mode
+            self.smeech_beam_page = 0
+            self._refresh_smeech_result()
+
+    def _set_smeech_beam_sort(self, sort_by: str):
+        if sort_by != self.smeech_beam_sort:
+            self.smeech_beam_sort = sort_by
+            self.smeech_beam_page = 0
+            self._smeech_beam_cache = None
+            self._refresh_smeech_result()
+
+    def _set_smeech_beam_keep_board(self, keep: bool):
+        self.smeech_beam_keep_board = bool(keep)
+        self.smeech_beam_page = 0
+        self._smeech_beam_cache = None
+        self._refresh_smeech_result()
+
+    def _next_smeech_beam_page(self, total_pages: int):
+        if total_pages > 1:
+            self.smeech_beam_page = (self.smeech_beam_page + 1) % total_pages
+            self._refresh_smeech_result()
+
+    def _get_cached_beam_solutions(self) -> list[dict]:
+        can_keep = 0 < len(self.smeech_board) < 9
+        locked = list(self.smeech_board) if (self.smeech_beam_keep_board and can_keep) else []
+        cache_key = (
+            tuple(locked),
+            tuple(sorted((k, v) for k, v in self.smeech_unit_stars.items() if k in locked)),
+            tuple(sorted(self.smeech_emblems.items())),
+            tuple(sorted(self.smeech_collab_units)),
+            self.smeech_beam_sort,
+        )
+        if self._smeech_beam_cache and self._smeech_beam_cache[0] == cache_key:
+            return self._smeech_beam_cache[1]
+        sols = beam_solve_smeech_9(
+            locked_units=locked,
+            unit_stars=self.smeech_unit_stars or None,
+            emblems=self.smeech_emblems or None,
+            collab_units=self.smeech_collab_units or None,
+            sort_by=self.smeech_beam_sort,
+            max_results=24,
+            mechanics=self.mechanics,
+        )
+        self._smeech_beam_cache = (cache_key, sols)
+        return sols
 
     def _init_smeech_default(self):
         if self.get_live_board:
@@ -572,6 +640,7 @@ class QtS19ToolsDialog(QDialog):
             collab_units=self.smeech_collab_units,
             max_solutions=4,
             mechanics=self.mechanics,
+            unit_stars=self.smeech_unit_stars or None,
         )
         base = res["base"]
         cnt = base["smeech_count"]
@@ -654,7 +723,136 @@ class QtS19ToolsDialog(QDialog):
 
         self.smeech_result_layout.addWidget(summary_card)
 
-        # 2. Recommended Unlock Solutions
+        # 2. Mode Switch: Minimal Patch vs Full 9-Slot Beam Search
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(8)
+        mode_sw = SegmentedSwitch(
+            {"patch": "当前盘面微调", "beam": "全盘 9 人束搜索"},
+            initial=self.smeech_view_mode,
+        )
+        mode_sw.changed.connect(self._set_smeech_view_mode)
+        mode_row.addWidget(mode_sw)
+        mode_row.addStretch(1)
+        self.smeech_result_layout.addLayout(mode_row)
+
+        if self.smeech_view_mode == "beam":
+            sort_row = QHBoxLayout()
+            sort_row.setSpacing(4)
+            sort_specs = [
+                ("easiest", "最易成型"),
+                ("high_cap", "高上限"),
+                ("most_traits", "最多羁绊"),
+                ("most_collab", "优先合奏"),
+                ("most_jazz", "多爵士"),
+                ("most_mosher", "多舞者"),
+            ]
+            for skey, slbl in sort_specs:
+                sb = QPushButton(slbl)
+                sb.setProperty("variant", "gold" if self.smeech_beam_sort == skey else "mini")
+                sb.clicked.connect(lambda _=False, k=skey: self._set_smeech_beam_sort(k))
+                sort_row.addWidget(sb)
+            sort_row.addStretch(1)
+            self.smeech_result_layout.addLayout(sort_row)
+
+            beam_sols = self._get_cached_beam_solutions()
+            page_size = 6
+            total_pages = max(1, (len(beam_sols) + page_size - 1) // page_size)
+            cur_page = self.smeech_beam_page % total_pages
+            page_slice = beam_sols[cur_page * page_size : (cur_page + 1) * page_size]
+
+            opt_row = QHBoxLayout()
+            opt_row.setSpacing(8)
+            can_keep = 0 < len(self.smeech_board) < 9
+            keep_cb = QCheckBox(f"保留当前盘面 ({len(self.smeech_board)}人)")
+            keep_cb.setEnabled(can_keep)
+            keep_cb.setChecked(self.smeech_beam_keep_board and can_keep)
+            keep_cb.setStyleSheet(f"color: {FG_SOFT_HEX if can_keep else MUTED_HEX}; font-size: 11px;")
+            keep_cb.toggled.connect(self._set_smeech_beam_keep_board)
+            opt_row.addWidget(keep_cb)
+
+            cnt_lbl = QLabel(f"共找到 {len(beam_sols)} 套不重样 9 人口解")
+            cnt_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+            opt_row.addWidget(cnt_lbl)
+            opt_row.addStretch(1)
+
+            if total_pages > 1:
+                next_btn = QPushButton(f"换一批 ({cur_page + 1}/{total_pages})")
+                next_btn.setProperty("variant", "mini")
+                next_btn.clicked.connect(lambda _=False, tp=total_pages: self._next_smeech_beam_page(tp))
+                opt_row.addWidget(next_btn)
+            self.smeech_result_layout.addLayout(opt_row)
+
+            if not page_slice:
+                empty_b = GlassCard(radius=11, clickable=False)
+                ebl = QVBoxLayout(empty_b)
+                ebl.setContentsMargins(14, 12, 14, 12)
+                ebl.addWidget(QLabel("当前锁定条件下暂未搜到 9 非单人解，可取消勾选「保留当前盘面」或减少锁定人数重试。"))
+                self.smeech_result_layout.addWidget(empty_b)
+            else:
+                board_set = set(self.smeech_board)
+                for offset, sol in enumerate(page_slice):
+                    rank_no = cur_page * page_size + offset + 1
+                    card = GlassCard(radius=11, clickable=False)
+                    cl = QVBoxLayout(card)
+                    cl.setContentsMargins(12, 10, 12, 10)
+                    cl.setSpacing(6)
+
+                    head = QHBoxLayout()
+                    head.setSpacing(6)
+                    head.addWidget(pill_badge(f"#{rank_no} · {sol['active_trait_count']} 非单人", color=GOLD_BRIGHT_HEX))
+                    head.addWidget(pill_badge(f"总费 {sol['total_cost']}", color=FG_HEX, bg="rgba(255,255,255,0.08)", border="rgba(255,255,255,0.18)"))
+                    if sol["five_cost_count"] == 0:
+                        head.addWidget(pill_badge("0 五费", color=SUCCESS_HEX, bg=SUCCESS_BG, border="rgba(72, 199, 142, 0.36)"))
+                    else:
+                        head.addWidget(pill_badge(f"{sol['five_cost_count']} 五费", color=WARN_HEX, bg=WARN_BG, border="rgba(245, 194, 107, 0.32)"))
+                    if sol["collab_used_count"] > 0:
+                        head.addWidget(pill_badge(f"合奏 {sol['collab_used_count']}", color=GOLD_BRIGHT_HEX))
+                    if self.smeech_beam_sort == "most_jazz" and sol["jazz_count"] > 0:
+                        head.addWidget(pill_badge(f"{sol['jazz_count']} 爵士", color=SUCCESS_HEX, bg=SUCCESS_BG, border="rgba(72, 199, 142, 0.36)"))
+                    elif self.smeech_beam_sort == "most_mosher" and sol["mosher_count"] > 0:
+                        head.addWidget(pill_badge(f"{sol['mosher_count']} 舞者", color=SUCCESS_HEX, bg=SUCCESS_BG, border="rgba(72, 199, 142, 0.36)"))
+                    head.addStretch(1)
+
+                    missing_u = [u for u in sol["units"] if u not in board_set]
+                    if self.on_set_smeech_highlight and missing_u:
+                        hbtn = QPushButton("商店高亮缺牌")
+                        hbtn.setProperty("variant", "gold")
+                        hbtn.clicked.connect(
+                            lambda _=False, us=missing_u, b=hbtn: self._highlight_smeech_solution(us, b)
+                        )
+                        head.addWidget(hbtn)
+
+                    code = encode_team_code(sol["units"], 19)
+                    if code:
+                        cbtn = QPushButton("复制阵码")
+                        cbtn.setProperty("variant", "mini")
+                        cbtn.clicked.connect(lambda _=False, cd=code, b=cbtn, r=rank_no: self._copy_code(cd, f"史密奇束搜索#{r}", b))
+                        head.addWidget(cbtn)
+                    cl.addLayout(head)
+
+                    urow = QHBoxLayout()
+                    urow.setSpacing(4)
+                    for uid in sol["units"]:
+                        urow.addWidget(ChampionPortrait(
+                            self._champion_portrait_dict(uid),
+                            self.icon_cache,
+                            size=34,
+                            owned=(uid in board_set),
+                            show_name=True,
+                        ))
+                    urow.addStretch(1)
+                    cl.addLayout(urow)
+
+                    tline = QLabel("激活羁绊：" + " · ".join(f"{t['count']}{t['name']}" for t in sol["active_traits"]))
+                    tline.setWordWrap(True)
+                    tline.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11px;")
+                    cl.addWidget(tline)
+                    self.smeech_result_layout.addWidget(card)
+
+            self.smeech_result_layout.addStretch(1)
+            return
+
+        # 2. Recommended Unlock Solutions (Minimal Patch Mode)
         sol_hdr = QLabel("最优解锁补牌公式（9 级凑满 9 非单人 → 下回合刷出史密奇后立刻卖掉打工卡）")
         sol_hdr.setWordWrap(True)
         sol_hdr.setFont(qfont(10, True))

@@ -3412,6 +3412,8 @@ class QtApp(QMainWindow):
 
     def _get_live_board_for_tools(self):
         scan = self.last_board_scan or {}
+        from ..overlay_model import _confirmed_unit_stars, _infer_board_ids
+        stars_now = _confirmed_unit_stars(scan)
         recap_ids = [
             (u.get("id") if isinstance(u, dict) else str(u or ""))
             for u in (scan.get("recap_units") or ())
@@ -3420,17 +3422,18 @@ class QtApp(QMainWindow):
         if recap_ids:
             return {
                 "units": recap_ids,
+                "unit_stars": stars_now,
                 "source": "recap",
                 "has_recap": True,
                 "level": scan.get("level"),
                 "stage": scan.get("stage"),
             }
         # Fallback: deduce board from left-rail traits + bought/unlocked evidence when Output Stats is closed
-        from ..overlay_model import _infer_board_ids
         inferred = [u for u in _infer_board_ids(scan) if u]
         if inferred:
             return {
                 "units": list(dict.fromkeys(inferred)),
+                "unit_stars": stars_now,
                 "source": "inferred",
                 "has_recap": False,
                 "level": scan.get("level"),
@@ -3439,6 +3442,7 @@ class QtApp(QMainWindow):
         legacy = list(scan.get("owned_units") or []) or list(scan.get("board_units") or [])
         return {
             "units": list(dict.fromkeys(u for u in legacy if u)),
+            "unit_stars": stars_now,
             "source": "legacy" if legacy else "empty",
             "has_recap": False,
             "level": scan.get("level"),

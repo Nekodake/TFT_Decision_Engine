@@ -12,6 +12,9 @@ DEFAULT_MECHANICS_PATH = DATA / "config" / "s19_mechanics.json"
 BUNDLED_MECHANICS_PATH = ASSETS / "s19_mechanics.json"
 SMEECH_ID = "DA_Smeech19"
 SONA_ID = "DA_Sona19"
+BARON_ID = "DA_BaronNashor19"
+AKALI_KDA_ID = "DA_AkaliKDA19"
+AKALI_TD_ID = "DA_Akali_TrueDamage19"
 MEL_ID = "DA_Mel19"
 ANNIE_ID = "DA_Annie19"
 SWAIN_ID = "DA_Swain19"
@@ -33,7 +36,27 @@ SMEECH_95_BASE5_IDS = (
 )
 COLLAB_TRAIT_ID = "DA_Collab19"
 KDA_TRAIT_ID = "DA_KDA19"
+JAZZ_TRAIT_ID = "DA_Jazz19"
+MOSHER_TRAIT_ID = "DA_Mosher19"
 STAR_COUNTED_TRAIT_IDS = frozenset({KDA_TRAIT_ID})
+
+
+def champion_slot_cost(unit_id: str) -> int:
+    """Return S19 board population cost: Baron takes 2 slots, Sona takes 0, others take 1."""
+    if unit_id == BARON_ID:
+        return 2
+    if unit_id == SONA_ID:
+        return 0
+    return 1
+
+
+def has_akali_conflict(unit_id: str, existing_units: set[str] | list[str]) -> bool:
+    """Return True if unit_id conflicts with the opposite S19 Akali form already on board."""
+    if unit_id == AKALI_KDA_ID:
+        return AKALI_TD_ID in existing_units
+    if unit_id == AKALI_TD_ID:
+        return AKALI_KDA_ID in existing_units
+    return False
 
 _CACHE: dict[str, dict[str, Any]] = {}
 
@@ -78,6 +101,7 @@ def evaluate_board_traits(
     emblems: dict[str, int] | None = None,
     collab_units: list[str] | None = None,
     mechanics: dict[str, Any] | None = None,
+    unit_stars: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     mech = mechanics or load_s19_mechanics()
     traits_meta: dict[str, Any] = mech.get("traits") or {}
@@ -86,12 +110,16 @@ def evaluate_board_traits(
     unique_units = list(dict.fromkeys(u for u in board_units if u in champs_meta))
     collab_set = {u for u in (collab_units or []) if u in champs_meta}
     collab_set.add(SONA_ID)
+    stars_map = unit_stars or {}
 
     counts: dict[str, int] = {}
     for uid in unique_units:
+        raw_star = stars_map.get(uid, 1)
+        star = max(1, min(3, int(raw_star))) if isinstance(raw_star, (int, float)) else 1
         for tid in _resolve_unit_traits(uid, champs_meta, collab_set):
             if tid in traits_meta:
-                counts[tid] = counts.get(tid, 0) + 1
+                inc = star if tid in STAR_COUNTED_TRAIT_IDS else 1
+                counts[tid] = counts.get(tid, 0) + inc
 
     for tid, extra in (emblems or {}).items():
         if tid in traits_meta and int(extra) > 0:
@@ -130,8 +158,10 @@ def evaluate_board_traits(
     unique_active.sort(key=lambda x: x["name"])
 
     smeech_count = len(non_unique_active)
+    used_slots = sum(champion_slot_cost(u) for u in unique_units)
     return {
         "units": unique_units,
+        "used_slots": used_slots,
         "non_unique_active": non_unique_active,
         "non_unique_pending": non_unique_pending,
         "unique_active": unique_active,
@@ -218,6 +248,7 @@ def solve_smeech_unlock(
     max_solutions: int = 4,
     mechanics: dict[str, Any] | None = None,
     protect_units: list[str] | None = None,
+    unit_stars: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Compute minimal board adjustments at Level 9 to reach 9 active non-unique traits for Smeech."""
     mech = mechanics or load_s19_mechanics()
@@ -231,7 +262,9 @@ def solve_smeech_unlock(
     had_smeech = SMEECH_ID in board_units
     clean_board = list(dict.fromkeys(u for u in board_units if u in champs_meta and u != SMEECH_ID))
 
-    base_eval = evaluate_board_traits(clean_board, emblems=emblems, collab_units=collab_units, mechanics=mech)
+    base_eval = evaluate_board_traits(
+        clean_board, emblems=emblems, collab_units=collab_units, mechanics=mech, unit_stars=unit_stars
+    )
     base_active_ids = {t["id"] for t in base_eval["non_unique_active"]}
 
     if base_eval["smeech_ready"]:
@@ -249,7 +282,7 @@ def solve_smeech_unlock(
         }
 
     target_slots = max(9, level)
-    free_slots = max(0, target_slots - len(clean_board))
+    free_slots = max(0, target_slots - int(base_eval.get("used_slots", len(clean_board))))
     pool = _candidate_pool_for_smeech(
         set(clean_board), champs_meta, traits_meta, collab_set, allow_unlockables=False
     )
@@ -262,9 +295,14 @@ def solve_smeech_unlock(
         if key in seen_keys:
             return False
         trial_board = [u for u in clean_board if u not in drop_ids] + list(add_ids)
-        if len(trial_board) > target_slots:
+        # Respect S19 Akali dual-form mutual exclusion and Baron(2)/Sona(0) slot costs.
+        if AKALI_KDA_ID in trial_board and AKALI_TD_ID in trial_board:
             return False
-        ev = evaluate_board_traits(trial_board, emblems=emblems, collab_units=collab_units, mechanics=mech)
+        if sum(champion_slot_cost(u) for u in trial_board) > target_slots:
+            return False
+        ev = evaluate_board_traits(
+            trial_board, emblems=emblems, collab_units=collab_units, mechanics=mech, unit_stars=unit_stars
+        )
         if not ev["smeech_ready"]:
             return False
         seen_keys.add(key)
@@ -284,12 +322,14 @@ def solve_smeech_unlock(
         return True
 
     def _rank_candidates_for(sub_board: list[str], top_k: int = 30) -> list[dict[str, Any]]:
-        sub_ev = evaluate_board_traits(sub_board, emblems=emblems, collab_units=collab_units, mechanics=mech)
+        sub_ev = evaluate_board_traits(
+            sub_board, emblems=emblems, collab_units=collab_units, mechanics=mech, unit_stars=unit_stars
+        )
         sub_counts = sub_ev["counts"]
         sub_set = set(sub_board)
         scored = []
         for card in pool:
-            if card["id"] in sub_set:
+            if card["id"] in sub_set or has_akali_conflict(card["id"], sub_set):
                 continue
             imm, hlp, neg_cost = _score_added_card(card, sub_counts, traits_meta)
             # Also value 2-trait cards even if neither trait is on board yet (pairs can activate a new 2-unit trait!)
@@ -330,7 +370,9 @@ def solve_smeech_unlock(
         drop_order: list[tuple[int, int, int, str]] = []
         for uid in clean_board:
             rem = [u for u in clean_board if u != uid]
-            rem_ev = evaluate_board_traits(rem, emblems=emblems, collab_units=collab_units, mechanics=mech)
+            rem_ev = evaluate_board_traits(
+                rem, emblems=emblems, collab_units=collab_units, mechanics=mech, unit_stars=unit_stars
+            )
             lost = base_eval["smeech_count"] - rem_ev["smeech_count"]
             is_prot = 1 if uid in protected_set else 0
             drop_order.append((is_prot, lost, int(champs_meta[uid]["cost"]), uid))
@@ -340,7 +382,7 @@ def solve_smeech_unlock(
         ordered_p2 = non_prot_drops[:6] if non_prot_drops else drop_order[:6]
         for _, _, _, drop_uid in ordered_p2:
             rem = [u for u in clean_board if u != drop_uid]
-            avail_slots = target_slots - len(rem)
+            avail_slots = target_slots - sum(champion_slot_cost(u) for u in rem)
             top_cands = _rank_candidates_for(rem, top_k=24)
             # Try adding 1 card first, then 2 cards if slots allow
             for k in range(1, min(avail_slots, 2) + 1):
@@ -355,7 +397,9 @@ def solve_smeech_unlock(
         drop_scores = []
         for uid in clean_board:
             rem = [u for u in clean_board if u != uid]
-            rem_ev = evaluate_board_traits(rem, emblems=emblems, collab_units=collab_units, mechanics=mech)
+            rem_ev = evaluate_board_traits(
+                rem, emblems=emblems, collab_units=collab_units, mechanics=mech, unit_stars=unit_stars
+            )
             is_prot = 1 if uid in protected_set else 0
             drop_scores.append((is_prot, base_eval["smeech_count"] - rem_ev["smeech_count"], int(champs_meta[uid]["cost"]), uid))
         drop_scores.sort()
@@ -363,7 +407,7 @@ def solve_smeech_unlock(
         candidate_drops = non_prot_p3[:5] if len(non_prot_p3) >= 2 else [x[3] for x in drop_scores[:5]]
         for d1, d2 in combinations(candidate_drops, 2):
             rem = [u for u in clean_board if u not in (d1, d2)]
-            avail_slots = min(3, target_slots - len(rem))
+            avail_slots = min(3, target_slots - sum(champion_slot_cost(u) for u in rem))
             top_cands = _rank_candidates_for(rem, top_k=16)
             for k in range(2, avail_slots + 1):
                 lim = top_cands[: (14 if k == 2 else 11)]
@@ -538,6 +582,307 @@ def build_smeech_95_template(
             "若已来蒙多+努努，配梅尔+安妮可直接无缝解"
         ),
     }
+
+
+def _beam_low_cost_penalty(cnt: int) -> int:
+    if 1 <= cnt <= 2:
+        return 0
+    if cnt == 0:
+        return 1
+    return 3
+
+
+def beam_solve_smeech_9(
+    locked_units: list[str] | None = None,
+    *,
+    unit_stars: dict[str, int] | None = None,
+    emblems: dict[str, int] | None = None,
+    collab_units: list[str] | None = None,
+    allow_unlockables: bool = False,
+    sort_by: str = "easiest",
+    max_results: int = 24,
+    beam_width: int = 180,
+    mechanics: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Beam-search full 9-slot S19 boards activating >= 9 non-unique traits for Smeech.
+
+    Supports 6 practical sort perspectives (easiest / high_cap / most_traits / most_collab / most_jazz / most_mosher),
+    K/DA star-level counting, Baron(2)/Sona(0) population rules, Akali dual-form mutex, low-cost saturation penalties,
+    and >=8/9 overlap diversity filtering.
+    """
+    mech = mechanics or load_s19_mechanics()
+    traits_meta: dict[str, Any] = mech.get("traits") or {}
+    champs_meta: dict[str, Any] = mech.get("champions") or {}
+    stars_map = unit_stars or {}
+    collab_set = {u for u in (collab_units or []) if u in champs_meta}
+
+    nu_traits = [
+        (tid, tmeta) for tid, tmeta in traits_meta.items()
+        if tmeta.get("counts_for_smeech") and not tmeta.get("is_unique") and int(tmeta.get("min_units") or 0) > 0
+    ]
+    trait_idx = {tid: i for i, (tid, _) in enumerate(nu_traits)}
+    min_req = [int(tmeta["min_units"]) for _, tmeta in nu_traits]
+    num_traits = len(nu_traits)
+    kda_idx = trait_idx.get(KDA_TRAIT_ID, -1)
+    jazz_idx = trait_idx.get(JAZZ_TRAIT_ID, -1)
+    mosher_idx = trait_idx.get(MOSHER_TRAIT_ID, -1)
+    collab_idx = trait_idx.get(COLLAB_TRAIT_ID, -1)
+
+    locked_clean = list(dict.fromkeys(
+        u for u in (locked_units or ()) if u in champs_meta and u != SMEECH_ID
+    ))
+    locked_set = set(locked_clean)
+
+    # Candidate pool: non-Smeech <=5 cost (plus explicitly locked units)
+    pool: list[tuple[str, int, tuple[int, ...], bool]] = []
+    for cid, cinfo in champs_meta.items():
+        if cid == SMEECH_ID:
+            continue
+        cost = int(cinfo.get("cost") or 1)
+        if cid not in locked_set:
+            if cost > 5:
+                continue
+            if not allow_unlockables and cinfo.get("unlock"):
+                continue
+        idxs = tuple(
+            trait_idx[tid]
+            for tid in _resolve_unit_traits(cid, champs_meta, collab_set)
+            if tid in trait_idx
+        )
+        if not idxs and cid not in locked_set:
+            continue
+        pool.append((cid, cost, idxs, cid in collab_set))
+
+    pool.sort(
+        key=lambda e: (
+            -len(e[2]),
+            -(1 if any(min_req[i] == 1 for i in e[2]) else 0),
+            -e[1] if sort_by == "high_cap" else e[1],
+            e[0],
+        )
+    )
+    pool_by_id = {e[0]: e for e in pool}
+
+    init_counts = [0] * num_traits
+    for tid, extra in (emblems or {}).items():
+        idx = trait_idx.get(tid)
+        if idx is not None and int(extra) > 0:
+            init_counts[idx] += int(extra)
+
+    init_picks: list[tuple[str, int, tuple[int, ...], bool]] = []
+    used_slots = 0
+    for uid in locked_clean:
+        entry = pool_by_id.get(uid)
+        if not entry:
+            continue
+        if has_akali_conflict(uid, {p[0] for p in init_picks}):
+            continue
+        sc = champion_slot_cost(uid)
+        if used_slots + sc > 9:
+            continue
+        used_slots += sc
+        init_picks.append(entry)
+        raw_st = stars_map.get(uid, 1)
+        st = max(1, min(3, int(raw_st))) if isinstance(raw_st, (int, float)) else 1
+        for idx in entry[2]:
+            init_counts[idx] += st if idx == kda_idx else 1
+
+    remaining_depth = max(0, 9 - used_slots)
+    locked_1 = sum(1 for p in init_picks if p[1] == 1)
+    locked_2 = sum(1 for p in init_picks if p[1] == 2)
+    locked_3 = sum(1 for p in init_picks if p[1] == 3)
+    max_1 = max(3, locked_1)
+    max_2 = max(3, locked_2)
+    max_3 = max(3, locked_3)
+    has_collab_pool = len(collab_set) >= 3
+
+    def _eval_state(
+        counts: list[int],
+        cost_sum: int,
+        c5: int,
+        c4: int,
+        c1: int,
+        c2: int,
+        steps_left: int,
+        collab_cnt: int,
+    ) -> float:
+        active = 0
+        near1 = 0
+        near2 = 0
+        for i in range(num_traits):
+            c = counts[i]
+            if c == 0:
+                continue
+            req = min_req[i]
+            if c >= req:
+                active += 1
+            elif req - c == 1:
+                near1 += 1
+            elif req - c == 2 and steps_left >= 2:
+                near2 += 1
+        near_bonus = 0.0 if steps_left == 0 else (near1 * (18.0 if steps_left >= 2 else 22.0) + near2 * 5.0)
+        collab_bonus = collab_cnt * 3.2 if has_collab_pool else 0.0
+
+        if sort_by == "easiest":
+            capped = min(active, 9) if steps_left == 0 else active
+            extra = max(0, active - 9) if steps_left == 0 else 0
+            low_pen = (
+                (_beam_low_cost_penalty(c1) + _beam_low_cost_penalty(c2)) * 3.5
+                if steps_left == 0
+                else ((9.0 if c1 > 2 else 0.0) + (9.0 if c2 > 2 else 0.0))
+            )
+            return capped * 68.0 + extra * 6.0 + near_bonus + collab_bonus - (cost_sum * 0.4 + c5 * 14.0 + c4 * 0.8 + low_pen)
+        if sort_by == "high_cap":
+            capped = min(active, 9) if steps_left == 0 else active
+            extra = max(0, active - 9) if steps_left == 0 else 0
+            return capped * 72.0 + extra * 8.0 + near_bonus + collab_bonus + (c5 * 16.0 + c4 * 5.5 + cost_sum * 0.9)
+        if sort_by == "most_jazz":
+            jc = counts[jazz_idx] if jazz_idx >= 0 else 0
+            return active * 58.0 + near_bonus + jc * 24.0 + (14.0 if jc >= 2 else 0.0) + collab_bonus - (cost_sum * 0.55 + c5 * 5.0 + c4 * 1.2)
+        if sort_by == "most_mosher":
+            mc = counts[mosher_idx] if mosher_idx >= 0 else 0
+            tier_b = 32.0 if mc >= 6 else (24.0 if mc >= 4 else (8.0 if mc >= 2 else 0.0))
+            return active * 58.0 + near_bonus + mc * 24.0 + tier_b + collab_bonus - (cost_sum * 0.55 + c5 * 5.0 + c4 * 1.2)
+        if sort_by == "most_collab":
+            collab_bonus = collab_cnt * 14.0
+        return active * 52.0 + near_bonus + collab_bonus - (cost_sum * 0.55 + c5 * 5.0 + c4 * 1.2)
+
+    # State tuple: (score, picks_tuple, counts_list, cost_sum, c5, c4, c3, c1, c2, collab_cnt, key)
+    init_key = ",".join(sorted(p[0] for p in init_picks))
+    beam: list[tuple] = [(
+        0.0,
+        tuple(init_picks),
+        init_counts,
+        sum(p[1] for p in init_picks),
+        sum(1 for p in init_picks if p[1] == 5),
+        sum(1 for p in init_picks if p[1] == 4),
+        locked_3,
+        locked_1,
+        locked_2,
+        sum(1 for p in init_picks if p[3]),
+        init_key,
+    )]
+
+    # Exclude 0/2-slot edge units from free expansion (pool already filtered <=5 cost)
+    expand_pool = [e for e in pool if champion_slot_cost(e[0]) == 1]
+
+    for step in range(remaining_depth):
+        steps_left_after = remaining_depth - 1 - step
+        next_map: dict[str, tuple] = {}
+        for _, picks, counts, cost_sum, c5, c4, c3, c1, c2, col_cnt, _ in beam:
+            picked_ids = {p[0] for p in picks}
+            has_kda_ak = AKALI_KDA_ID in picked_ids
+            has_td_ak = AKALI_TD_ID in picked_ids
+            for cand in expand_pool:
+                cid, cost, idxs, is_col = cand
+                if cid in picked_ids:
+                    continue
+                if (has_kda_ak and cid == AKALI_TD_ID) or (has_td_ak and cid == AKALI_KDA_ID):
+                    continue
+                if sort_by == "easiest":
+                    if (cost == 1 and c1 >= max_1) or (cost == 2 and c2 >= max_2) or (cost == 3 and c3 >= max_3):
+                        continue
+
+                useful = (
+                    (sort_by == "most_jazz" and jazz_idx >= 0 and jazz_idx in idxs)
+                    or (sort_by == "most_mosher" and mosher_idx >= 0 and mosher_idx in idxs)
+                    or (sort_by == "most_collab" and is_col)
+                )
+                if not useful:
+                    for idx in idxs:
+                        cur = counts[idx]
+                        req = min_req[idx]
+                        if cur < req and (cur > 0 or req <= 1 + steps_left_after):
+                            useful = True
+                            break
+                if not useful:
+                    continue
+
+                nxt_picks = picks + (cand,)
+                key = ",".join(sorted(p[0] for p in nxt_picks))
+                if key in next_map:
+                    continue
+
+                nxt_counts = counts.copy()
+                for idx in idxs:
+                    nxt_counts[idx] += 1
+                nc = cost_sum + cost
+                n5 = c5 + (1 if cost == 5 else 0)
+                n4 = c4 + (1 if cost == 4 else 0)
+                n3 = c3 + (1 if cost == 3 else 0)
+                n1 = c1 + (1 if cost == 1 else 0)
+                n2 = c2 + (1 if cost == 2 else 0)
+                ncol = col_cnt + (1 if is_col else 0)
+                sc = _eval_state(nxt_counts, nc, n5, n4, n1, n2, steps_left_after, ncol)
+                next_map[key] = (sc, nxt_picks, nxt_counts, nc, n5, n4, n3, n1, n2, ncol, key)
+
+        beam = sorted(next_map.values(), key=lambda x: x[0], reverse=True)[:beam_width]
+
+    valid: list[dict[str, Any]] = []
+    for _, picks, counts, cost_sum, c5, c4, _c3, c1, c2, col_cnt, key in beam:
+        act_traits = []
+        for i in range(num_traits):
+            if counts[i] >= min_req[i]:
+                tid, tmeta = nu_traits[i]
+                act_traits.append({"id": tid, "name": tmeta.get("name", tid), "count": counts[i]})
+        if len(act_traits) < 9:
+            continue
+
+        prio_tid = JAZZ_TRAIT_ID if sort_by == "most_jazz" else (MOSHER_TRAIT_ID if sort_by == "most_mosher" else COLLAB_TRAIT_ID)
+        act_traits.sort(key=lambda t: (0 if t["id"] == prio_tid else (1 if t["id"] == COLLAB_TRAIT_ID else 2), -t["count"], t["name"]))
+
+        ordered_units = [
+            p[0] for p in sorted(
+                picks,
+                key=lambda p: (-p[1] if sort_by == "high_cap" else p[1], champs_meta[p[0]].get("name", p[0])),
+            )
+        ]
+        valid.append({
+            "id": key,
+            "units": ordered_units,
+            "active_traits": act_traits,
+            "active_trait_count": len(act_traits),
+            "total_cost": cost_sum,
+            "five_cost_count": c5,
+            "four_cost_count": c4,
+            "one_cost_count": c1,
+            "two_cost_count": c2,
+            "collab_used_count": col_cnt,
+            "jazz_count": counts[jazz_idx] if jazz_idx >= 0 else 0,
+            "mosher_count": counts[mosher_idx] if mosher_idx >= 0 else 0,
+        })
+
+    if sort_by == "easiest":
+        valid.sort(key=lambda s: (
+            s["five_cost_count"],
+            _beam_low_cost_penalty(s["one_cost_count"]) + _beam_low_cost_penalty(s["two_cost_count"]),
+            s["total_cost"],
+            -s["collab_used_count"],
+            -s["active_trait_count"],
+        ))
+    elif sort_by == "high_cap":
+        valid.sort(key=lambda s: (-s["five_cost_count"], -s["total_cost"], -s["active_trait_count"], -s["four_cost_count"]))
+    elif sort_by == "most_collab":
+        valid.sort(key=lambda s: (-s["collab_used_count"], -s["active_trait_count"], s["five_cost_count"], s["total_cost"]))
+    elif sort_by == "most_jazz":
+        valid.sort(key=lambda s: (-s["jazz_count"], -s["active_trait_count"], s["five_cost_count"], s["total_cost"]))
+    elif sort_by == "most_mosher":
+        valid.sort(key=lambda s: (-s["mosher_count"], -s["active_trait_count"], s["five_cost_count"], s["total_cost"]))
+    else:
+        valid.sort(key=lambda s: (-s["active_trait_count"], s["five_cost_count"], s["total_cost"]))
+
+    # Diversity filter: skip solutions overlapping >= (N - 1) champions with an already-kept solution
+    diverse: list[dict[str, Any]] = []
+    for sol in valid:
+        if remaining_depth >= 4:
+            id_set = set(sol["units"])
+            if any(len(id_set & set(prev["units"])) >= len(sol["units"]) - 1 for prev in diverse):
+                continue
+        diverse.append(sol)
+        if len(diverse) >= max_results:
+            break
+
+    return diverse
 
 
 def build_smeech_meta_presets(

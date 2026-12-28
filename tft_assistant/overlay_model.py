@@ -4427,6 +4427,7 @@ def build_sona_and_smeech_plan(
                 max_solutions=2,
                 mechanics=mech,
                 protect_units=protect_ids,
+                unit_stars=_confirmed_unit_stars(scan),
             )
         except Exception:
             sol_res = None

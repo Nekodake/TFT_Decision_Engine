@@ -906,6 +906,83 @@ class TestJccMode(unittest.TestCase):
         self.assertEqual(cells_rk[RAKAN_ID], (2, 5))
         self.assertIn("洛+佛耶戈上限变阵", payload_rk["detail"]["mini_board"]["source_label"])
 
+    def test_kda_star_counting_akali_mutex_and_beam_search_smeech_solver(self):
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.qt_ui.s19_tools import QtS19ToolsDialog
+        from tft_assistant.s19_mechanics import (
+            AKALI_KDA_ID,
+            AKALI_TD_ID,
+            BARON_ID,
+            KDA_TRAIT_ID,
+            SONA_ID,
+            beam_solve_smeech_9,
+            champion_slot_cost,
+            evaluate_board_traits,
+        )
+
+        # 1) K/DA star-level counting: 2★ Leona (2 K/DA) + 1★ Neeko (1 K/DA) = 3 K/DA active!
+        ev_1star = evaluate_board_traits(["DA_Leona19", "DA_Neeko19"])
+        self.assertEqual(ev_1star["counts"].get(KDA_TRAIT_ID), 2)
+        self.assertNotIn(KDA_TRAIT_ID, {t["id"] for t in ev_1star["non_unique_active"]})
+
+        ev_2star = evaluate_board_traits(
+            ["DA_Leona19", "DA_Neeko19"],
+            unit_stars={"DA_Leona19": 2, "DA_Neeko19": 1},
+        )
+        self.assertEqual(ev_2star["counts"].get(KDA_TRAIT_ID), 3)
+        self.assertIn(KDA_TRAIT_ID, {t["id"] for t in ev_2star["non_unique_active"]})
+
+        # 2) Baron = 2 slots, Sona = 0 slots
+        self.assertEqual(champion_slot_cost(BARON_ID), 2)
+        self.assertEqual(champion_slot_cost(SONA_ID), 0)
+        self.assertEqual(champion_slot_cost("DA_Leona19"), 1)
+
+        # 3) Beam Search across all 6 sort modes: mathematically valid >=9 non-unique, Akali mutex, overlap diversity
+        for mode in ("easiest", "high_cap", "most_traits", "most_collab", "most_jazz", "most_mosher"):
+            sols = beam_solve_smeech_9(
+                collab_units=["DA_Katarina19", "DA_Karthus19", "DA_Galio19"],
+                sort_by=mode,
+                max_results=12,
+            )
+            self.assertGreaterEqual(len(sols), 5, f"Too few solutions for {mode}")
+            for sol in sols:
+                units = sol["units"]
+                self.assertEqual(len(units), 9)
+                self.assertFalse(AKALI_KDA_ID in units and AKALI_TD_ID in units)
+                ev = evaluate_board_traits(units, collab_units=["DA_Katarina19", "DA_Karthus19", "DA_Galio19"])
+                self.assertGreaterEqual(ev["smeech_count"], 9)
+                self.assertEqual(ev["smeech_count"], sol["active_trait_count"])
+            # Diversity check: no pair overlaps >= 8/9 champions
+            for i in range(len(sols)):
+                s_i = set(sols[i]["units"])
+                for j in range(i + 1, len(sols)):
+                    self.assertLess(len(s_i & set(sols[j]["units"])), 8)
+
+        easiest_top = beam_solve_smeech_9(sort_by="easiest", max_results=5)[0]
+        highcap_top = beam_solve_smeech_9(sort_by="high_cap", max_results=5)[0]
+        jazz_top = beam_solve_smeech_9(sort_by="most_jazz", max_results=5)[0]
+        mosher_top = beam_solve_smeech_9(sort_by="most_mosher", max_results=5)[0]
+        self.assertEqual(easiest_top["five_cost_count"], 0)
+        self.assertGreaterEqual(highcap_top["five_cost_count"], 1)
+        self.assertGreaterEqual(jazz_top["jazz_count"], 3)
+        self.assertGreaterEqual(mosher_top["mosher_count"], 3)
+
+        # 4) Offscreen Qt S19ToolsDialog switches to Beam Search mode, changes sort, and paginates cleanly
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+        app = QApplication.instance() or QApplication([])
+        dlg = QtS19ToolsDialog(jcc_cat, initial_tab="smeech")
+        try:
+            dlg._set_smeech_view_mode("beam")
+            dlg._set_smeech_beam_keep_board(False)
+            dlg._set_smeech_beam_sort("most_jazz")
+            sols_cached = dlg._get_cached_beam_solutions()
+            self.assertGreaterEqual(len(sols_cached), 6)
+            dlg._next_smeech_beam_page(2)
+            self.assertEqual(dlg.smeech_beam_page, 1)
+            app.processEvents()
+        finally:
+            dlg.close()
+
 
 if __name__ == "__main__":
     unittest.main()
