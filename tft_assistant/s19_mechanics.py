@@ -1083,7 +1083,8 @@ def build_comp_tactical_tips(
 
     # 7. 娑娜（琴女）
     if SONA_ID in unit_set:
-        tips.append("琴女细节：蓝霸符最优、严禁青龙刀（不普攻）；羊刀/物理装全转法强，登场优先客串【K/DA】或补主羁绊。")
+        rakan_tail = "；解锁洛后，用洛+佛耶戈替换贾克斯+蔚。" if (SMEECH_ID in unit_set and "DA_Vi19" in unit_set and "DA_Jax19" in unit_set) else "。"
+        tips.append(f"琴女细节：蓝霸符最优、严禁青龙刀（不普攻）；羊刀/物理装全转法强，登场优先客串【K/DA】或补主羁绊{rakan_tail}")
 
     # 7. 海之歌乐器 (OceanSong >= 3)
     if counts.get("DA_OceanSong19", 0) >= 3:

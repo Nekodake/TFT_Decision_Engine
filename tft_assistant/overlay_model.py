@@ -3751,6 +3751,11 @@ def build_late_cap_and_emblem_hint(details, units, early_board, carry_id, tank_i
         except Exception:
             pass
 
+    # 4. Smeech + Vi + Jax 95 / Sona endgame cap-out: Rakan + Viego 2-for-2 swap
+    if SMEECH_ID in unit_set and "DA_Vi19" in unit_set and "DA_Jax19" in unit_set and RAKAN_ID not in unit_set:
+        rakan_note = "上限变阵：解锁洛后，用洛+佛耶戈替换贾克斯+蔚"
+        flex_swap_line = f"{rakan_note} · {flex_swap_line}" if flex_swap_line else rakan_note
+
     return {"cap_line": cap_line, "emblem_line": emblem_line, "flex_swap_line": flex_swap_line}
 
 

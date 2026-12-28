@@ -507,6 +507,8 @@ class TestJccMode(unittest.TestCase):
         self.assertEqual((tf_cell["row"], tf_cell["col"]), (3, 5))
         self.assertNotIn(ZERI_ID, [c.get("id") for c in ap_pos_cells])
         self.assertIn("卡牌轨", (pl_ap10["detail"]["mini_board"] or {}).get("source_label", ""))
+        self.assertIn("解锁洛后，用洛+佛耶戈替换贾克斯+蔚", (pl_ap10["detail"]["late_cap"] or {}).get("flex_swap_line", ""))
+        self.assertTrue(any("解锁洛后，用洛+佛耶戈替换贾克斯+蔚" in t for t in (pl_ap10["detail"].get("tactical_tips") or [])))
 
         pl_ad10 = build_overlay_payload(
             dict(scan_a, stage="5-6", level=10, recap_units=[{"id": SONA_ID}, {"id": ZERI_ID}]),
