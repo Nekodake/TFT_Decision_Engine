@@ -66,7 +66,7 @@ from .s19_tools import QtS19ToolsDialog
 from .shop_highlight import QtShopHighlightOverlay
 from .theme import (
     APP_QSS, BG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX,
-    MUTED_HEX, SURFACE_HEX, app_icon, apply_dark_titlebar,
+    MENU_QSS, MUTED_HEX, SURFACE_HEX, app_icon, apply_dark_titlebar,
     apply_overlay_capture_visibility, brand_pixmap,
     qfont, set_overlay_allow_capture, set_windows_app_id,
 )
@@ -1213,6 +1213,7 @@ class QtApp(QMainWindow):
 
     def _build_tray_menu(self):
         menu = QMenu(self)
+        menu.setStyleSheet(MENU_QSS)
         self._tray_action_raw = []
         for raw_label, slot in (
             ("打开主窗口", self.restore_from_tray),

@@ -49,6 +49,37 @@ def qfont(size=10, bold=False):
     return font
 
 
+MENU_QSS = f"""
+QMenu {{
+    background-color: {SURFACE_HEX};
+    color: {FG_HEX};
+    border: 1px solid rgba(229, 197, 122, 0.45);
+    border-radius: 8px;
+    padding: 4px;
+    font-family: "{FONT_FAMILY}", "Segoe UI", sans-serif;
+    font-size: 12px;
+}}
+QMenu::item {{
+    background-color: transparent;
+    color: {FG_HEX};
+    padding: 6px 18px 6px 12px;
+    border-radius: 6px;
+    min-width: 120px;
+}}
+QMenu::item:selected {{
+    background-color: #2E2A1E;
+    color: {GOLD_BRIGHT_HEX};
+}}
+QMenu::item:disabled {{
+    color: {MUTED_HEX};
+}}
+QMenu::separator {{
+    height: 1px;
+    background: rgba(229, 197, 122, 0.22);
+    margin: 4px 8px;
+}}
+"""
+
 APP_QSS = f"""
 QWidget {{
     font-family: "{FONT_FAMILY}", "Segoe UI", sans-serif;
@@ -73,6 +104,7 @@ QToolTip {{
     font-family: "{FONT_FAMILY}", "Segoe UI", sans-serif;
     font-size: 12px;
 }}
+{MENU_QSS}
 
 QLineEdit {{
     background-color: rgba(255, 255, 255, 0.05);

@@ -147,11 +147,16 @@ class TrayAndHotfixTests(unittest.TestCase):
 
     def test_dark_tooltip_qss_and_recipe_html_wrapper(self):
         from PySide6.QtWidgets import QLabel
-        from tft_assistant.qt_ui.theme import APP_QSS
+        from tft_assistant.qt_ui.theme import APP_QSS, MENU_QSS, SURFACE_HEX
         from tft_assistant.qt_ui.widgets import bind_item_recipe_tooltip
 
         self.assertIn("QToolTip", APP_QSS)
         self.assertIn("#101622", APP_QSS)
+        self.assertIn("QMenu", APP_QSS)
+        self.assertIn(SURFACE_HEX, MENU_QSS)
+        win = self._make_app()
+        tray_menu = win._build_tray_menu()
+        self.assertIn(SURFACE_HEX, tray_menu.styleSheet())
         lbl = QLabel()
         bind_item_recipe_tooltip(lbl, "<div><span>无用大棒 + 无用大棒</span></div>")
         self.assertIn("background-color:#101622", lbl.toolTip())
@@ -312,8 +317,16 @@ class TrayAndHotfixTests(unittest.TestCase):
 
         data = load_local_sponsors()
         names = [row["name"] for row in data["sponsors"]]
-        self.assertEqual(names, ["馒头", "六百个提莫", "波奇", "黑山老妖", "AAA直升机批发科比"])
+        self.assertGreaterEqual(len(names), 7)
+        self.assertEqual(len(names), len(set(names)))
+        # Higher contribution tiers stay ordered ahead of lower tiers without exposing amounts.
+        self.assertLess(names.index("馒头"), names.index("淡墨"))
+        self.assertLess(names.index("淡墨"), names.index("波奇"))
+        self.assertLess(names.index("波奇"), names.index("AAA直升机批发科比"))
+        self.assertIn("乐乐乐乐乐", names)
+        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
         for row in data["sponsors"]:
+            self.assertIn(row["name"], readme)
             combined = f"{row['name']} {row.get('note', '')}"
             for forbidden in ("¥", "￥", "元", "100", "20", "15"):
                 self.assertNotIn(forbidden, combined)
