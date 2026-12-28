@@ -283,6 +283,17 @@ _UI_TW_TERMS: dict[str, str] = {
     "造成真实伤害": "造成真實傷害",
     "点真实伤害": "點真實傷害",
     "的真实伤害": "的真實傷害",
+    # Compound guards so item '金铲铲' (Golden Spatula -> 鍋鏟) never corrupts the game name.
+    "金铲铲之战": "金鏟鏟之戰",
+    "金铲铲端": "金鏟鏟端",
+    "金铲铲推荐": "金鏟鏟推薦",
+    "金铲铲模式": "金鏟鏟模式",
+    # Disambiguation for analytics/review UI copy
+    "复盘": "覆盤",
+    "游戏": "遊戲",
+    "导出": "匯出",
+    "名次后": "名次後",
+    "脱敏": "去識別化",
 }
 
 
@@ -344,6 +355,11 @@ _UI_TW_MY_TERMS: dict[str, str] = {
     "云顶决策助手": "联盟战棋决策助手",
     "云顶之弈": "联盟战棋",
     "云顶": "战棋",
+    # Compound guards so item '金铲铲' (Golden Spatula -> 锅铲) never corrupts the game name.
+    "金铲铲之战": "金铲铲之战",
+    "金铲铲端": "金铲铲端",
+    "金铲铲推荐": "金铲铲推荐",
+    "金铲铲模式": "金铲铲模式",
     "海克斯": "增幅装置",
     "羁绊": "特性",
     "弈子": "英雄",

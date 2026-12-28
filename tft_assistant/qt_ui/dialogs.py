@@ -1332,7 +1332,7 @@ class EconomyChartWidget(QWidget):
         if len(pts) < 2:
             painter.setPen(QColor(MUTED_HEX))
             painter.setFont(qfont(10))
-            painter.drawText(bg, Qt.AlignmentFlag.AlignCenter, "至少记录 2 个阶段节点后自动绘制金币与等级曲线")
+            painter.drawText(bg, Qt.AlignmentFlag.AlignCenter, ui_text("至少记录 2 个阶段节点后自动绘制金币与等级曲线"))
             painter.end()
             return
 
@@ -1347,7 +1347,7 @@ class EconomyChartWidget(QWidget):
             painter.drawLine(QPointF(left, y), QPointF(right, y))
             painter.setPen(QColor(GOLD_HEX if val == 50 else MUTED_HEX))
             painter.setFont(qfont(8))
-            painter.drawText(QRectF(4, y - 7, 32, 14), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{val}金")
+            painter.drawText(QRectF(4, y - 7, 32, 14), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, ui_text(f"{val}金"))
 
         n = len(pts)
         gold_poly = []
@@ -1382,26 +1382,57 @@ class EconomyChartWidget(QWidget):
         # Legend
         painter.setFont(qfont(8, True))
         painter.setPen(QColor(GOLD_BRIGHT_HEX))
-        painter.drawText(QRectF(left, 4, 100, 14), Qt.AlignmentFlag.AlignLeft, "● 金币曲线")
+        painter.drawText(QRectF(left, 4, 100, 14), Qt.AlignmentFlag.AlignLeft, ui_text("● 金币曲线"))
         painter.setPen(QColor(SUCCESS_HEX))
-        painter.drawText(QRectF(left + 78, 4, 100, 14), Qt.AlignmentFlag.AlignLeft, "● 等级曲线")
+        painter.drawText(QRectF(left + 78, 4, 100, 14), Qt.AlignmentFlag.AlignLeft, ui_text("● 等级曲线"))
         painter.end()
+
+    def refresh_i18n(self):
+        self.update()
 
 
 class QtTimelineDialog(QDialog):
-    """Lightweight local match review timeline (zero API)."""
+    """Lightweight local match review timeline + history diagnostics (zero API)."""
 
-    def __init__(self, timeline, parent=None):
+    def __init__(self, timeline, parent=None, *, app_ref=None, history_store=None, client_mode=None):
         super().__init__(parent)
-        self.setWindowTitle("本局复盘时间线")
-        self.resize(780, 620)
+        self.app_ref = app_ref
+        self.history_store = history_store
+        self.setWindowTitle("本局复盘与历史统计")
+        self.resize(860, 680)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
         apply_dark_titlebar(self)
 
         summary = timeline.summary()
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setSpacing(8)
+
+        tab1 = QWidget()
+        lay = QVBoxLayout(tab1)
+        lay.setContentsMargins(2, 6, 2, 2)
         lay.setSpacing(10)
+
+        # Inline post-match quick placement tag when current match already has meaningful data
+        if history_store is not None and app_ref is not None and getattr(app_ref, "match_recorder", None) is not None:
+            rec = app_ref.match_recorder
+            if rec.has_meaningful_data():
+                tag_card = GlassCard(radius=9, active=True, clickable=False)
+                tl = QHBoxLayout(tag_card)
+                tl.setContentsMargins(12, 6, 12, 6)
+                tl.setSpacing(5)
+                tl.addWidget(QLabel("本局已结束？一键标记名次："))
+                for p in range(1, 9):
+                    b = QPushButton(str(p))
+                    b.setFixedWidth(28)
+                    b.setCursor(Qt.CursorShape.PointingHandCursor)
+                    b.clicked.connect(lambda _=False, pl=p: self._tag_current_match(pl))
+                    tl.addWidget(b)
+                tl.addStretch(1)
+                self._tab1_tag_status = QLabel("")
+                self._tab1_tag_status.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px;")
+                tl.addWidget(self._tab1_tag_status)
+                lay.addWidget(tag_card)
 
         # Summary tiles
         tiles = QHBoxLayout()
@@ -1429,7 +1460,8 @@ class QtTimelineDialog(QDialog):
         lay.addLayout(tiles)
 
         # Economy & Level Curve
-        lay.addWidget(EconomyChartWidget(summary["entries"]))
+        self._chart = EconomyChartWidget(summary["entries"])
+        lay.addWidget(self._chart)
 
         # Pivots strip
         if summary["pivots"]:
@@ -1500,6 +1532,54 @@ class QtTimelineDialog(QDialog):
         sl.addStretch(1)
         scroll.setWidget(inner)
         lay.addWidget(scroll, 1)
+
+        if history_store is not None:
+            from .match_analytics_tab import MatchAnalyticsTab
+
+            self.tabs = QTabWidget()
+            self._i18n_tab_titles = ["本局复盘", "历史战绩与诊断"]
+            self.tabs.addTab(tab1, ui_text(self._i18n_tab_titles[0]))
+            cm = client_mode or (getattr(app_ref, "game_client", "tft") if app_ref is not None else "tft")
+            on_cal = (lambda: (self.accept(), app_ref.show_calibration())) if app_ref is not None else None
+            cat_fn = (lambda: (getattr(app_ref, "ranking_catalog", None) or getattr(app_ref, "catalog", None))) if app_ref is not None else None
+            self.analytics_tab = MatchAnalyticsTab(
+                history_store,
+                client_mode=cm,
+                catalog_getter=cat_fn,
+                on_open_calibration=on_cal,
+                parent=self,
+            )
+            self.tabs.addTab(self.analytics_tab, ui_text(self._i18n_tab_titles[1]))
+            outer.addWidget(self.tabs, 1)
+            # Smart default: auto-open Tab 2 when current timeline is empty and history exists
+            if not summary["entries"] and history_store.list_matches(limit=1):
+                self.tabs.setCurrentIndex(1)
+        else:
+            self.tabs = None
+            self.analytics_tab = None
+            outer.addWidget(tab1, 1)
+
+    def _tag_current_match(self, place: int):
+        if self.app_ref is None or self.history_store is None:
+            return
+        rec = self.app_ref.match_recorder
+        saved = self.history_store.upsert(rec.build_record(end_reason="manual_tag", status="completed"))
+        self.history_store.set_placement(saved["match_id"], place)
+        if hasattr(self, "_tab1_tag_status"):
+            self._tab1_tag_status.setText(f"已记为 #{place}")
+        if self.analytics_tab is not None:
+            self.analytics_tab.refresh()
+
+    def refresh_i18n(self):
+        super().refresh_i18n()
+        if getattr(self, "_chart", None) is not None:
+            self._chart.refresh_i18n()
+        if getattr(self, "tabs", None) is not None:
+            for idx, raw in enumerate(getattr(self, "_i18n_tab_titles", ())):
+                if idx < self.tabs.count():
+                    self.tabs.setTabText(idx, ui_text(raw))
+        if getattr(self, "analytics_tab", None) is not None:
+            self.analytics_tab.refresh_i18n()
 
 
 class QtCompPoolDialog(QDialog):
