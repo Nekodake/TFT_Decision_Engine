@@ -15,7 +15,7 @@
   无付费 API 依赖 · 不读取内存 · 不模拟键鼠操作 · 100% 绿色合规<br/>
   <strong>官方玩家交流与反馈 QQ 群：<code>1051977533</code></strong><br/>
   <strong><a href="https://ifdian.net/a/NekodakeRise">爱发电随缘支持（永久免费开源 · 纯自愿赞助）</a></strong><br/>
-  <sub>特别鸣谢赞助者：<strong>馒头</strong>、<strong>六百个提莫</strong>、<strong>波奇</strong>、<strong>黑山老妖</strong>、<strong>AAA直升机批发科比</strong>（以及 2 位不留名支持者 · 发电后欢迎私信或进群补充署名）</sub>
+  <sub>特别鸣谢赞助者：<strong>馒头</strong>、<strong>六百个提莫</strong>、<strong>淡墨</strong>、<strong>波奇</strong>、<strong>黑山老妖</strong>、<strong>乐乐乐乐乐</strong>、<strong>AAA直升机批发科比</strong>（以及 2 位不留名支持者 · 发电后欢迎私信或进群补充署名）</sub>
 </p>
 
 ---
@@ -177,8 +177,10 @@ TFT_Decision_Engine/
 ### 特别鸣谢赞助者
 - **馒头**
 - **六百个提莫**
+- **淡墨**
 - **波奇**
 - **黑山老妖**
+- **乐乐乐乐乐**
 - **AAA直升机批发科比**
 - 以及 **2 位默默支持的不留名赞助者**（随时欢迎私信或进群补充署名）
 
