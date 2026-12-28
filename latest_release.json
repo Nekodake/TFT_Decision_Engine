@@ -1,28 +1,28 @@
 {
-  "version": "2.0.0",
-  "tag": "v2.0.0",
-  "name": "云铲决策助手 TDE v2.0.0",
+  "version": "2.0.1",
+  "tag": "v2.0.1",
+  "name": "云铲决策助手 TDE v2.0.1",
   "published_at": "2026-12-28",
-  "size": 155914845,
-  "sha256": "65a8c53a30624b5b02a4784f669598c2a08d590b462ffe19a322974efd111b1b",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.0.0",
+  "size": 155915651,
+  "sha256": "a2354bff065fd5fb6a6c832d842374dbb209f3c70e85f4a551ccd7a7c823fdb6",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.0.1",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.0/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.1/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "f6e472ed31d59067",
-    "size": 9448246,
-    "sha256": "0be865049a3ed796a17289821057818ec3b1e29eaff8080895de135ac4704f04",
+    "size": 9449912,
+    "sha256": "f63dcd0169cc4c5914b45b02c3717f1e197fa0c24bdd03deb13d533556c6b42d",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.0/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.0/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.0/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.0/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.0/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.1/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.1/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.1/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.1/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.1/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 【正式更名与云/铲双端一键切换】项目升级更名为「云铲决策助手 · TDE」：顶部精简栏新增「云 / 铲」切换开关（自动记住上次关闭时的客户端选择），切至金铲铲端自动启用专属「黑底淡蓝」环境主题以清晰区分当前界面；区服术语切换（国服简中 / 台服简中 / 台服繁中）收纳至设置页，主窗口顶部更加清爽不拥挤。\n2. 【金铲铲之战 PC 端双源数据引擎】接入国服金铲铲高分段实时大数据（dataj.cc：35 套主流阵容、288 个海克斯分阶段均名/前四/吃鸡率、139 件神器/纹章/光明/成装统计与英雄胜率）+ 攻略库（jcc.datatft.com：31 套含 4×7 蜂巢站位、前期过渡、运营思路与原生游戏阵容码），内置国内高速 CDN 镜像同步；新增金铲铲原生纹章「史密奇印钞机幸存者偏差纠偏」，彻底隔离云顶 MetaTFT 评级污染，并放宽金铲铲有效样本入围规则使「吃鸡优先前 15」满额呈现 15 套。\n3. 【金铲铲 PC 像素级 2D 视觉识别与抗误报加固】支持自动识别金铲铲官方 PC 端与 WeGame 端窗口（独立几何配置与多分辨率校准存档）；全链路像素标定阶段（含 1-1~1-4 居中顶栏与点号格式）、等级、无金币图标干扰的金币 OCR、战斗血量、左侧羁绊栏、装备栏、底部 5 格商店及三选一海克斯；输出统计新增「面板外框 + 底部输出/承伤/护盾治疗 3 按钮 + 左金框双 Tab」三重硬门控（实机零误报、满员稳扫 8/8 行）并内置 7 费音乐总监娑娜多模板匹配；海克斯选完后新增「三选一弹窗 → 左侧石柱 2D 图标直接比对」二次确认机制与按精确小回合封顶（3-1≤1 / 4-1≤2）防幽灵海克斯；同步修复 1-1/1-2 空装备栏误判纹章及金铲铲 60 秒后台循环重爬问题。\n4. 【琴女 17 四阶段动态路线与物/法双轨运营】锁定琴女后悬浮窗提供「①合奏 → ②史密奇 → ③9级 → ④10级」四阶段动态路线与物/法轨道滑动开关：内置全部 40 组官方合奏池专属 6 级过渡与 8 级稳血保经济方案（8 级防硬 D 死经济、保留已二星低费法 C）；9 级支持「法·卡牌+史密奇」（并标注无羊刀如法爆+头盔时可留 2★ 梅尔带琴女装或有拆卸器上芮尔+努努暂带）与「物·泽丽+史密奇」双轨过桥；10 级终局统一收敛为泽丽满羁绊收尾，解锁洛后自动切换「洛+佛耶戈替换贾克斯+蔚」2 编舞师 4×7 站位并醒目标注若换洛时在场是卡牌会损失迅击羁绊。\n5. 【零手忙脚乱史密奇解锁助手（云/铲双端通用）】悬浮窗「②史密奇」升级为清晰双行面板——第一行实时展示识别/快照到的场上棋子，第二行给出多组非唯一补齐羁绊组合（仅列最少张数与最少+1 张备选，商店已刷组合高亮置顶）；「📸 拍快照」支持同步抓最新前台帧，快照微调弹窗按 1~5 费下拉+头像选卡；商店自动合并输出统计第二页隐藏 1/2 羁绊并标注「🔓 +1羁绊 / 🔓 +2羁绊 / 核心·+2羁绊 / 🔓 史密奇留牌」，解锁史密奇后自动切入 9 级视图；S19 工具箱新增 6 模式 Beam Search 9 羁绊求解器、K/DA 星级计数、阿卡丽双形态互斥与大龙(2)/琴女(0) 特殊人口计算，悬浮窗右下角新增常驻「🎵 选合奏」快捷键不切屏一键锁琴女。\n6. 【云/铲独立自定义推荐池与悬浮窗自由缩放】自定义推荐池按「云顶之弈」与「金铲铲之战」完全独立存储与分别计数（自动无损迁移旧版混存配置），顶部按钮与推荐池弹窗仅展示当前端套数，且不再截断快查列表的「吃鸡优先前 15」浏览；悬浮窗右下角新增自由拖拽缩放手柄并与设置页缩放滑块双向同步。\n7. 【稳定性与诊断增强】修复日志轮转 2 MB 时偶发静默停写的问题并启用底层 crash.log 堆栈保护；补齐社区赞助致谢名单（特别鸣谢：馒头、六百个提莫、波奇、黑山老妖、AAA直升机批发科比及不留名支持者）。"
+  "notes": "1. 【修复系统托盘右键菜单“白底白字”空白问题】为全局 QMenu 及系统托盘右键菜单补充曜石深底香槟金样式（MENU_QSS），彻底修复 Windows 浅色主题下最小化到托盘后右键菜单呈现白框无字的问题。\n2. 【悬浮窗自动巡检防闪烁与详情/站位阅读保护】收紧海克斯区域重叠判定右边界（0.81→0.785）避免 1080p 默认右侧悬浮窗误触扫描前隐藏；用户在浏览阵容详情/站位弹窗时自动巡检不再隐藏悬浮窗，鼠标停留在详情窗内也不因阵容名次波动被强行关闭；同阵容刷新时保留详情滚动位置，不再自动跳回顶部；即便在老系统触发了扫描前隐藏，截图完成后（~20ms）也会立即恢复显示而不再等待 OCR 结束。\n3. 【更新社区赞助致谢名单】特别鸣谢新增赞助老板：淡墨、乐乐乐乐乐（与馒头、六百个提莫、波奇、黑山老妖、AAA直升机批发科比及不留名支持者一同收录至应用内致谢页）。"
 }
