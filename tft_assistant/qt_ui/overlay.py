@@ -1071,6 +1071,9 @@ class QtDetailPopup(QWidget):
             self.setUpdatesEnabled(False)
         try:
             if needs_rebuild:
+                prev_comp_id = getattr(self, "_last_rendered_comp_id", None)
+                prev_scroll = self._scroll.verticalScrollBar().value()
+                cur_comp_id = detail.get("comp_id") or detail.get("title")
                 self.current_key = render_key
                 _clear_layout(self.body_layout)
                 if detail.get("kind") == "augment":
@@ -1081,7 +1084,12 @@ class QtDetailPopup(QWidget):
                 if abs(eff_scale - 1.0) >= 0.01:
                     _apply_font_scale_recursive(self._content, eff_scale)
                 _show_layout_widgets(self.body_layout)
-                self._scroll.verticalScrollBar().setValue(0)
+                if cur_comp_id is not None and cur_comp_id == prev_comp_id:
+                    sb = self._scroll.verticalScrollBar()
+                    sb.setValue(min(prev_scroll, sb.maximum()))
+                else:
+                    self._scroll.verticalScrollBar().setValue(0)
+                self._last_rendered_comp_id = cur_comp_id
 
             sr = _screen_rect_for(overlay_window)
             pw = self.width()
@@ -3050,8 +3058,17 @@ class QtAdviceOverlay(QWidget):
             self._pending_hover = None
             self._hovered_card = None
             was_popup_visible = bool(self.detail_popup.visible)
+            cursor_in_popup = bool(
+                was_popup_visible
+                and self.detail_popup.frameGeometry().adjusted(-6, -6, 6, 6).contains(QCursor.pos())
+            )
             refreshed_popup = self._find_updated_detail(payload) if (self.detail_pinned or was_popup_visible) else None
-            if not self.detail_pinned and not (was_popup_visible and refreshed_popup):
+            keep_existing_popup = bool(
+                was_popup_visible
+                and self._active_detail is not None
+                and (self.detail_pinned or cursor_in_popup)
+            )
+            if not self.detail_pinned and not (was_popup_visible and refreshed_popup) and not keep_existing_popup:
                 self._hide_popup_now()
             self.structured_signature = signature
 
@@ -3301,6 +3318,8 @@ class QtAdviceOverlay(QWidget):
                     if refreshed:
                         self._active_detail = refreshed
                         self.detail_popup.show_for(None, self, refreshed, self._catalog, pinned=self.detail_pinned)
+                    elif keep_existing_popup:
+                        pass
                     elif not self.detail_pinned:
                         self._hide_popup_now()
                 self._apply_collapse_layout()

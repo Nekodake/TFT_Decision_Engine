@@ -2701,7 +2701,7 @@ class QtApp(QMainWindow):
                 (0.15, 0.78, 0.85, 1.00),  # bottom shop & armory cards
             ]
             if self._should_scan_augments(trigger):
-                zones.append((0.19, 0.28, 0.81, 0.73))  # center 3 augment cards
+                zones.append((0.19, 0.28, 0.785, 0.73))  # center 3 augment cards (avoid 1080p right-edge overlay)
             for zx0, zy0, zx1, zy1 in zones:
                 if ox0 < zx1 and ox1 > zx0 and oy0 < zy1 and oy1 > zy0:
                     return True
@@ -2739,11 +2739,19 @@ class QtApp(QMainWindow):
             if trigger != "auto":
                 self.set_status("请先切到《云顶之弈》游戏窗口再点击刷新或按快捷键扫描。")
             return
+        user_reading_detail = bool(
+            self.overlay is not None
+            and (
+                getattr(self.overlay, "detail_pinned", False)
+                or getattr(getattr(self.overlay, "detail_popup", None), "visible", False)
+            )
+        )
         should_hide_for_scan = (
             not self.recording_mode
             and not self.overlay_compat_mode
             and self.overlay is not None
             and getattr(self.overlay, "excluded_from_capture", False) is not True
+            and not (trigger == "auto" and user_reading_detail)
             and self._overlay_overlaps_scan_zones(target, trigger=trigger)
         )
         self._capture_hidden_overlay = bool(should_hide_for_scan)
@@ -2755,15 +2763,16 @@ class QtApp(QMainWindow):
         try:
             image = capture.capture(target, foreground_only=True)
         except Exception as err:
-            self.capture_inflight = False
-            self._capture_hidden_overlay = False
             if restore:
                 self.showNormal()
             if trigger != "auto":
                 self.set_status("采集失败：" + str(err))
             return
-        self.capture_inflight = False
-        self._capture_hidden_overlay = False
+        finally:
+            self.capture_inflight = False
+            if should_hide_for_scan and self.overlay is not None and not self.closed:
+                self.overlay._set_visible(True)
+            self._capture_hidden_overlay = False
         self._start_board_scan(image, catalog, restore=restore, trigger=trigger)
 
     def _should_scan_augments(self, trigger):

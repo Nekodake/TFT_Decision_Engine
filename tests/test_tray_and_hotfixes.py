@@ -431,6 +431,35 @@ class TrayAndHotfixTests(unittest.TestCase):
         finally:
             win.set_overlay_scale(orig_scale)
 
+    def test_auto_scan_skips_hide_when_reading_detail_and_restores_immediately_after_capture(self):
+        from PIL import Image
+        win = self._make_app()
+        ov = win.overlay
+        ov.excluded_from_capture = False
+        ov.detail_pinned = False
+        ov.detail_popup.visible = True
+        target = mock.MagicMock(handle=12345)
+        img = Image.new("RGB", (1920, 1080), (10, 10, 10))
+
+        with mock.patch.object(app_mod.capture, "is_foreground", return_value=True), \
+             mock.patch.object(app_mod.capture, "capture", return_value=img), \
+             mock.patch.object(win, "_overlay_overlaps_scan_zones", return_value=True), \
+             mock.patch.object(win, "_start_board_scan") as m_scan, \
+             mock.patch.object(ov, "hide_overlay") as m_hide, \
+             mock.patch.object(ov, "_set_visible") as m_vis:
+            # Auto-scan while user is reading detail_popup must NOT hide/flicker overlay.
+            win._capture_board_visible(target, win.catalog, trigger="auto")
+            m_hide.assert_not_called()
+            m_scan.assert_called_once()
+
+            # When detail_popup is closed and hide IS needed, overlay must restore right after capture.
+            ov.detail_popup.visible = False
+            m_scan.reset_mock()
+            win._capture_board_visible(target, win.catalog, trigger="auto")
+            m_hide.assert_called_once()
+            m_vis.assert_called_with(True)
+            m_scan.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
