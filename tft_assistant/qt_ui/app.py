@@ -1313,7 +1313,7 @@ class QtApp(QMainWindow):
     def copy_team_code(self, code, name=""):
         QApplication.clipboard().setText(code)
         if str(code or "").startswith("【阵容码】"):
-            self.set_status(f"已复制「{name}」金铲铲原生阵容码（切回金铲铲直接粘贴导入）。")
+            self.set_status(f"已复制「{name}」金铲铲原生阵容码（金铲铲「阵容 → 新建阵容 → 导入代码」粘贴导入）。")
         else:
             self.set_status(f"已复制「{name}」小队规划器阵容码（切回游戏 Ctrl+V 直接导入）。")
         debug.record("team_planner.copied", name=name, code=code)

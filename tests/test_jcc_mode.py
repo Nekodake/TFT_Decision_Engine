@@ -1520,6 +1520,24 @@ class TestJccMode(unittest.TestCase):
             scan_11 = scanner.scan(Image.new("RGB", (1920, 1080), (20, 20, 20)))
         self.assertEqual(scan_11["inventory_items"], [])
 
+    def test_jcc_overlay_uses_native_game_code_and_never_falls_back_to_tft_hex_code(self):
+        from tft_assistant.data import DataStore
+        from tft_assistant.jcc_data import apply_jcc_snapshot, load_local_jcc_snapshot
+        from tft_assistant.overlay_model import build_overlay_payload
+
+        base = DataStore().load()
+        snap = load_local_jcc_snapshot(base.season)
+        jcc_cat = apply_jcc_snapshot(base, snap)
+
+        with_code = next(c for c in jcc_cat.pack["comps"] if str(c.get("game_code") or "").startswith("【阵容码】"))
+        without_code = next(c for c in jcc_cat.pack["comps"] if not str(c.get("game_code") or "").strip())
+
+        pl_ok = build_overlay_payload({"stage": "3-2"}, jcc_cat, source="metatft", target_comp=with_code["id"])
+        self.assertTrue(str(pl_ok["detail"]["team_code"] or "").startswith("【阵容码】"))
+
+        pl_none = build_overlay_payload({"stage": "3-2"}, jcc_cat, source="metatft", target_comp=without_code["id"])
+        self.assertIsNone(pl_none["detail"]["team_code"])
+
 
 if __name__ == "__main__":
     unittest.main()

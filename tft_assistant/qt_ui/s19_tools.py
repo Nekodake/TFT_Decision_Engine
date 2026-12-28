@@ -866,7 +866,12 @@ class QtS19ToolsDialog(QDialog):
                         )
                         head.addWidget(hbtn)
 
-                    code = encode_team_code(sol["units"], 19)
+                    is_jcc_tools = bool(
+                        self.catalog
+                        and isinstance(getattr(self.catalog, "pack", None), dict)
+                        and self.catalog.pack.get("client_mode") == "jcc"
+                    )
+                    code = None if is_jcc_tools else encode_team_code(sol["units"], 19)
                     if code:
                         cbtn = QPushButton("复制阵码")
                         cbtn.setProperty("variant", "mini")
@@ -947,7 +952,12 @@ class QtS19ToolsDialog(QDialog):
                     head.addWidget(hbtn)
 
                 trial_units = [u for u in base["units"] if u not in sol["drop_units"]] + list(sol["add_units"])
-                code = encode_team_code(trial_units, 19)
+                is_jcc_tools = bool(
+                    self.catalog
+                    and isinstance(getattr(self.catalog, "pack", None), dict)
+                    and self.catalog.pack.get("client_mode") == "jcc"
+                )
+                code = None if is_jcc_tools else encode_team_code(trial_units, 19)
                 if code:
                     cbtn = QPushButton("复制解锁码")
                     cbtn.setProperty("variant", "mini")
@@ -1340,7 +1350,12 @@ class QtS19ToolsDialog(QDialog):
         sm_btn.clicked.connect(lambda _=False, us=list(report["units"]): self._sync_collab_to_smeech(us))
         abtn_row.addWidget(sm_btn)
 
-        if report.get("team_code"):
+        is_jcc_tools = bool(
+            self.catalog
+            and isinstance(getattr(self.catalog, "pack", None), dict)
+            and self.catalog.pack.get("client_mode") == "jcc"
+        )
+        if report.get("team_code") and not is_jcc_tools:
             cp_btn = QPushButton("复制合奏阵容码")
             cp_btn.setProperty("variant", "ghost")
             cp_btn.clicked.connect(

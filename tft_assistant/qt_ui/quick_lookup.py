@@ -872,12 +872,20 @@ class QtQuickLookupPanel(QWidget):
                 lambda _=False, cid=details["id"], s=self.source(): self.on_clone_to_custom(cid, s),
                 variant="ghost",
             ))
+        is_jcc_cat = bool(
+            self.catalog
+            and isinstance(getattr(self.catalog, "pack", None), dict)
+            and self.catalog.pack.get("client_mode") == "jcc"
+        )
         native_code = str(details.get("game_code") or "").strip()
-        team_code = native_code or (encode_team_code(details["units"], self.catalog.season, catalog=self.catalog) if self.catalog else None)
+        if is_jcc_cat:
+            team_code = native_code or None
+        else:
+            team_code = native_code or (encode_team_code(details["units"], self.catalog.season, catalog=self.catalog) if self.catalog else None)
         if team_code:
             copy_btn = _styled_btn("复制阵容码", None, variant="gold")
             copy_btn.setToolTip(
-                "复制金铲铲原生阵容码（游戏内直接粘贴导入）"
+                "复制金铲铲原生阵容码（游戏内「阵容 → 新建阵容 → 导入代码」直接粘贴）"
                 if native_code else "复制游戏内小队规划器代码（Ctrl+V 直接导入）"
             )
             copy_btn.clicked.connect(lambda _=False, c=team_code, n=details["name"], b=copy_btn: self._copy_team_code(c, n, b))

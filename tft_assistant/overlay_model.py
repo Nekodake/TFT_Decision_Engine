@@ -4183,7 +4183,17 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
         units, catalog, early_board=early_board, stage=(scan or {}).get("stage"),
         carry_id=eff_carry_id, tank_id=eff_tank_id, unlocked_ids=unlocked_now,
     )
-    team_code = encode_team_code(units, catalog.season, catalog=catalog) if units else None
+    is_jcc_cat = bool(
+        catalog
+        and isinstance(getattr(catalog, "pack", None), dict)
+        and catalog.pack.get("client_mode") == "jcc"
+    )
+    native_code = str((details or entry or {}).get("game_code") or "").strip()
+    if is_jcc_cat:
+        # Golden Spatula only imports native 【阵容码】 strings, never Riot TFT 02...TFTSet19 hex codes.
+        team_code = native_code or None
+    else:
+        team_code = native_code or (encode_team_code(units, catalog.season, catalog=catalog) if units else None)
 
     special = (details or entry or {}).get("special_condition")
     missing_names = [catalog.name(u) for u in ((cand or {}).get("missing_units") or [])]
