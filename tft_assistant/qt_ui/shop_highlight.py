@@ -209,7 +209,7 @@ class QtShopHighlightOverlay(QWidget):
         self, window_handle, slots, *, enabled=True, sound=False,
         game_active=False, calibration=None, client_mode="tft",
     ):
-        if not enabled or not game_active or not slots or not window_handle:
+        if not enabled or not game_active or not window_handle:
             if self.visible or self.isVisible():
                 self.hide()
                 self.visible = False
@@ -218,6 +218,17 @@ class QtShopHighlightOverlay(QWidget):
                 debug.record("shop_highlight.hidden")
             if not slots:
                 self._last_sound_sig = None
+            return
+
+        if not slots:
+            # During active D-rolling, clear highlights in place (transparent repaint) instead of
+            # hiding/destroying geometry every miss roll, preventing multi-DPI show/move flashes.
+            self._last_sound_sig = None
+            if self.slots or self._last_slots_sig:
+                self.slots = []
+                self._last_slots_sig = ()
+                if self.visible or self.isVisible():
+                    self.update()
             return
 
         rect = _client_screen_rect(window_handle)
@@ -252,10 +263,15 @@ class QtShopHighlightOverlay(QWidget):
             self._last_geom = geom
             self._last_slots_sig = slots_sig
             if geom_changed:
+                was_hidden = not self.isVisible()
+                if was_hidden:
+                    self.setWindowOpacity(0.0)
                 self.setGeometry(lx, ly, lw, lh)
                 show_overlay_noactivate(self)
                 _set_window_physical_rect(self, strip_x, strip_y, strip_w, strip_h)
                 _make_click_through(self)
+                if was_hidden:
+                    self.setWindowOpacity(1.0)
                 self.visible = True
             self.update()
             debug.record("shop_highlight.shown", slots=[s.get("name") or s.get("id") for s in slots],

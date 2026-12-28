@@ -704,6 +704,8 @@ class QtApp(QMainWindow):
             on_add_augment=self.open_manual_augment_picker,
             on_toggle_unit_star=self.toggle_manual_unit_star,
             on_pick_worth_wait_unit=self.set_worth_wait_unit,
+            on_disable_comp_pool=self.disable_comp_pool_from_overlay,
+            on_switch_client_mode=self.set_game_client,
             compat_mode=self.overlay_compat_mode,
         )
 
@@ -1742,6 +1744,11 @@ class QtApp(QMainWindow):
                      metatft=len(self.comp_pool.get("metatft") or ()),
                      academy=len(self.comp_pool.get("academy") or ()),
                      custom=len(self.comp_pool.get("custom") or ()))
+
+    def disable_comp_pool_from_overlay(self):
+        pool = dict(self.comp_pool or {})
+        pool["enabled"] = False
+        self.apply_comp_pool(pool)
 
     def show_comp_pool(self):
         catalog = self.ranking_catalog or self.catalog
@@ -3416,6 +3423,26 @@ class QtApp(QMainWindow):
         should_show = bool((active or self.overlay_manual_show) and self.overlay_enabled and not hiding_for_capture)
         payload = self._build_board_overlay_payload()
         if payload:
+            mismatch = None
+            if win_obj is not None:
+                is_tft_win = capture.is_tft_game_window(win_obj)
+                is_jcc_win = capture.is_jcc_game_window(win_obj)
+                cur_mode = self._current_client_mode()
+                if cur_mode == "jcc" and is_tft_win and not is_jcc_win:
+                    mismatch = {
+                        "current": "jcc",
+                        "detected": "tft",
+                        "label": "当前为「铲」模式，但检测到《云顶之弈》窗口",
+                        "btn": "切回云顶",
+                    }
+                elif cur_mode == "tft" and is_jcc_win and not is_tft_win:
+                    mismatch = {
+                        "current": "tft",
+                        "detected": "jcc",
+                        "label": "当前为「云」模式，但检测到《金铲铲之战》窗口",
+                        "btn": "切回铲铲",
+                    }
+            payload["client_mismatch"] = mismatch
             self.overlay.update_structured(payload, should_show, catalog=self.ranking_catalog or self.catalog)
             if self.shop_highlight:
                 slots = list(payload.get("shop_highlight_slots") or []) if self.shop_highlight_enabled else []
@@ -4101,6 +4128,7 @@ class QtApp(QMainWindow):
         self._last_shop_fingerprint = fp
         self.shop_scan_busy = True
         generation = self.capture_generation
+        scan_meta = (fp, win_obj, rel_box)
         context = copy_context()
 
         def run():
@@ -4111,9 +4139,10 @@ class QtApp(QMainWindow):
                 self.shop_scan_results.put((
                     res["shop_units"], res["shop_raw"], "pvp",
                     res["elapsed_ms"], generation, None, res.get("shop_upgrade_ready"),
+                    scan_meta,
                 ))
             except Exception as err:
-                self.shop_scan_results.put((None, None, None, 0.0, generation, str(err), None))
+                self.shop_scan_results.put((None, None, None, 0.0, generation, str(err), None, None))
 
         threading.Thread(target=lambda: context.run(run), name="shop.quick_scan", daemon=True).start()
 
@@ -4127,6 +4156,7 @@ class QtApp(QMainWindow):
         try:
             while True:
                 item_tuple = self.shop_scan_results.get_nowait()
+                scan_meta = item_tuple[7] if len(item_tuple) >= 8 else None
                 if len(item_tuple) >= 7:
                     shop_units, shop_raw, layout, elapsed, generation, error, shop_upgrade_ready = item_tuple[:7]
                 else:
@@ -4135,6 +4165,28 @@ class QtApp(QMainWindow):
                 self.shop_scan_busy = False
                 if generation != self.capture_generation or self.closed or error or shop_units is None:
                     continue
+                # Fast D-roll anti-drift guard: verify the live shop strip hasn't changed while OCR ran.
+                # If the user already pressed D or bought a card, discard stale Shop-A results so old
+                # highlight boxes never flash onto Shop-B's cards.
+                if scan_meta is not None:
+                    scanned_fp, scanned_win, scanned_rel_box = scan_meta
+                    try:
+                        if scanned_win is not None and capture.is_foreground(scanned_win):
+                            live_strip, _ = capture.capture_subrect(scanned_win, scanned_rel_box)
+                            if live_strip is not None:
+                                live_fp = np.asarray(live_strip.convert("L").resize((80, 10)), dtype=np.int16)
+                                if live_fp.shape == scanned_fp.shape:
+                                    live_diff = np.abs(live_fp - scanned_fp)
+                                    live_max = max(float(live_diff[:, i * 16:(i + 1) * 16].mean()) for i in range(5))
+                                    if live_max >= 3.5:
+                                        if self.last_board_scan is not None:
+                                            self.last_board_scan["shop_units"] = [None, None, None, None, None]
+                                        self._last_shop_fingerprint = None
+                                        debug.record("shop.stale_frame_discarded", live_max_diff=round(live_max, 2))
+                                        QTimer.singleShot(35, self.shop_tick)
+                                        continue
+                    except Exception:
+                        pass
                 self.detected_layout = "pvp"
                 real_shop_count = sum(1 for u in shop_units if u)
                 prev_real_count = 0

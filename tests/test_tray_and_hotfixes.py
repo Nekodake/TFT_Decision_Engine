@@ -460,6 +460,101 @@ class TrayAndHotfixTests(unittest.TestCase):
             m_vis.assert_called_with(True)
             m_scan.assert_called_once()
 
+    def test_v202_compact_no_drift_stale_shop_discard_and_pool_mismatch_banners(self):
+        import numpy as np
+        from PIL import Image
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QLabel, QPushButton
+        from tft_assistant.qt_ui.shop_highlight import QtShopHighlightOverlay
+
+        win = self._make_app()
+        ov = win.overlay
+
+        # 1) Compact mode never redundantly calls move() when already at anchor (prevents 125%/150% DPI drift).
+        locked_payload = {
+            "mode": "locked",
+            "comp_id": "test_comp",
+            "name": "测试阵容",
+            "title": "测试阵容",
+            "hud_badge": "3-2",
+            "signature": ("locked", "test_comp", "3-2"),
+            "roster_units": [],
+            "shop_line": "测试商店提示",
+        }
+        ov.update_structured(locked_payload, True, win.catalog)
+        ov._enter_compact_advice()
+        self.assertIsNotNone(ov._compact_anchor_pos)
+        with mock.patch.object(ov, "move") as m_move:
+            ov._fit_height(allow_shrink=True)
+            ov._fit_height(allow_shrink=False)
+            m_move.assert_not_called()
+        ov._leave_compact_advice(redraw=False, restore_pinned=False)
+
+        # 2) Fast D-roll stale shop OCR discard: if live shop strip changed while OCR ran, discard stale Shop A.
+        win.last_board_scan = {"shop_units": ["DA_Ahri19", None, None, None, None], "stage": "4-2"}
+        fp_a = np.zeros((10, 80), dtype=np.int16)
+        img_b = Image.new("RGB", (320, 60), (220, 220, 220))
+        fake_win = mock.MagicMock(handle=999)
+        win.shop_scan_results.put((
+            ["DA_Sona19", None, None, None, None],
+            ["娑娜", "", "", "", ""],
+            "pvp",
+            85.0,
+            win.capture_generation,
+            None,
+            None,
+            (fp_a, fake_win, (0.18, 0.875, 0.82, 0.998)),
+        ))
+        with mock.patch.object(app_mod.capture, "is_foreground", return_value=True), \
+             mock.patch.object(app_mod.capture, "capture_subrect", return_value=(img_b, (1920, 1080))):
+            win.drain_shop_scan()
+        self.assertEqual(win.last_board_scan["shop_units"], [None, None, None, None, None])
+        self.assertIsNone(win._last_shop_fingerprint)
+
+        # 3) ShopHighlight clears transparently on empty D-roll without destroying geometry cache.
+        sh = QtShopHighlightOverlay()
+        self.addCleanup(sh.close)
+        sh.visible = True
+        sh._last_geom = (100, 900, 1000, 140)
+        sh.slots = [{"slot": 0, "id": "DA_Ahri19"}]
+        sh._last_slots_sig = ((0, "DA_Ahri19", False, "", ""),)
+        sh.update_highlights(12345, [], enabled=True, game_active=True)
+        self.assertEqual(sh.slots, [])
+        self.assertTrue(sh.visible)
+        self.assertEqual(sh._last_geom, (100, 900, 1000, 140))
+        sh.update_highlights(12345, [], enabled=True, game_active=False)
+        self.assertFalse(sh.visible)
+
+        # 4) Empty custom pool warning + client mismatch banner render actionable 1-click buttons.
+        disabled_calls = []
+        switched_calls = []
+        ov.on_disable_comp_pool = lambda: disabled_calls.append(True)
+        ov.on_switch_client_mode = lambda m: switched_calls.append(m)
+        empty_pool_payload = {
+            "mode": "comps",
+            "hud_badge": "2-3",
+            "items": [],
+            "pool_count": 1,
+            "client_mismatch": {
+                "current": "jcc",
+                "detected": "tft",
+                "label": "当前为「铲」模式，但检测到《云顶之弈》窗口",
+                "btn": "切回云顶",
+            },
+            "signature": ("comps", "empty-pool-test"),
+        }
+        ov.update_structured(empty_pool_payload, True, win.catalog)
+        lbl_texts = [lbl.text() for lbl in ov.structured_container.findChildren(QLabel)]
+        self.assertTrue(any("自定义推荐池（1 套）" in t for t in lbl_texts))
+        self.assertTrue(any("检测到《云顶之弈》窗口" in t for t in lbl_texts))
+        btns = {b.text(): b for b in ov.structured_container.findChildren(QPushButton)}
+        self.assertIn("关闭池限制", btns)
+        self.assertIn("切回云顶", btns)
+        btns["关闭池限制"].click()
+        btns["切回云顶"].click()
+        self.assertEqual(disabled_calls, [True])
+        self.assertEqual(switched_calls, ["tft"])
+
 
 if __name__ == "__main__":
     unittest.main()

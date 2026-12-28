@@ -1161,7 +1161,9 @@ class QtAdviceOverlay(QWidget):
                  on_open_s19_tab=None, on_scale_changed=None,
                  on_capture_smeech_snapshot=None, on_edit_smeech_snapshot=None,
                  on_clear_smeech_snapshot=None, on_toggle_smeech_unlocked=None,
-                 on_toggle_sona_track=None, on_set_sona_track=None, compat_mode=None):
+                 on_toggle_sona_track=None, on_set_sona_track=None,
+                 on_disable_comp_pool=None, on_switch_client_mode=None,
+                 compat_mode=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -1210,6 +1212,8 @@ class QtAdviceOverlay(QWidget):
         self.on_toggle_smeech_unlocked = on_toggle_smeech_unlocked
         self.on_toggle_sona_track = on_toggle_sona_track
         self.on_set_sona_track = on_set_sona_track
+        self.on_disable_comp_pool = on_disable_comp_pool
+        self.on_switch_client_mode = on_switch_client_mode
 
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
@@ -1249,6 +1253,7 @@ class QtAdviceOverlay(QWidget):
         self._drag_timer.timeout.connect(self._flush_drag_move)
         self._compact_comp_id = None
         self._compact_origin = None
+        self._compact_anchor_pos = None
         self._compact_was_pinned = False
         self._compact_short = False
         self._restore_full_pos = None
@@ -1754,6 +1759,8 @@ class QtAdviceOverlay(QWidget):
             self._drag_offset = None
             self._dragging = False
             self._drag_screen_rect = None
+            if self._compact_comp_id is not None:
+                self._compact_anchor_pos = QPoint(self.pos())
             self._save_prefs()
             deferred = self._deferred_structured
             self._deferred_structured = None
@@ -1883,10 +1890,10 @@ class QtAdviceOverlay(QWidget):
         else:
             csr = sr
             target_x, target_y = origin.x(), origin.y()
-        self.move(
-            max(csr.left(), min(target_x, csr.right() - self.width() + 1)),
-            max(csr.top(), min(target_y, csr.bottom() - self.height() + 1)),
-        )
+        clamped_cx = max(csr.left(), min(target_x, csr.right() - self.width() + 1))
+        clamped_cy = max(csr.top(), min(target_y, csr.bottom() - self.height() + 1))
+        self._compact_anchor_pos = QPoint(clamped_cx, clamped_cy)
+        self.move(clamped_cx, clamped_cy)
 
     def _toggle_compact_height(self):
         if self._compact_comp_id is None:
@@ -1905,6 +1912,7 @@ class QtAdviceOverlay(QWidget):
         was_pinned = self._compact_was_pinned
         self._compact_comp_id = None
         self._compact_origin = None
+        self._compact_anchor_pos = None
         self._compact_was_pinned = False
         self.structured_signature = None
         # The new full page will be installed in the shell by the same atomic
@@ -1974,9 +1982,17 @@ class QtAdviceOverlay(QWidget):
                 cur_x, cur_y = self.x(), self.y()
                 self.setMinimumHeight(0)
                 self.setMaximumHeight(16777215)
-                self.resize(self._compact_width(), root_lay.sizeHint().height())
-                self.move(max(sr.left(), min(cur_x, sr.right() - self.width() + 1)),
-                          max(sr.top(), min(cur_y, sr.bottom() - self.height() + 1)))
+                target_w = self._compact_width()
+                target_h = root_lay.sizeHint().height()
+                if self.width() != target_w or self.height() != target_h:
+                    self.resize(target_w, target_h)
+                anchor = self._compact_anchor_pos
+                want_x = anchor.x() if anchor is not None else cur_x
+                want_y = anchor.y() if anchor is not None else cur_y
+                clamped_x = max(sr.left(), min(want_x, sr.right() - self.width() + 1))
+                clamped_y = max(sr.top(), min(want_y, sr.bottom() - self.height() + 1))
+                if clamped_x != cur_x or clamped_y != cur_y:
+                    self.move(clamped_x, clamped_y)
                 return
             target_w = self._rich_width() if self.structured_mode else self._text_width()
             body_w = max(200, target_w - 20)
@@ -3051,7 +3067,12 @@ class QtAdviceOverlay(QWidget):
         self.icon_cache.sync(catalog)
         self.structured_mode = True
         self.text = None
-        signature = payload.get("signature")
+        mismatch = payload.get("client_mismatch")
+        mismatch_sig = (
+            (mismatch.get("current"), mismatch.get("detected"))
+            if isinstance(mismatch, dict) else None
+        )
+        signature = (payload.get("signature"), mismatch_sig, payload.get("pool_count"))
         if signature != self.structured_signature:
             # Always clear pending/hovered card refs before swapping out child cards so _hover_timer never fires on deleted C++ widgets.
             self._hover_timer.stop()
@@ -3086,6 +3107,27 @@ class QtAdviceOverlay(QWidget):
             new_layout.setContentsMargins(0, 2, 0, 0)
             new_layout.setSpacing(6)
             self.structured_layout = new_layout
+
+            if isinstance(mismatch, dict) and mismatch.get("label"):
+                mm_bar = QHBoxLayout()
+                mm_bar.setSpacing(6)
+                mm_lbl = QLabel("⚠ " + str(mismatch["label"]))
+                mm_lbl.setWordWrap(True)
+                mm_lbl.setStyleSheet(
+                    "background: rgba(244, 184, 96, 0.16); color: #FFD27A; "
+                    "border: 1px solid rgba(244, 184, 96, 0.55); border-radius: 7px; "
+                    "padding: 3px 7px; font-size: 10.5px; font-weight: 700;"
+                )
+                mm_bar.addWidget(mm_lbl, 1)
+                if self.on_switch_client_mode and mismatch.get("detected"):
+                    target_client = str(mismatch["detected"])
+                    mm_bar.addWidget(_mini_btn(
+                        str(mismatch.get("btn") or "一键切换"),
+                        lambda _=False, m=target_client: self.on_switch_client_mode(m),
+                        active=True,
+                        tooltip="自动切换至当前前台游戏对应的客户端模式",
+                    ))
+                self.structured_layout.addLayout(mm_bar)
 
             mode = payload.get("mode", "comps")
             if mode == "augments":
@@ -3208,9 +3250,32 @@ class QtAdviceOverlay(QWidget):
                             ))
                         self.structured_layout.addLayout(prow)
                 elif not items:
-                    empty = QLabel("等待识别更多盘面线索…")
-                    empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px; padding: 10px 0;")
-                    self.structured_layout.addWidget(empty)
+                    pool_cnt = int(payload.get("pool_count") or 0)
+                    if pool_cnt > 0:
+                        p_empty = QHBoxLayout()
+                        p_empty.setSpacing(6)
+                        el = QLabel(
+                            f"⚠ 当前自定义推荐池（{pool_cnt} 套）暂无匹配阵容（可能受海克斯门槛或数据源限制）"
+                        )
+                        el.setWordWrap(True)
+                        el.setStyleSheet(
+                            "background: rgba(244, 184, 96, 0.14); color: #FFD27A; "
+                            "border: 1px solid rgba(244, 184, 96, 0.45); border-radius: 7px; "
+                            "padding: 5px 8px; font-size: 10.5px; font-weight: 600;"
+                        )
+                        p_empty.addWidget(el, 1)
+                        if self.on_disable_comp_pool:
+                            p_empty.addWidget(_mini_btn(
+                                "关闭池限制",
+                                self.on_disable_comp_pool,
+                                active=True,
+                                tooltip="关闭自定义推荐池限制，立即恢复全榜阵容推荐",
+                            ))
+                        self.structured_layout.addLayout(p_empty)
+                    else:
+                        empty = QLabel("等待识别更多盘面线索…")
+                        empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px; padding: 10px 0;")
+                        self.structured_layout.addWidget(empty)
                 else:
                     for idx, item in enumerate(items[:3], 1):
                         self._add_comp_card(item, idx)
