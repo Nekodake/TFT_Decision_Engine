@@ -983,6 +983,62 @@ class TestJccMode(unittest.TestCase):
         finally:
             dlg.close()
 
+    def test_jcc_mode_switches_artifact_emblem_radiant_and_craftable_stats(self):
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.artifacts import artifact_stats_table
+        from tft_assistant.item_intelligence import (
+            craftable_stats_table,
+            emblem_stats_table,
+            radiant_stats_table,
+        )
+        from tft_assistant.qt_ui.s19_tools import QtS19ToolsDialog
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+
+        # 1) Artifact, Emblem, Radiant, and Craftable tables switch from TFT MetaTFT stats to JCC dataj.cc stats
+        tft_art = artifact_stats_table(self.base_catalog)
+        jcc_art = artifact_stats_table(jcc_cat)
+        self.assertEqual(len(jcc_art), 32)
+        self.assertNotEqual(
+            tft_art["DA_Artifact_GamblersBlade"]["count"],
+            jcc_art["DA_Artifact_GamblersBlade"]["count"],
+        )
+        self.assertLess(jcc_art["DA_Artifact_GamblersBlade"]["count"], 50_000)
+
+        tft_emb = emblem_stats_table(self.base_catalog)
+        jcc_emb = emblem_stats_table(jcc_cat)
+        self.assertIn("DA_Manager19_Emblem", jcc_emb)
+        self.assertNotEqual(
+            tft_emb["DA_Manager19_Emblem"]["count"],
+            jcc_emb["DA_Manager19_Emblem"]["count"],
+        )
+        self.assertIsNone(jcc_emb["DA_Manager19_Emblem"]["academy_tier"])
+
+        jcc_rad = radiant_stats_table(jcc_cat)
+        self.assertGreaterEqual(len(jcc_rad), 25)
+        self.assertTrue(any(r["tier"] == "S" for r in jcc_rad.values()))
+
+        jcc_craft = craftable_stats_table(jcc_cat)
+        self.assertGreaterEqual(len(jcc_craft), 30)
+        self.assertIsNotNone(jcc_craft["DA_EdgeOfNight"]["avg"])
+
+        # 2) QtS19ToolsDialog.replace_catalog hot-swaps TFT <-> JCC live without stale caches
+        app = QApplication.instance() or QApplication([])
+        dlg = QtS19ToolsDialog(self.base_catalog, initial_tab="artifacts")
+        try:
+            self.assertFalse(dlg._is_jcc_mode())
+            self.assertEqual(dlg._stats_provider_label(), "MetaTFT")
+            dlg.replace_catalog(jcc_cat)
+            self.assertTrue(dlg._is_jcc_mode())
+            self.assertIn("dataj.cc", dlg._stats_provider_label())
+            self.assertEqual(
+                dlg._artifact_stats_cache["DA_Artifact_GamblersBlade"]["count"],
+                jcc_art["DA_Artifact_GamblersBlade"]["count"],
+            )
+            app.processEvents()
+        finally:
+            dlg.close()
+
 
 if __name__ == "__main__":
     unittest.main()

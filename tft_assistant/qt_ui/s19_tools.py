@@ -276,6 +276,29 @@ class QtS19ToolsDialog(QDialog):
         self._refresh_emblems_view()
         self._switch_tab(self.tab_switch.value())
 
+    def _is_jcc_mode(self) -> bool:
+        return bool((self.pack or {}).get("client_mode") == "jcc")
+
+    def _stats_provider_label(self) -> str:
+        return "金铲铲大数据 (dataj.cc)" if self._is_jcc_mode() else "MetaTFT"
+
+    def replace_catalog(self, catalog):
+        """Hot-swap TFT <-> JCC catalog and clear all cached stats tables immediately."""
+        self.catalog = catalog
+        self.pack = getattr(catalog, "pack", None) if catalog else None
+        self.icon_cache.sync(catalog)
+        self._smeech_presets = build_smeech_meta_presets(self.pack, self.mechanics)
+        self._artifact_stats_cache = None
+        self._radiant_stats_cache = None
+        self._craftable_stats_cache = None
+        self._emblem_stats_cache = None
+        self._smeech_beam_cache = None
+        self._refresh_smeech_result()
+        self._refresh_collab_view()
+        self._refresh_unlocks_view()
+        self._refresh_artifacts_view()
+        self._refresh_emblems_view()
+
     def _switch_tab(self, key: str):
         mapping = {"smeech": 0, "collab": 1, "unlocks": 2, "artifacts": 3, "emblems": 4}
         self.stack.setCurrentIndex(mapping.get(key, 0))
@@ -1867,8 +1890,9 @@ class QtS19ToolsDialog(QDialog):
         nm.setFont(qfont(13, True))
         nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         hcol.addWidget(nm)
-        ac_s = f"专家 {r['academy_tier']} 级" if r.get("academy_tier") else "无专家评级"
-        st = QLabel(f"双源综合 {r['tier']} 级（得分 {r['power_score']*100:.0f}/100） · MetaTFT 均名 {r['avg']:.2f} · {ac_s}")
+        ac_s = f"专家 {r['academy_tier']} 级" if r.get("academy_tier") else ("国服金铲铲排位数据" if self._is_jcc_mode() else "无专家评级")
+        prov = self._stats_provider_label()
+        st = QLabel(f"{'金铲铲' if self._is_jcc_mode() else '双源'}综合 {r['tier']} 级（得分 {r['power_score']*100:.0f}/100） · {prov} 均名 {r['avg']:.2f} · {ac_s}")
         st.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
         hcol.addWidget(st)
         st2 = QLabel(f"前四率 {r['top4']*100:.1f}% · 吃鸡率 {r['win']*100:.1f}% · 全服样本 {r['count']:,}")
@@ -1971,7 +1995,11 @@ class QtS19ToolsDialog(QDialog):
         nm.setFont(qfont(13, True))
         nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         hcol.addWidget(nm)
-        st = QLabel(f"TFT Academy 专家评级：{r['tier']} 级 · 合成配方：{' + '.join(r['recipe_names'])} · {r['usage']}套主流阵使用")
+        if self._is_jcc_mode():
+            avg_txt = f" · 铲铲均名 {r['avg']:.2f}（{r['count']:,}场）" if r.get("avg") is not None and r.get("count") else ""
+            st = QLabel(f"金铲铲综合评级：{r['tier']} 级 · 合成配方：{' + '.join(r['recipe_names'])} · {r['usage']}套主流阵使用{avg_txt}")
+        else:
+            st = QLabel(f"TFT Academy 专家评级：{r['tier']} 级 · 合成配方：{' + '.join(r['recipe_names'])} · {r['usage']}套主流阵使用")
         st.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
         hcol.addWidget(st)
         hl.addLayout(hcol, 1)
@@ -2044,8 +2072,9 @@ class QtS19ToolsDialog(QDialog):
             top.addWidget(pill_badge(f"专家 {r['academy_tier']} 级", color=FG_SOFT_HEX))
         top.addStretch(1)
         hcol.addLayout(top)
+        src_tag = "金铲铲大数据" if self._is_jcc_mode() else "双源综合"
         st = QLabel(
-            f"双源综合 {int(round(r.get('power_score', 0.5)*100))}/100  ·  "
+            f"{src_tag} {int(round(r.get('power_score', 0.5)*100))}/100  ·  "
             f"前四 {r['top4']*100:.1f}%  ·  吃鸡 {r['win']*100:.1f}%  ·  样本 {r['count']:,}"
         )
         st.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11.5px;")
@@ -2085,7 +2114,7 @@ class QtS19ToolsDialog(QDialog):
             ecl = QVBoxLayout(ecard)
             ecl.setContentsMargins(12, 10, 12, 10)
             ecl.setSpacing(8)
-            eh = QLabel("★ MetaTFT 实证 Top-10 出装英雄（真实对局高频/高胜率实锤）")
+            eh = QLabel(f"★ {self._stats_provider_label()} 实证 Top-10 出装英雄（真实对局高频/高胜率实锤）")
             eh.setFont(qfont(10, True))
             eh.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
             ecl.addWidget(eh)

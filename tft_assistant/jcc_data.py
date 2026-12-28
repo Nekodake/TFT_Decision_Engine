@@ -1265,6 +1265,9 @@ def apply_jcc_snapshot(base_catalog: Catalog, jcc_snapshot: dict) -> Catalog:
     raw = pack.setdefault("raw", {})
     raw["stats"] = deepcopy(jcc_snapshot.get("raw_stats") or {"results": []})
     raw["comps"] = {"results": {"data": {"cluster_details": deepcopy(jcc_snapshot.get("raw_cluster_details") or {})}}}
+    if pack["jcc_items_stats"]:
+        # Clear inherited TFT PC MetaTFT item stats so JCC mode always reads CN dataj.cc equipment statistics.
+        raw["items_stats"] = {"results": [], "provider": JCC_PROVIDER}
     if isinstance(jcc_snapshot.get("unit_items"), dict):
         raw["unit_items"] = deepcopy(jcc_snapshot["unit_items"])
 

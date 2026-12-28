@@ -746,6 +746,8 @@ class QtApp(QMainWindow):
                      client_mode=catalog.pack.get("client_mode", "tft"))
         self.quick_lookup.replace_catalog(catalog)
         self.quick_lookup_overlay.replace_catalog(catalog)
+        if self.s19_tools_dialog is not None:
+            self.s19_tools_dialog.replace_catalog(catalog)
         self.comp_pool = load_comp_pool(season=catalog.season)
         self._refresh_pool_button()
         if catalog.pack.get("client_mode") == "jcc":
