@@ -1492,6 +1492,34 @@ class TestJccMode(unittest.TestCase):
         self.assertEqual(m_sona["status"], "matched")
         self.assertGreaterEqual(m_sona["score"], 0.90)
 
+        # 4) Stage 1-1 opening carousel / empty left rail must NEVER report phantom Emblems
+        from tft_assistant.board_scanner import FastBoardScanner
+        from tft_assistant.visual_attributes import ItemIcons, scan_inventory
+        from unittest.mock import patch
+
+        icons = ItemIcons(jcc_cat)
+        # Paste a real emblem icon way down at y=500/1000 with empty top rail -> JCC孤立低位纹章过滤 must reject it
+        emb_id = "DA_Mosher19_Emblem"
+        emb_canvas = Image.new("RGB", (1920, 1080), (40, 40, 52))
+        tmpl_pixels = next((px for tid, px in icons.templates if tid == emb_id), None)
+        if tmpl_pixels is not None:
+            emb_icon = Image.fromarray(tmpl_pixels).resize((44, 44))
+            emb_canvas.paste(emb_icon, (round(1080 * 0.028), round(1080 * 0.50)))
+            res_low = scan_inventory(emb_canvas, icons, client_mode="jcc")
+            self.assertNotIn(emb_id, res_low["items"])
+
+        scanner = FastBoardScanner(jcc_cat)
+        fake_text = {
+            "stage": "1-1", "level": 1, "gold": None, "traits": [], "shop_units": [None] * 5,
+            "augment_choices": [], "hud_raw": {}, "aug_raw": None, "shop_raw": [""] * 5,
+        }
+        with patch("tft_assistant.board_scanner.scan_inventory", return_value={"visible": True, "complete": True, "items": [emb_id], "evidence": []}), \
+             patch("tft_assistant.board_scanner.scan_unit_slots", return_value=[]), \
+             patch.object(scanner.recap, "read", return_value={"rows": [], "warnings": []}), \
+             patch.object(scanner, "_read_text", return_value=fake_text):
+            scan_11 = scanner.scan(Image.new("RGB", (1920, 1080), (20, 20, 20)))
+        self.assertEqual(scan_11["inventory_items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

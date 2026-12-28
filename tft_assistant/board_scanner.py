@@ -1306,6 +1306,21 @@ class FastBoardScanner:
         # Detect Stage 1-1 Gwen Scissors opening encounter banner (only runs on Stage 1-1, ~12ms).
         gwen_salvage_encounter = False
         st_str = str(result.get("stage") or "")
+        # Stage 1-1 (opening carousel/portal) has no left item bench yet; also suppress lone emblem
+        # false positives on Stage 1-2 transition frames where HUD/shop/traits are completely absent.
+        if st_str == "1-1":
+            items = []
+            has_reforger = False
+            has_salvager = False
+        elif (
+            st_str == "1-2"
+            and result.get("gold") is None
+            and not any(result.get("shop_units") or ())
+            and not (result.get("traits") or ())
+            and items
+            and all("Emblem" in str(it) for it in items)
+        ):
+            items = []
         if st_str == "1-1":
             try:
                 iw, ih = image.size
