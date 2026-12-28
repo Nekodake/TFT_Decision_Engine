@@ -6,7 +6,7 @@
 
 ## 近期优先待办（Next Up）
 
-- [ ] **合并并实测社区 PR #7（`@Qinruiy` 台服/云顶本人血量框定位与个位数 OCR 优化）**：解决 `tft_assistant/board_scanner.py` 中 `_find_player_hp_crops` 的 `v2.0` 双端分支小冲突（将 `_self_badge_crop` 置于 `jcc` 分支之后），合入并运行 `tests/test_hp_badge.py` 与全量测试后实机检验血量识别表现。
+- [x] **合并并实测社区 PR #7（`@Qinruiy` 台服/云顶本人血量框定位与个位数 OCR 优化）**：已解决 `tft_assistant/board_scanner.py` 中 `_find_player_hp_crops` 的 `v2.0` 双端分支冲突（仅对云顶端生效）并合入 `main`、加入 CI 单测（`tests/test_hp_badge.py`）。
 - [ ] **《云顶之弈》输出统计三重门控多 HUD 缩放实机验证**：在 100% / 85% / 75% 等 HUD 缩放下实机验证面板硬门控稳定性，确认无回归后为云顶端上线二次识别增强。
 - [ ] **跟进 `v2.0.1` 实机反馈**：核验系统托盘深色菜单、自动巡检防闪烁与详情/站位弹窗阅读保护在社区不同 Win10/Win11 环境下的实际效果。
 - [ ] **启动 MuMu / 雷电（雷神）等安卓模拟器端适配**：收集模拟器 16:9 实机截图（商店、海克斯、输出统计），推进窗口/子视口捕获与手游端 UI 比例标定。

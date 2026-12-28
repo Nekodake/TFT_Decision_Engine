@@ -3072,8 +3072,9 @@ class QtAdviceOverlay(QWidget):
             (mismatch.get("current"), mismatch.get("detected"))
             if isinstance(mismatch, dict) else None
         )
-        signature = (payload.get("signature"), mismatch_sig, payload.get("pool_count"))
-        if signature != self.structured_signature:
+        signature = payload.get("signature")
+        extra_sig = (mismatch_sig, payload.get("pool_count"))
+        if signature != self.structured_signature or extra_sig != getattr(self, "_structured_extra_sig", None):
             # Always clear pending/hovered card refs before swapping out child cards so _hover_timer never fires on deleted C++ widgets.
             self._hover_timer.stop()
             self._pending_hover = None
@@ -3092,6 +3093,7 @@ class QtAdviceOverlay(QWidget):
             if not self.detail_pinned and not (was_popup_visible and refreshed_popup) and not keep_existing_popup:
                 self._hide_popup_now()
             self.structured_signature = signature
+            self._structured_extra_sig = extra_sig
 
             # Build the entire new page OFF-TREE (detached QWidget) so the live visible layered window
             # NEVER has an empty 0-height intermediate state that collapses upward on Windows DWM!

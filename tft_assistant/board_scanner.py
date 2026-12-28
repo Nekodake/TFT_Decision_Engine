@@ -683,6 +683,42 @@ def _enhance_shop_label(bgr):
     return bgr
 
 
+def _self_badge_crop(image):
+    """Find the large gold chevron and portrait rim before trying generic HUD crops."""
+    w, h = image.size
+    # Reference geometry measured on a 2160p TW client, anchored to the right edge.
+    scale = h / 2160
+    strip = image.crop((max(0, w - round(320 * scale)), 0, w, h)).convert("RGB")
+    roi = cv2.resize(np.asarray(strip), (320, 2160))
+    gold = cv2.inRange(roi, (110, 65, 10), (210, 175, 115)) > 0
+    # Two parallel gold edges above and below the number.
+    rails = gold[:, 65:135].mean(axis=1)
+    centers = np.flatnonzero((rails[:-68] > .74) & (rails[68:] > .74)) + 34
+    hits = []
+    for y in centers:
+        if not 335 <= y <= 1814:
+            continue
+        if gold[y-4:y+5, 29:33].mean() <= .4:  # chevron tip
+            continue
+        if gold[y-87:y-76, 198:234].sum() < 42:  # large portrait rim
+            continue
+        arc = cv2.inRange(roi[y-5:y+78, 140:292], (205, 150, 0), (255, 230, 100))
+        if cv2.countNonZero(arc) >= 20:
+            hits.append(y)
+    if not hits or max(hits) - min(hits) > 8:
+        return None
+
+    y = int(np.median(hits))
+    patch = roi[y-25:y+25, 54:141]
+    x, top, width, height = cv2.boundingRect(cv2.inRange(patch, (175, 160, 140), (255, 255, 255)))
+    if not (6 <= width <= 82 and 23 <= height <= 40 and abs(x + width/2 - 43) <= 10):
+        return None
+    # Single digits need less padding than a full 100 HP label.
+    if width <= 31:
+        patch = patch[max(0, top-4):top+height+4, max(0, x-5):x+width+5]
+    return cv2.cvtColor(patch, cv2.COLOR_RGB2BGR)
+
+
 def _find_player_hp_crops(image, client_mode="tft"):
     """Locate the player's own highlighted HP badge on the right sidebar (supports TFT & JCC PC)."""
     w, h = image.size
@@ -743,6 +779,9 @@ def _find_player_hp_crops(image, client_mode="tft"):
             if patch.size > 0 and patch.shape[0] >= 8 and patch.shape[1] >= 8:
                 out.append(cv2.cvtColor(patch, cv2.COLOR_RGB2BGR))
         return out
+    badge = _self_badge_crop(image)
+    if badge is not None:
+        return [badge]
     x0 = max(0, round(w - 0.152 * h))
     x1 = min(w, round(w - 0.082 * h))
     y0 = max(0, round(0.155 * h))
