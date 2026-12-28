@@ -268,6 +268,8 @@ def augment_rating(catalog, identifier, stage=None):
         val = (jt.get(stage) or {}).get(identifier) or (jt.get("All") or {}).get(identifier)
         if val:
             return {**val, "stage": stage if identifier in (jt.get(stage) or {}) else "All"}
+        tier_jcc = (catalog.pack.get("tiers") or {}).get(identifier)
+        return {"tier": tier_jcc, "provider": "金铲铲大数据 (dataj.cc)", "stage": None} if tier_jcc else {}
     data = reference(catalog)
     if data:
         tiers = data.get("augment_tiers", {})

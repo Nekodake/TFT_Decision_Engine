@@ -1371,10 +1371,22 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
             stage=stage, owned_augments=owned_augments, unlocks=unlocks, scan=scan,
             pool_profile=pool_profile,
         )
-        reasons = [
-            f"{rating['provider']} {rating['tier']}级（{rating.get('stage') or '通用'}）"
-            if rating else "本阶段暂无来源评级，保留为待比较选项"
-        ]
+        if rating:
+            r_stage = rating.get("stage") or "通用"
+            if isinstance(rating.get("avg"), (int, float)):
+                stat_parts = [f"均名 {rating['avg']:.2f}"]
+                if isinstance(rating.get("top4"), (int, float)):
+                    stat_parts.append(f"前四 {rating['top4'] * 100:.1f}%")
+                if isinstance(rating.get("win"), (int, float)):
+                    stat_parts.append(f"吃鸡 {rating['win'] * 100:.1f}%")
+                if isinstance(rating.get("count"), int) and rating["count"] > 0:
+                    stat_parts.append(f"{rating['count']:,}场")
+                base_reason = f"{rating['provider']} {rating['tier']}级（{r_stage} · {' · '.join(stat_parts)}）"
+            else:
+                base_reason = f"{rating['provider']} {rating['tier']}级（{r_stage}）"
+            reasons = [base_reason]
+        else:
+            reasons = ["本阶段暂无来源评级，保留为待比较选项"]
         reasons.extend(adj["reasons"])
         if unlocks and (not profile or str(unlocks.get("id")) == profile["id"]) and adj.get("fit_tag") != "不在推荐池":
             label = f"「{unlocks['unit']}」专属阵容" if unlocks["unit"] else unlocks["name"]
@@ -1395,7 +1407,11 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
                 reasons.append(rec_comps_line)
         if comp and not adj["reasons"]:
             reasons.append("与当前阵容偏中性百搭，可按基础评级与血量抉择")
-        score = round(tier_score + adj["delta"], 2) if tier_score is not None else None
+        # Fine tie-breaker from empirical JCC avg placement when available (capped at +-0.35 so tier stays primary).
+        avg_tie = 0.0
+        if isinstance((rating or {}).get("avg"), (int, float)):
+            avg_tie = max(-0.35, min(0.35, (4.50 - float(rating["avg"])) * 0.35))
+        score = round(tier_score + adj["delta"] + avg_tie, 2) if tier_score is not None else None
         rows.append({
             "slot": index + 1,
             "id": identifier,

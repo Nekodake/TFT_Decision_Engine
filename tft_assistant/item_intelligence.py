@@ -62,6 +62,17 @@ CARRY_PREFERRED_EMBLEMS: frozenset[str] = frozenset({
     "DA_IllBeats19",
 })
 
+# S19 emblems heavily inflated by Lv9 Smeech ("prints inactive trait emblems") / late-game 95 carousels:
+# maps emblem_id -> honest early/mid proactive commit baseline score (0..1) for JCC mode (where TFT Academy is absent).
+_JCC_SMEECH_EMBLEM_BIAS_BASELINE: dict[str, float] = {
+    "DA_Manager19_Emblem": 0.22,
+    "DA_Hitmaker19_Emblem": 0.20,
+    "DA_Hyperpop19_Emblem": 0.20,
+    "DA_Mosher19_Emblem": 0.44,
+    "DA_Classical19_Emblem": 0.28,
+    "DA_Arcanist19_Emblem": 0.28,
+}
+
 _PACK_CACHE: dict[tuple, dict] = {}
 
 
@@ -764,14 +775,34 @@ def emblem_stats_table(catalog) -> dict[str, dict]:
         count = int(m["count"]) if m else 0
         ac_tier = ac["tier"] if ac else None
 
+        is_jcc = bool((catalog.pack or {}).get("client_mode") == "jcc")
         meta_norm = _clip01((4.40 - avg) / 0.95)
         ac_norm = ac["score"] if ac else meta_norm
         # Detect Smeech-printer / late-game survivorship bias:
-        # When MetaTFT raw avg looks vastly stronger than TFT Academy expert tier (diff >= 0.30),
-        # shrink the inflated MetaTFT signal toward the expert baseline and flag transparently!
-        survivorship_biased = bool(ac is not None and (meta_norm - ac_norm) >= 0.30)
-        meta_adj = min(meta_norm, ac_norm + 0.20) if survivorship_biased else meta_norm
-        power = round(0.35 * meta_adj + 0.65 * ac_norm, 3)
+        # 1) TFT mode: MetaTFT raw avg vastly outstrips TFT Academy expert tier (diff >= 0.30).
+        # 2) JCC mode (no TFT Academy): apply native S19 Smeech-printer baseline check on known non-vertical /
+        #    Smeech-inflated emblems whose raw JCC avg looks artificially high (diff >= 0.25).
+        jcc_bias_ref = _JCC_SMEECH_EMBLEM_BIAS_BASELINE.get(iid) if (is_jcc and ac is None) else None
+        if ac is not None and (meta_norm - ac_norm) >= 0.30:
+            survivorship_biased = True
+            meta_adj = min(meta_norm, ac_norm + 0.20)
+            power = round(0.35 * meta_adj + 0.65 * ac_norm, 3)
+            bias_note = (
+                f"该纹章在 MetaTFT 原始均名偏高（{avg:.2f}），主要源于 9 级解锁「史密奇」产出未激活羁绊纹章或大后期白嫖，"
+                f"并非前期主动合成/定阵强度（专家评级 {ac_tier} 级），算法已自动纠偏。"
+            )
+        elif jcc_bias_ref is not None and count > 0 and (meta_norm - jcc_bias_ref) >= 0.25:
+            survivorship_biased = True
+            meta_adj = min(meta_norm, jcc_bias_ref + 0.18)
+            power = round(0.35 * meta_adj + 0.65 * jcc_bias_ref, 3)
+            bias_note = (
+                f"该纹章在金铲铲大数据中原始均名偏高（{avg:.2f}），主要源于 9 级解锁「史密奇」产出未激活羁绊纹章或 95 大后期白嫖，"
+                "并非前期主动合成/定阵强度，算法已自动纠偏。"
+            )
+        else:
+            survivorship_biased = False
+            power = round(0.35 * meta_norm + 0.65 * ac_norm, 3)
+            bias_note = None
 
         if power >= 0.80:
             tier = "S"
@@ -788,11 +819,6 @@ def emblem_stats_table(catalog) -> dict[str, dict]:
         clean_builds = [b for b in emp_b if not b.get("smeech_biased")]
         best_delta = clean_builds[0]["delta"] if clean_builds else (emp_b[0]["delta"] if emp_b else None)
         best_delta_biased = bool(not clean_builds and emp_b and emp_b[0].get("smeech_biased"))
-        bias_note = (
-            f"该纹章在 MetaTFT 原始均名偏高（{avg:.2f}），主要源于 9 级解锁「史密奇」产出未激活羁绊纹章或大后期白嫖，"
-            f"并非前期主动合成/定阵强度（专家评级 {ac_tier} 级），算法已自动纠偏。"
-            if survivorship_biased else None
-        )
 
         out[iid] = {
             "id": iid,

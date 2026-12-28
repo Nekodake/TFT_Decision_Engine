@@ -4733,8 +4733,13 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         for idx, row in enumerate(ordered[:3], 1):
             aug_id = row.get("id")
             name = row.get("name") or row.get("raw") or "未确认"
-            tier = (row.get("rating") or {}).get("tier")
+            rating_obj = row.get("rating") or {}
+            tier = rating_obj.get("tier")
             tags = [f"{tier}级" if tier else "无评级"]
+            if isinstance(rating_obj.get("avg"), (int, float)):
+                tags.append(f"均{rating_obj['avg']:.2f}")
+            if isinstance(rating_obj.get("win"), (int, float)) and rating_obj["win"] > 0:
+                tags.append(f"鸡{rating_obj['win'] * 100:.1f}%")
             fit_tag = row.get("fit_tag")
             fit_tone = row.get("fit_tone")
             if fit_tag:

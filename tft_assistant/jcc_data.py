@@ -450,8 +450,19 @@ def fetch_dataj_snapshot(
                         "count": int(eq.get("sampleCount") or 0),
                         "playRate": float(eq.get("playRate") or 0.0),
                     })
-            if rec_items:
-                unit_items_units[tid] = {"items": rec_items}
+            if rec_items or row.get("avgRank") is not None:
+                entry_u: dict = {"items": rec_items}
+                if row.get("avgRank") is not None:
+                    entry_u["avg"] = round(float(row.get("avgRank") or 4.5), 2)
+                if row.get("playRate") is not None:
+                    entry_u["pick"] = round(float(row.get("playRate") or 0.0) / 100.0, 4)
+                if row.get("sampleCount") is not None:
+                    entry_u["count"] = int(row.get("sampleCount") or 0)
+                if row.get("top4Rate") is not None:
+                    entry_u["top4"] = round(float(row.get("top4Rate") or 0.0) / 100.0, 4)
+                if row.get("topRate") is not None:
+                    entry_u["win"] = round(float(row.get("topRate") or 0.0) / 100.0, 4)
+                unit_items_units[tid] = entry_u
         else:
             unresolved_heroes.append(hname)
 
@@ -1268,6 +1279,11 @@ def apply_jcc_snapshot(base_catalog: Catalog, jcc_snapshot: dict) -> Catalog:
     if pack["jcc_items_stats"]:
         # Clear inherited TFT PC MetaTFT item stats so JCC mode always reads CN dataj.cc equipment statistics.
         raw["items_stats"] = {"results": [], "provider": JCC_PROVIDER}
+    # Strip inherited TFT PC MetaTFT augment tierList while keeping static functional tags (econ/combat/item).
+    if isinstance(raw.get("tiers"), dict):
+        old_inner = (raw["tiers"].get("content") or {}).get("content") or {}
+        static_tags = deepcopy(old_inner.get("tags") or raw["tiers"].get("tags") or {})
+        raw["tiers"] = {"content": {"content": {"tierList": [], "tags": static_tags}}, "tags": static_tags}
     if isinstance(jcc_snapshot.get("unit_items"), dict):
         raw["unit_items"] = deepcopy(jcc_snapshot["unit_items"])
 

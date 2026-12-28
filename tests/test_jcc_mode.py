@@ -1063,6 +1063,49 @@ class TestJccMode(unittest.TestCase):
         finally:
             dlg.close()
 
+    def test_jcc_smeech_emblem_bias_raw_tiers_isolation_and_augment_winrates(self):
+        from tft_assistant.academy import augment_rating
+        from tft_assistant.item_intelligence import emblem_stats_table
+        from tft_assistant.lookup import compare_augments
+        from tft_assistant.overlay_model import build_overlay_payload
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+
+        # 1) JCC emblem Smeech survivorship bias correction catches inflated non-vertical/Smeech-printer emblems
+        jcc_emb = emblem_stats_table(jcc_cat)
+        for biased_id in ("DA_Manager19_Emblem", "DA_Hitmaker19_Emblem", "DA_Mosher19_Emblem"):
+            row = jcc_emb[biased_id]
+            self.assertTrue(row["survivorship_biased"], f"Expected Smeech bias flag on {biased_id}")
+            self.assertIn("史密奇", row.get("bias_note") or "")
+            self.assertNotEqual(row["tier"], "S")
+        # Genuine vertical commit emblems remain unbiased at top
+        self.assertFalse(jcc_emb["DA_Juggernaut19_Emblem"]["survivorship_biased"])
+        self.assertEqual(jcc_emb["DA_Juggernaut19_Emblem"]["tier"], "S")
+
+        # 2) raw.tiers has zero inherited TFT MetaTFT tierList leak in JCC mode
+        raw_tl = (
+            ((jcc_cat.pack.get("raw") or {}).get("tiers") or {})
+            .get("content", {}).get("content", {}).get("tierList", [])
+        )
+        self.assertEqual(raw_tl, [])
+        # Unrecorded augment in JCC mode must return {} rather than silently falling back to TFT MetaTFT
+        self.assertEqual(augment_rating(jcc_cat, "DA_NonExistent_Jcc_Augment", stage="2-1"), {})
+
+        # 3) JCC augment comparison & overlay 3-choice card display concrete avg/top4/win/count stats
+        comp_res = compare_augments(jcc_cat, ["DA_CalledShot", "DA_TheTower", "DA_Flexible"], stage="2-1")
+        r_tower = next(r for r in comp_res["ranked"] if r["id"] == "DA_TheTower")
+        self.assertIn("均名 3.89", r_tower["reasons"][0])
+        self.assertIn("前四", r_tower["reasons"][0])
+        self.assertIn("吃鸡", r_tower["reasons"][0])
+
+        pl = build_overlay_payload(
+            {"stage": "2-1", "augment_choices": ["DA_CalledShot", "DA_TheTower", "DA_Flexible"]},
+            jcc_cat,
+        )
+        card_tower = next(it for it in pl["items"] if it["id"] == "DA_TheTower")
+        self.assertIn("均3.89", card_tower["tags"])
+        self.assertIn("鸡20.0%", card_tower["tags"])
+
 
 if __name__ == "__main__":
     unittest.main()
