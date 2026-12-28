@@ -5,7 +5,7 @@ import json
 import re
 import urllib.request
 
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.1.0"
 GITHUB_REPO = "Nekodake/TFT_Decision_Engine"
 RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"
 ISSUES_URL = f"https://github.com/{GITHUB_REPO}/issues"

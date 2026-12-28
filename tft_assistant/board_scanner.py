@@ -1414,6 +1414,7 @@ class FastBoardScanner:
                       equipped_items=equipped, bench_equipped_items=bench_equipped,
                       in_combat=bool(in_combat),
                       recap_units=units, recap_specials=specials,
+                      recap_unconfirmed=sum(1 for r in (recap.get("rows") or ()) if r.get("status") != "matched"),
                       pillar_augments=list(pillar_res.get("augments") or []),
                       pillar_count=int(pillar_res.get("count") or 0),
                       pillar_patches=list(pillar_res.get("patches") or []),

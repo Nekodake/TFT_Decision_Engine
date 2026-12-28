@@ -1,11 +1,15 @@
-"""User-authored custom compositions: storage, normalization, and template cloning."""
+"""User-authored custom compositions: storage, normalization, template cloning, and share/team code import."""
+import base64
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 import uuid
+import zlib
 
 from .data import DATA, atomic_json
 from .s19_mechanics import evaluate_board_traits, load_s19_mechanics
+from .team_planner import decode_team_code
 
 CUSTOM_COMPS_PATH = DATA / "config/custom_comps.json"
 CUSTOM_PROVIDER = "我的阵容"
@@ -291,3 +295,289 @@ def clone_from_existing_comp(catalog, comp_id: str, source: str = "auto") -> dic
         "position_units": pos_units,
         "early_units": early_units,
     }, catalog=catalog)
+
+
+_TDE_SHARE_PREFIX = "TDE1:"
+_TDE_SHARE_RE = re.compile(r"TDE1:([A-Za-z0-9_\-]+)")
+_TDE_SHARE_MAX_BYTES = 65536
+_FRONTLINE_TRAIT_NAMES = frozenset({
+    "护卫", "格斗家", "斗士", "主宰", "舞者", "重装战士", "堡垒卫士", "坦克", "守望者",
+})
+
+
+def encode_tde_share_code(comp: dict, catalog=None) -> str:
+    """Encode a full custom comp (4x7 final/early boards, items, stars, tempo & notes) into a compact TDE1 share code."""
+    norm = normalize_custom_comp(comp or {}, catalog=catalog)
+
+    def _pack_units(rows):
+        packed = []
+        for r in (rows or []):
+            if not isinstance(r, dict) or not r.get("id"):
+                continue
+            row_arr = [
+                str(r["id"]),
+                int(r["board_index"]) if isinstance(r.get("board_index"), int) else -1,
+                int(r.get("stars") or 2),
+                [str(it) for it in (r.get("items") or [])[:3] if it],
+            ]
+            packed.append(row_arr)
+        return packed
+
+    payload = {
+        "v": 1,
+        "s": norm.get("season") if norm.get("season") is not None else (catalog.season if catalog else 19),
+        "n": str(norm.get("name") or "")[:60],
+        "p": str(norm.get("pace_badge") or "灵活运营"),
+        "t": str(norm.get("tempo_note") or "")[:300],
+        "d": str(norm.get("notes") or "")[:2000],
+        "f": _pack_units(norm.get("position_units")),
+        "e": _pack_units(norm.get("early_units")),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    compressed = zlib.compress(raw, level=9)
+    token = base64.urlsafe_b64encode(compressed).decode("ascii").rstrip("=")
+    return _TDE_SHARE_PREFIX + token
+
+
+def decode_tde_share_code(text: str, catalog=None) -> dict:
+    """Decode a TDE1:... share code into a fresh editable custom composition draft."""
+    match = _TDE_SHARE_RE.search(str(text or "").strip())
+    if not match:
+        return {"ok": False, "error": "未检测到有效的 TDE 分享码（应以 TDE1: 开头）。"}
+    token = match.group(1)
+    padded = token + ("=" * ((4 - len(token) % 4) % 4))
+    try:
+        compressed = base64.urlsafe_b64decode(padded.encode("ascii"))
+        decomp = zlib.decompressobj()
+        raw = decomp.decompress(compressed, _TDE_SHARE_MAX_BYTES + 1)
+        if len(raw) > _TDE_SHARE_MAX_BYTES or decomp.unconsumed_tail:
+            return {"ok": False, "error": "TDE 分享码体积异常，已拒绝导入。"}
+        payload = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return {"ok": False, "error": "TDE 分享码已损坏或格式不正确，请确认复制完整。"}
+
+    if not isinstance(payload, dict) or payload.get("v") != 1:
+        return {"ok": False, "error": "不支持的 TDE 分享码版本。"}
+
+    code_season = payload.get("s")
+    if catalog is not None and isinstance(code_season, int) and code_season != int(catalog.season):
+        return {
+            "ok": False,
+            "error": f"该 TDE 分享码属于 S{code_season} 赛季，与当前 S{catalog.season} 不匹配。",
+        }
+
+    def _unpack_units(rows):
+        out = []
+        for item in (rows or []):
+            if not isinstance(item, list) or len(item) < 4:
+                continue
+            uid, bidx, stars, items = item[0], item[1], item[2], item[3]
+            if not isinstance(uid, str) or not uid:
+                continue
+            out.append({
+                "id": uid,
+                "board_index": int(bidx) if isinstance(bidx, int) and 0 <= bidx < 28 else None,
+                "stars": int(stars) if isinstance(stars, int) else 2,
+                "items": [str(x) for x in (items or [])[:3] if isinstance(x, str) and x],
+            })
+        return out
+
+    final_units = _unpack_units(payload.get("f"))
+    early_units = _unpack_units(payload.get("e"))
+    pace = str(payload.get("p") or "灵活运营")
+    if pace not in PACE_CHOICES:
+        pace = "灵活运营"
+
+    comp = normalize_custom_comp({
+        "id": f"custom:{uuid.uuid4().hex[:8]}",
+        "season": code_season if isinstance(code_season, int) else (catalog.season if catalog else None),
+        "name": str(payload.get("n") or "").strip() or "导入的自建阵容",
+        "pace_badge": pace,
+        "tempo_note": str(payload.get("t") or "").strip(),
+        "notes": str(payload.get("d") or "").strip(),
+        "position_units": final_units,
+        "early_units": early_units,
+    }, catalog=catalog)
+    if not comp.get("position_units"):
+        return {"ok": False, "error": "TDE 分享码中未包含当前赛季的有效棋子。"}
+    return {"ok": True, "kind": "tde_share", "comp": comp}
+
+
+def _recommended_craftable_items_for_unit(catalog, uid: str, limit: int = 3) -> list[str]:
+    """Return up to `limit` standard craftable recommended items for `uid` from local MetaTFT/JCC unit_items."""
+    if not catalog or not uid:
+        return []
+    raw_units = ((catalog.pack.get("raw") or {}).get("unit_items") or {}).get("units") or {}
+    entry = raw_units.get(uid) or {}
+    recipes = (catalog.pack.get("academy") or {}).get("recipes") or catalog.pack.get("recipes") or {}
+    items_meta = catalog.entities.get("items") or {}
+    picked = []
+    for row in (entry.get("items") or []):
+        raw_id = row.get("itemName") if isinstance(row, dict) else (row if isinstance(row, str) else None)
+        if not raw_id:
+            continue
+        iid = catalog.resolve(str(raw_id), "items") or (str(raw_id) if str(raw_id) in items_meta else None)
+        if not iid or iid in picked:
+            continue
+        if "Component_" in iid or "Radiant" in iid or "Emblem" in iid or "Artifact" in iid:
+            continue
+        if len(recipes.get(iid) or []) != 2:
+            continue
+        picked.append(iid)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
+def _find_local_jcc_comp_by_game_code(catalog, text: str) -> tuple[str, str] | None:
+    """If pasted text contains a JCC 【阵容码】 matching a locally cached JCC comp, return (source, comp_id)."""
+    if not catalog or "阵容码" not in text:
+        return None
+    m_b64 = re.search(r"#([A-Za-z0-9+/=]{16,})", text)
+    token = m_b64.group(1) if m_b64 else ""
+    candidates = []
+    for src, rows in (
+        ("academy", ((catalog.pack.get("academy") or {}).get("comps") or [])),
+        ("metatft", (catalog.pack.get("comps") or [])),
+    ):
+        for comp in rows:
+            gc = str(comp.get("game_code") or "").strip()
+            if not gc:
+                continue
+            if gc in text or (token and token in gc):
+                candidates.append((src, str(comp["id"])))
+    return candidates[0] if candidates else None
+
+
+def import_comp_from_code(text: str, catalog, *, auto_fill_items: bool = True) -> dict:
+    """Unified importer supporting TDE1 full share codes, Riot TFT 02...TFTSetXX codes, and cached JCC codes."""
+    raw = str(text or "").strip()
+    if not raw:
+        return {"ok": False, "error": "请先粘贴阵容码（支持云顶 02...TFTSet19 阵容码或 TDE1: 完整分享码）。"}
+
+    # 1) Full-fidelity TDE share code (board + early board + items + stars + tempo + notes)
+    if _TDE_SHARE_RE.search(raw):
+        res = decode_tde_share_code(raw, catalog=catalog)
+        if res.get("ok"):
+            comp = res["comp"]
+            res["summary"] = (
+                f"已从 TDE 分享码导入「{comp['name']}」（最终 {len(comp['position_units'])} 人"
+                + (f" · 前期 {len(comp['early_units'])} 人" if comp.get("early_units") else "")
+                + " · 含站位/装备/笔记）。"
+            )
+        return res
+
+    # 2) Riot TFT official Team Planner code (02 + 10x3-hex + TFTSetXX)
+    if re.search(r"02[0-9a-fA-F]{30}TFTSet\d+", raw, re.IGNORECASE):
+        decoded = decode_team_code(raw, season=catalog.season if catalog else None, catalog=catalog)
+        if not decoded.get("ok"):
+            return decoded
+        units = list(decoded["units"])
+        mech = load_s19_mechanics()
+        champs_mech = (mech or {}).get("champions") or {}
+        champs_meta = catalog.entities.get("champions") or {}
+
+        def _is_frontline(uid: str) -> bool:
+            c_mech = champs_mech.get(uid) or {}
+            trait_names = set()
+            for t in (c_mech.get("traits") or ()):
+                tn = catalog.name(t) or str(t)
+                trait_names.add(tn)
+            return bool(trait_names & _FRONTLINE_TRAIT_NAMES)
+
+        front_units = [u for u in units if _is_frontline(u)]
+        back_units = [u for u in units if u not in front_units]
+        # Sort higher-cost units closer to center/key slots
+        front_units.sort(key=lambda u: -int((champs_meta.get(u) or {}).get("cost") or 1))
+        back_units.sort(key=lambda u: -int((champs_meta.get(u) or {}).get("cost") or 1))
+
+        front_slots = [3, 2, 4, 1, 5, 0, 6]
+        back_slots = [27, 21, 26, 22, 25, 23, 24]
+        mid_slots = [10, 9, 11, 8, 12, 7, 13, 17, 16, 18, 15, 19, 14, 20]
+        used = set()
+        pos_units = []
+
+        def _place(uid_list, primary_slots):
+            pool = list(primary_slots) + [s for s in mid_slots if s not in primary_slots] + [s for s in front_slots + back_slots]
+            for uid in uid_list:
+                slot = next((s for s in pool if s not in used), None)
+                if slot is None:
+                    break
+                used.add(slot)
+                pos_units.append({"id": uid, "board_index": slot, "stars": 2, "items": []})
+
+        _place(front_units, front_slots)
+        _place(back_units, back_slots)
+
+        # Optional auto-fill recommended items for primary backline carry + primary frontline tank
+        filled_item_units = 0
+        if auto_fill_items and pos_units:
+            targets = []
+            if back_units:
+                targets.append(back_units[0])
+            if front_units:
+                targets.append(front_units[0])
+            if len(targets) < 2:
+                for u in sorted(units, key=lambda x: -int((champs_meta.get(x) or {}).get("cost") or 1)):
+                    if u not in targets:
+                        targets.append(u)
+                    if len(targets) >= 2:
+                        break
+            target_set = set(targets[:2])
+            for cell in pos_units:
+                if cell["id"] in target_set:
+                    rec_its = _recommended_craftable_items_for_unit(catalog, cell["id"], limit=3)
+                    if rec_its:
+                        cell["items"] = rec_its
+                        filled_item_units += 1
+
+        # Infer friendly comp name from top active trait + main carry
+        ev = evaluate_board_traits(units, mechanics=mech)
+        act = sorted(
+            list(ev.get("non_unique_active") or []) + list(ev.get("unique_active") or []),
+            key=lambda r: (-r.get("count", 0), r.get("name", "")),
+        )
+        lead_unit = (back_units[0] if back_units else (front_units[0] if front_units else units[0]))
+        lead_name = catalog.name(lead_unit)
+        auto_name = f"{act[0]['name']} · {lead_name}" if act else f"{lead_name} 阵容"
+
+        comp = normalize_custom_comp({
+            "id": f"custom:{uuid.uuid4().hex[:8]}",
+            "season": catalog.season if catalog else decoded["season"],
+            "name": auto_name,
+            "pace_badge": "灵活运营",
+            "tempo_note": "",
+            "notes": "",
+            "position_units": pos_units,
+            "early_units": [],
+        }, catalog=catalog)
+        extra_note = f"（已按前/后排自动摆盘并预填 {filled_item_units} 位核心推荐装，可继续拖拽微调）" if filled_item_units else "（云顶官方码不含站位与装备，已按前/后排自动摆盘，请微调站位和装备）"
+        return {
+            "ok": True,
+            "kind": "tft_planner",
+            "comp": comp,
+            "unknown_slots": decoded.get("unknown_slots") or [],
+            "summary": f"已从云顶阵容码导入 {len(pos_units)} 名英雄{extra_note}。",
+        }
+
+    # 3) Local JCC 【阵容码】 lookup fallback
+    if "阵容码" in raw:
+        hit = _find_local_jcc_comp_by_game_code(catalog, raw)
+        if hit:
+            src, cid = hit
+            comp = clone_from_existing_comp(catalog, cid, source=src)
+            return {
+                "ok": True,
+                "kind": "jcc_local",
+                "comp": comp,
+                "summary": f"已从本地攻略库匹配金铲铲阵容码并导入「{comp['name']}」（含完整站位与装备）。",
+            }
+        return {
+            "ok": False,
+            "error": "该金铲铲【阵容码】为游戏服务器云端 ID，本地库未收录无法离线反解；请使用「TDE1: 分享码」或从上方攻略模板克隆微调。",
+        }
+
+    return {
+        "ok": False,
+        "error": "未识别到有效阵容码：请粘贴云顶官方阵容码（02...TFTSet19）或 TDE 完整分享码（TDE1:...）。",
+    }

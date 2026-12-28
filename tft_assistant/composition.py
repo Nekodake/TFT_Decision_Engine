@@ -21,7 +21,9 @@ def comp_metrics(comp):
     avg, top4, win = values
     if not (1 <= avg <= 8 and 0 <= win <= top4 <= 1):
         return None
-    weight = n / (n + PRIOR_SAMPLES)
+    prior_req = comp.get("prior_samples")
+    prior_n = prior_req if type(prior_req) is int and prior_req > 0 else PRIOR_SAMPLES
+    weight = n / (n + prior_n)
     return {"count": n, "avg": avg, "top4": top4, "win": win,
             "adjusted_avg": weight * avg + (1-weight) * 4.5,
             "adjusted_top4": weight * top4 + (1-weight) * .5,
@@ -112,12 +114,25 @@ def data_scope(catalog, source="auto"):
         age_hours = (datetime.now(timezone.utc) - datetime.fromisoformat(updated or catalog.updated_at)).total_seconds() / 3600
     except (ValueError, TypeError):
         age_hours = None
+    rank_key = str(metadata.get("rank_key") or catalog.pack.get("metatft_rank") or "all").strip().lower()
+    rank_filter = str(metadata.get("rank_filter") or "").strip()
+    is_jcc = catalog.pack.get("client_mode") == "jcc"
+    if is_jcc:
+        scope_str = str(catalog.pack.get("statistics_scope") or "国服金铲铲排位样本")
+    elif rank_filter and rank_filter != "unverified":
+        scope_str = f"MetaTFT 排位统计 · {rank_filter} 样本（全球排位队列，非单一大区）"
+    else:
+        scope_str = "公开接口默认样本；分段、地区、统计时间窗口未确认，不视为国服大师数据"
+    min_s = metadata.get("min_samples") if type(metadata.get("min_samples")) is int else MIN_SAMPLES
+    prior_s = metadata.get("prior_samples") if type(metadata.get("prior_samples")) is int else PRIOR_SAMPLES
     return {"provider": metadata.get("provider") or "MetaTFT", "cluster_id": metadata.get("cluster_id", raw.get("cluster_id")),
             "updated_at": updated, "fetched_at": catalog.updated_at, "patch": catalog.patch,
             "queue_id": metadata.get("queue_id", raw.get("queue_id")),
-            "scope": "公开接口默认样本；分段、地区、统计时间窗口未确认，不视为国服大师数据",
+            "rank_key": rank_key,
+            "rank_label": rank_filter if (rank_filter and rank_filter != "unverified") else "全分段",
+            "scope": scope_str,
             "age_hours": age_hours, "stale": age_hours is None or age_hours > 6, "freshness_hours": 6,
-            "minimum_samples": MIN_SAMPLES, "prior_samples": PRIOR_SAMPLES,
+            "minimum_samples": min_s, "prior_samples": prior_s,
             "notice": "公开终局关联统计，不是当前局面的条件胜率；未验证特殊强化／转职要求"}
 
 

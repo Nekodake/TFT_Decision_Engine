@@ -742,6 +742,8 @@ class MatchHistoryStore:
                     merged["placement"] = prev["placement"]
                 if prev.get("excluded_from_tuning"):
                     merged["excluded_from_tuning"] = True
+                if prev.get("status") == "completed" and merged.get("status") == "incomplete":
+                    merged["status"] = "completed"
                 rows[idx] = merged
             else:
                 rows.append(merged)

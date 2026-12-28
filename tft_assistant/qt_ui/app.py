@@ -35,7 +35,10 @@ from ..calibration import load_calibration
 from ..comp_library import CompLibrary
 from ..custom_comps import clone_from_existing_comp, delete_custom_comp, upsert_custom_comp
 from ..daily_update import DailyCompUpdater
-from ..data import DATA, DataStore, atomic_json
+from ..data import (
+    DATA, DataStore, apply_metatft_rank, atomic_json,
+    fetch_metatft_rank_stats, metatft_rank_label, normalize_metatft_rank,
+)
 from ..hotkeys import CaptureHotkey, load_hotkey_config
 from ..jcc_data import (
     JCC_GUIDE_PROVIDER, JCC_PROVIDER, apply_jcc_snapshot, fetch_dataj_snapshot,
@@ -56,7 +59,7 @@ from ..overlay_model import (
     load_comp_pool, load_overlay_prefs, save_comp_pool, save_overlay_prefs,
 )
 from ..recap import RecapRecognizer
-from ..single_instance import SingleInstanceGuard, activate_existing_window
+from ..single_instance import SingleInstanceGuard, WM_TDE_ACTIVATE, activate_existing_window
 from ..unit_identity import fetch_jcc_portraits, fetch_portraits, jcc_reference_directory, reference_directory
 from ..visual_attributes import ItemIcons, base_item_id, fetch_items, item_directory
 from .calibration_dialog import QtCalibrationDialog
@@ -230,6 +233,7 @@ class QtApp(QMainWindow):
         self.overlay_font_scale = str(prefs.get("overlay_font_scale") or "normal").strip().lower()
         self.overlay_scale = float(prefs.get("overlay_scale", 1.0))
         self.game_client = "jcc" if str(prefs.get("game_client") or "tft").strip().lower() == "jcc" else "tft"
+        self.metatft_rank = normalize_metatft_rank(prefs.get("metatft_rank", "all"))
         self.comp_pool = load_comp_pool(client_mode=self.game_client)
         self._tft_catalog = None
         self._jcc_snapshot = None
@@ -318,6 +322,8 @@ class QtApp(QMainWindow):
         self.comp_update_running = False
         self.jcc_sync_results = queue.Queue()
         self.jcc_sync_running = False
+        self.rank_sync_results = queue.Queue()
+        self.rank_sync_running = False
         self.asset_sync_results = queue.Queue()
         self.asset_sync_running = False
         self.release_check_results = queue.Queue()
@@ -591,6 +597,8 @@ class QtApp(QMainWindow):
             on_delete_custom_comp=self._delete_custom_comp,
             on_goal_changed=self.set_comp_goal,
             initial_goal=self.state.comp_goal,
+            on_rank_changed=self.set_metatft_rank,
+            initial_rank=self.metatft_rank,
         )
         self.quick_lookup = QtQuickLookupPanel(self.ranking_catalog, **self._panel_actions)
         main_lay.addWidget(self.quick_lookup, 1)
@@ -719,19 +727,34 @@ class QtApp(QMainWindow):
 
     def set_catalog(self, catalog):
         if catalog.pack.get("client_mode") != "jcc":
-            self._tft_catalog = catalog
+            if not catalog.pack.get("_rank_overlay") or self._tft_catalog is None:
+                self._tft_catalog = catalog
             if self.game_client == "jcc":
                 snap = self._jcc_snapshot or load_local_jcc_snapshot(catalog.season)
                 if snap is not None:
                     self._jcc_snapshot = snap
-                    catalog = apply_jcc_snapshot(catalog, snap)
+                    catalog = apply_jcc_snapshot(self._tft_catalog, snap)
                 else:
                     QTimer.singleShot(150, lambda: self.sync_jcc_rankings(manual=False))
+            else:
+                catalog = apply_metatft_rank(self._tft_catalog, self.metatft_rank)
+                if catalog.pack.get("metatft_rank_fallback"):
+                    QTimer.singleShot(150, self.sync_metatft_rank_stats)
+        prev_cat = self.catalog
+        prev_mode = "jcc" if (prev_cat and prev_cat.pack.get("client_mode") == "jcc") else "tft"
+        new_mode = "jcc" if catalog.pack.get("client_mode") == "jcc" else "tft"
+        same_assets = bool(
+            prev_cat
+            and prev_cat.season == catalog.season
+            and prev_cat.snapshot == catalog.snapshot
+            and prev_mode == new_mode
+        )
         self.catalog = catalog
         self.ranking_catalog = catalog
-        self.recap_recognizer = None
-        self.item_icons = None
-        self.board_scanner = None
+        if not same_assets:
+            self.recap_recognizer = None
+            self.item_icons = None
+            self.board_scanner = None
         prev_target = self.state.target_comp
         prev_season = self.state.season
         if self.state.season != catalog.season or self.state.patch != catalog.patch:
@@ -861,8 +884,9 @@ class QtApp(QMainWindow):
         if mode == "tft":
             self.set_catalog(base)
             self.refresh_windows()
-            self.set_status("已切换至云顶之弈端（MetaTFT + TFT Academy）。")
-            debug.record("client_mode.switched", mode="tft")
+            rlbl = metatft_rank_label(self.metatft_rank)
+            self.set_status(f"已切换至云顶之弈端（MetaTFT {rlbl} + TFT Academy）。")
+            debug.record("client_mode.switched", mode="tft", metatft_rank=self.metatft_rank)
             return
         snap = self._jcc_snapshot or load_local_jcc_snapshot(base.season)
         if snap is not None:
@@ -880,6 +904,103 @@ class QtApp(QMainWindow):
             self.set_status("正在拉取国服金铲铲榜单数据…")
             self.sync_jcc_rankings(manual=True)
 
+    def set_metatft_rank(self, rank_key):
+        """Switch and persist TFT PC MetaTFT rank tier filter (all / emerald / diamond / master / gm)."""
+        norm = normalize_metatft_rank(rank_key)
+        self.metatft_rank = norm
+        self.overlay_prefs["metatft_rank"] = norm
+        self._persist_overlay_flags()
+        self.quick_lookup.set_rank(norm)
+        self.quick_lookup_overlay.panel.set_rank(norm)
+        if self.game_client != "tft" or not (self._tft_catalog or self.catalog):
+            return
+        base = self._tft_catalog or self.catalog
+        ranked = apply_metatft_rank(base, norm)
+        self.set_catalog(ranked)
+        if self.last_board_scan and (self.ranking_catalog or self.catalog):
+            cat = self.ranking_catalog or self.catalog
+            raw_src = self.quick_lookup.source()
+            src = raw_src if raw_src in ("metatft", "academy") else "metatft"
+            goal = self.state.comp_goal
+            allowed = self._active_allowed_comps(src)
+            eff_scan = self._with_manual_overrides(self.last_board_scan)
+            raw_rec = recommend_directions(
+                eff_scan, cat, source=src, goal=goal, limit=3,
+                owned_augments=self.owned_augments, excluded_comps=self.excluded_comps,
+                allowed_comps=allowed,
+            )
+            self.direction_stabilizer.reset()
+            self.last_direction_result = self.direction_stabilizer.apply(
+                raw_rec, source=src, goal=goal, excluded_comps=self.excluded_comps,
+                allowed_comps=allowed,
+            )
+            self.last_direction_sig = None
+        self.update_overlay()
+        rlbl = metatft_rank_label(norm)
+        if ranked.pack.get("metatft_rank_fallback"):
+            self.set_status(f"正在后台拉取 MetaTFT「{rlbl}」段位统计数据…")
+            self.sync_metatft_rank_stats()
+        else:
+            self.set_status(f"已切换云顶 MetaTFT 统计段位：{rlbl}（榜单与盘面推荐已同步并保存）。")
+        debug.record("metatft_rank.changed", rank=norm, fallback=bool(ranked.pack.get("metatft_rank_fallback")))
+
+    def sync_metatft_rank_stats(self):
+        base = self._tft_catalog
+        if not base or self.closed or self.rank_sync_running:
+            return
+        self.rank_sync_running = True
+        raw_stats = (base.pack.get("raw") or {}).get("stats") or {}
+        cid = raw_stats.get("cluster_id")
+        tft_set = raw_stats.get("tft_set") or f"TFTSet{base.season}"
+        qid = raw_stats.get("queue_id")
+
+        def run():
+            try:
+                rank_stats = fetch_metatft_rank_stats(
+                    expected_cluster_id=cid,
+                    expected_set=tft_set,
+                    expected_queue=qid,
+                )
+                if rank_stats:
+                    self.rank_sync_results.put((rank_stats, None))
+                    return
+                # Cluster rolled over or direct MetaTFT unreachable: refresh full rankings (live + CDN mirror)
+                # so comps_data, comps_stats, and stats_by_rank share a consistent cluster_id.
+                refreshed = self.store.refresh_comps(base, allow_mirror=True)
+                ref_ranks = ((refreshed.pack.get("raw") or {}).get("stats_by_rank") or {})
+                if isinstance(ref_ranks, dict) and ref_ranks:
+                    self.rank_sync_results.put((refreshed, None))
+                    return
+                self.rank_sync_results.put((None, "未获取到分段位统计数据"))
+            except Exception as err:
+                self.rank_sync_results.put((None, str(err)))
+
+        threading.Thread(target=run, name="metatft.rank_sync", daemon=True).start()
+
+    def drain_rank_sync(self):
+        try:
+            payload, error = self.rank_sync_results.get_nowait()
+        except queue.Empty:
+            return
+        self.rank_sync_running = False
+        if error or payload is None:
+            if error:
+                debug.record("metatft_rank.sync_failed", error=error)
+            return
+        if isinstance(payload, dict):
+            base = self._tft_catalog
+            if not base or not payload:
+                return
+            base.pack.setdefault("raw", {})["stats_by_rank"] = payload
+            target_base = base
+        else:
+            target_base = payload
+        if self.game_client == "tft":
+            self.set_catalog(target_base)
+            self.update_overlay()
+            rlbl = metatft_rank_label(self.metatft_rank)
+            self.set_status(f"云顶 MetaTFT「{rlbl}」段位统计已就绪。")
+
     def sync_jcc_rankings(self, manual=False):
         base = self._tft_catalog or self.catalog
         if not base or self.closed or self.jcc_sync_running:
@@ -893,6 +1014,10 @@ class QtApp(QMainWindow):
                 snap = fetch_jcc_rankings_mirror(season=season, timeout=6.0)
                 if snap is None:
                     snap = fetch_dataj_snapshot(base)
+                if isinstance(snap, dict) and not (isinstance(snap.get("guides"), dict) and snap["guides"].get("comps")):
+                    prev_snap = load_local_jcc_snapshot(season)
+                    if prev_snap and isinstance(prev_snap.get("guides"), dict) and prev_snap["guides"].get("comps"):
+                        snap["guides"] = prev_snap["guides"]
                 save_local_jcc_snapshot(snap, season=season)
                 self.jcc_sync_results.put((snap, None))
             except Exception as err:
@@ -1315,6 +1440,18 @@ class QtApp(QMainWindow):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+        self.update()
+
+    def nativeEvent(self, eventType, message):
+        try:
+            if eventType in (b"windows_generic_MSG", "windows_generic_MSG"):
+                msg = wintypes.MSG.from_address(int(message))
+                if msg.message == WM_TDE_ACTIVATE:
+                    QTimer.singleShot(0, self.restore_from_tray)
+                    return True, 0
+        except Exception:
+            pass
+        return super().nativeEvent(eventType, message)
 
     def force_quit(self):
         self._force_quit = True
@@ -3532,7 +3669,13 @@ class QtApp(QMainWindow):
             self.overlay.update_structured(payload, should_show, catalog=self.ranking_catalog or self.catalog)
             if self.shop_highlight:
                 slots = list(payload.get("shop_highlight_slots") or []) if self.shop_highlight_enabled else []
-                if self.collab_shop_highlight and self.active_collab_units and self.last_board_scan:
+                sona_phase_now = (payload.get("sona_plan") or {}).get("active_phase")
+                cur_lv_hl = (self.last_board_scan or {}).get("level")
+                suppress_collab_hl = bool(
+                    sona_phase_now in ("smeech", "lv9", "lv10")
+                    or (isinstance(cur_lv_hl, int) and cur_lv_hl >= 8)
+                )
+                if self.collab_shop_highlight and self.active_collab_units and self.last_board_scan and not suppress_collab_hl:
                     cat = self.ranking_catalog or self.catalog
                     existing_slots = {s.get("slot") for s in slots}
                     collab_set = set(self.active_collab_units)
@@ -4000,6 +4143,7 @@ class QtApp(QMainWindow):
         self.drain_armory_scan()
         self.drain_comp_updates()
         self.drain_jcc_sync()
+        self.drain_rank_sync()
         self.drain_asset_sync()
         self.drain_release_check()
         self.update_overlay()
@@ -4220,7 +4364,7 @@ class QtApp(QMainWindow):
         if self._last_shop_fingerprint is not None and self._last_shop_fingerprint.shape == fp.shape:
             diff = np.abs(fp - self._last_shop_fingerprint)
             max_slot_diff = max(float(diff[:, i * 16:(i + 1) * 16].mean()) for i in range(5))
-            if max_slot_diff < 2.2:
+            if max_slot_diff < 3.2:
                 return
         self._last_shop_fingerprint = fp
         self.shop_scan_busy = True
@@ -4274,12 +4418,16 @@ class QtApp(QMainWindow):
                                 live_fp = np.asarray(live_strip.convert("L").resize((80, 10)), dtype=np.int16)
                                 if live_fp.shape == scanned_fp.shape:
                                     live_diff = np.abs(live_fp - scanned_fp)
-                                    live_max = max(float(live_diff[:, i * 16:(i + 1) * 16].mean()) for i in range(5))
-                                    if live_max >= 3.5:
-                                        if self.last_board_scan is not None:
+                                    slot_diffs = [float(live_diff[:, i * 16:(i + 1) * 16].mean()) for i in range(5)]
+                                    live_max = max(slot_diffs)
+                                    changed_slots = sum(1 for d in slot_diffs if d >= 10.0)
+                                    # Distinguish genuine D-roll (2+ slots changed) or card purchase (slot blanked >=22)
+                                    # from idle JCC card shimmer / mouse hover (1 slot diff 3.5..12).
+                                    if changed_slots >= 2 or live_max >= 22.0:
+                                        if changed_slots >= 2 and self.last_board_scan is not None:
                                             self.last_board_scan["shop_units"] = [None, None, None, None, None]
                                         self._last_shop_fingerprint = None
-                                        debug.record("shop.stale_frame_discarded", live_max_diff=round(live_max, 2))
+                                        debug.record("shop.stale_frame_discarded", live_max_diff=round(live_max, 2), changed_slots=changed_slots)
                                         QTimer.singleShot(35, self.shop_tick)
                                         continue
                     except Exception:

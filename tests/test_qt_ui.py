@@ -1241,25 +1241,30 @@ class QtSchemeBTests(unittest.TestCase):
 
         bow, rod = "DA_Component_RecurveBow", "DA_Component_NeedlesslyLargeRod"
         sword, tear = "DA_Component_BFSword", "DA_Component_TearOfTheGoddess"
+        def _expected_pct(item_fit_val):
+            # Stage 1-3 visible board: w_item=0.54, anchors=0 -> conf=0.46, 92% fit + 8% custom strength (0.72)
+            raw_fit = (.54 * item_fit_val) * .46
+            return round(100 * (.92 * raw_fit + .08 * .72))
+
         with patch("tft_assistant.comp_library.load_custom_comps", return_value=comps):
             craft = rank({bow: 1, rod: 1})
             self.assertEqual(craft["ad"]["carry_craftable"], [guinsoo])
             self.assertIn("可直合主C核心装 " + cat.name(guinsoo), craft["ad"]["reasons"])
             self.assertEqual(craft["ap"]["carry_craftable"], [])
             self.assertGreater(craft["ad"]["score"], craft["ap"]["score"])
-            self.assertEqual(craft["ad"]["fit_pct"], round(100 * .30 * (.45 + 2 * .26) / 3.2))
-            self.assertEqual(craft["ap"]["fit_pct"], round(100 * .30 * (.18 + 2 * .26) / 3.2))
+            self.assertEqual(craft["ad"]["fit_pct"], _expected_pct((.45 + 2 * .26) / 3.2))
+            self.assertEqual(craft["ap"]["fit_pct"], _expected_pct((.18 + 2 * .26) / 3.2))
 
             # Each carry needs only one sword, so the second sword receives the lower weight.
             physical = rank({sword: 2, bow: 1})
-            base_pct = 100 * .30 * (2 * .26 + .18) / 3.2
-            self.assertEqual(physical["ad"]["fit_pct"], round(base_pct))
-            self.assertEqual(physical["ap"]["fit_pct"], round(base_pct * .78))
+            base_ifit = (2 * .26 + .18) / 3.2
+            self.assertEqual(physical["ad"]["fit_pct"], _expected_pct(base_ifit))
+            self.assertEqual(physical["ap"]["fit_pct"], _expected_pct(base_ifit * .78))
             magic = rank({rod: 2, tear: 1})
             self.assertLess(magic["ad"]["fit_pct"], magic["ap"]["fit_pct"])
             # Bow + Belt makes Nashor's Tooth, so the AD skew cannot penalize Ziggs.
             nashor = rank({sword: 1, bow: 1, "DA_Component_GiantsBelt": 1})
-            self.assertEqual(nashor["ap"]["fit_pct"], round(100 * .30 * (.45 + 3 * .26) / 3.2))
+            self.assertEqual(nashor["ap"]["fit_pct"], _expected_pct((.45 + 3 * .26) / 3.2))
 
         # Zero-card & reroll guard: components alone must not push a 0-card reroll comp into Top 3
         # or outrank a comp where the player actually has board units + active trait.

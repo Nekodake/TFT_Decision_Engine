@@ -209,8 +209,9 @@ def _clear_layout(layout):
             _clear_layout(item.layout())
 
 
-def _screen_rect_for(widget):
-    screen = QApplication.screenAt(widget.pos()) or QApplication.primaryScreen()
+def _screen_rect_for(widget, point=None):
+    pos = widget.frameGeometry().center() if point is None else point
+    screen = QApplication.screenAt(pos) or widget.screen() or QApplication.primaryScreen()
     return screen.availableGeometry() if screen else QRect(0, 0, 1920, 1080)
 
 
@@ -1256,6 +1257,7 @@ class QtAdviceOverlay(QWidget):
         self._compact_anchor_pos = None
         self._compact_was_pinned = False
         self._compact_short = False
+        self._full_anchor_pos = None
         self._restore_full_pos = None
 
         self.icon_cache = QtIconCache()
@@ -1446,6 +1448,7 @@ class QtAdviceOverlay(QWidget):
         init_x = def_x if raw_x is None else max(sr.left(), min(int(raw_x), sr.right() - rich_w - 12))
         init_y = def_y if raw_x is None or raw_y is None else max(sr.top(), min(int(raw_y), sr.bottom() - 120))
         self.setFixedWidth(self._text_width())
+        self._full_anchor_pos = QPoint(init_x, init_y)
         self.move(init_x, init_y)
         if not self.compat_mode:
             self.setWindowOpacity(self.opacity)
@@ -1641,14 +1644,17 @@ class QtAdviceOverlay(QWidget):
         merged = load_overlay_prefs()
         pos = self.pos()
         if self._compact_comp_id is not None:
-            merged["compact_x"] = pos.x()
-            merged["compact_y"] = pos.y()
-            if self._compact_origin is not None:
-                merged["x"] = self._compact_origin.x()
-                merged["y"] = self._compact_origin.y()
+            cpos = self._compact_anchor_pos if self._compact_anchor_pos is not None else pos
+            merged["compact_x"] = cpos.x()
+            merged["compact_y"] = cpos.y()
+            fpos = self._compact_origin if self._compact_origin is not None else self._full_anchor_pos
+            if fpos is not None:
+                merged["x"] = fpos.x()
+                merged["y"] = fpos.y()
         else:
-            merged["x"] = pos.x()
-            merged["y"] = pos.y()
+            fpos = self._full_anchor_pos if self._full_anchor_pos is not None else pos
+            merged["x"] = fpos.x()
+            merged["y"] = fpos.y()
         merged["opacity"] = self.opacity
         merged["collapsed"] = self.collapsed
         merged["overlay_font_scale"] = self.font_scale_mode
@@ -1661,6 +1667,8 @@ class QtAdviceOverlay(QWidget):
         self.collapsed = False
         self.collapse_btn.setText("—")
         def_x, def_y = _default_overlay_pos(_screen_rect_for(self))
+        self._full_anchor_pos = QPoint(def_x, def_y)
+        self._restore_full_pos = None
         self.move(def_x, def_y)
         self._apply_collapse_layout()
         merged = load_overlay_prefs()
@@ -1704,14 +1712,27 @@ class QtAdviceOverlay(QWidget):
         if self.detail_pinned and self.detail_popup.visible:
             self.detail_popup.reposition_for(self, screen_rect=self._drag_screen_rect, pinned=True)
 
-    def mousePressEvent(self, event):
+    def _can_start_drag_at(self, local_pos: QPoint, global_pos: QPoint) -> bool:
         header = self.compact_header if self._compact_comp_id is not None else self.header_widget
-        if event.button() == Qt.MouseButton.LeftButton and header.rect().contains(header.mapFromGlobal(event.globalPosition().toPoint())):
+        if header.rect().contains(header.mapFromGlobal(global_pos)):
+            return True
+        # Allow dragging from any non-interactive overlay background/label/margin area,
+        # while preserving clicks on clickable GlassCard widgets (augment picks, comp cards).
+        w = self.childAt(local_pos)
+        while w is not None and w is not self:
+            if isinstance(w, GlassCard) and getattr(w, "_clickable", False):
+                return False
+            w = w.parentWidget()
+        return True
+
+    def mousePressEvent(self, event):
+        gpos = event.globalPosition().toPoint()
+        lpos = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton and self._can_start_drag_at(lpos, gpos):
             if not self.detail_pinned:
                 self._hide_popup_now()
             else:
                 self._hover_timer.stop()
-            gpos = event.globalPosition().toPoint()
             self._drag_offset = gpos - self.frameGeometry().topLeft()
             self._dragging = True
             self._pending_drag_pos = None
@@ -1719,7 +1740,7 @@ class QtAdviceOverlay(QWidget):
             self._drag_screen_rect = (
                 _compact_screen_rect_for(self, gpos)
                 if self._compact_comp_id is not None
-                else _screen_rect_for(self)
+                else _screen_rect_for(self, gpos)
             )
             event.accept()
             return
@@ -1729,19 +1750,18 @@ class QtAdviceOverlay(QWidget):
         if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
             gpos = event.globalPosition().toPoint()
             pos = gpos - self._drag_offset
-            if self._compact_comp_id is not None:
-                sr = self._drag_screen_rect
-                if sr is None or not sr.contains(gpos):
-                    sr = _compact_screen_rect_for(self, gpos)
-                    self._drag_screen_rect = sr
-                target = QPoint(
-                    max(sr.left(), min(pos.x(), sr.right() - self.width() + 1)),
-                    max(sr.top(), min(pos.y(), sr.bottom() - self.height() + 1)),
+            sr = self._drag_screen_rect
+            if sr is None or not sr.contains(gpos):
+                sr = (
+                    _compact_screen_rect_for(self, gpos)
+                    if self._compact_comp_id is not None
+                    else _screen_rect_for(self, gpos)
                 )
-            else:
-                if self._drag_screen_rect is None or not self._drag_screen_rect.contains(gpos):
-                    self._drag_screen_rect = _screen_rect_for(self)
-                target = QPoint(max(0, pos.x()), max(0, pos.y()))
+                self._drag_screen_rect = sr
+            target = QPoint(
+                max(sr.left(), min(pos.x(), sr.right() - self.width() + 1)),
+                max(sr.top(), min(pos.y(), sr.bottom() - self.height() + 1)),
+            )
             self._pending_drag_pos = target
             if (time.perf_counter() - self._last_drag_move_ts) >= 0.008:
                 self._drag_timer.stop()
@@ -1750,6 +1770,11 @@ class QtAdviceOverlay(QWidget):
                 self._drag_timer.start(8)
             event.accept()
             return
+        if self._drag_offset is not None and not (event.buttons() & Qt.MouseButton.LeftButton):
+            self._drag_timer.stop()
+            self._drag_offset = None
+            self._dragging = False
+            self._drag_screen_rect = None
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
@@ -1761,6 +1786,8 @@ class QtAdviceOverlay(QWidget):
             self._drag_screen_rect = None
             if self._compact_comp_id is not None:
                 self._compact_anchor_pos = QPoint(self.pos())
+            else:
+                self._full_anchor_pos = QPoint(self.pos())
             self._save_prefs()
             deferred = self._deferred_structured
             self._deferred_structured = None
@@ -1865,7 +1892,7 @@ class QtAdviceOverlay(QWidget):
         if (self._compact_comp_id is not None or payload.get("mode") not in ("locked", "augments", "artifacts") or
                 not payload.get("comp_id")):
             return
-        origin = QPoint(self.pos())
+        origin = QPoint(self._full_anchor_pos) if self._full_anchor_pos is not None else QPoint(self.pos())
         self._compact_origin = origin
         sr = _compact_screen_rect_for(self)
         self._compact_was_pinned = self.detail_pinned
@@ -1949,6 +1976,14 @@ class QtAdviceOverlay(QWidget):
                     self.setMaximumHeight(16777215)
                 if self.height() != hint_h or self.width() != target_w:
                     self.resize(target_w, hint_h)
+                anchor = self._full_anchor_pos
+                sr_col = _screen_rect_for(self, anchor)
+                want_x = anchor.x() if anchor is not None else self.x()
+                want_y = anchor.y() if anchor is not None else self.y()
+                clamped_x = max(sr_col.left(), min(want_x, sr_col.right() - self.width() + 1))
+                clamped_y = max(sr_col.top(), min(want_y, sr_col.bottom() - self.height() + 1))
+                if clamped_x != self.x() or clamped_y != self.y():
+                    self.move(clamped_x, clamped_y)
                 return
 
             compact = self._compact_comp_id is not None
@@ -2026,7 +2061,8 @@ class QtAdviceOverlay(QWidget):
                     return
                 hint_h = max(hint_h, body_h + hdr_h + 26)
 
-            sr_fit = _screen_rect_for(self)
+            anchor = self._full_anchor_pos
+            sr_fit = _screen_rect_for(self, anchor)
             max_h = max(240, sr_fit.height() - 24)
             hint_h = min(hint_h, max_h)
 
@@ -2035,8 +2071,12 @@ class QtAdviceOverlay(QWidget):
 
             if self.height() != hint_h or self.width() != target_w:
                 self.resize(target_w, hint_h)
-            if self.y() + self.height() > sr_fit.bottom() + 1:
-                self.move(self.x(), max(sr_fit.top(), sr_fit.bottom() - self.height() + 1))
+            want_x = anchor.x() if anchor is not None else self.x()
+            want_y = anchor.y() if anchor is not None else self.y()
+            clamped_x = max(sr_fit.left(), min(want_x, sr_fit.right() - self.width() + 1))
+            clamped_y = max(sr_fit.top(), min(want_y, sr_fit.bottom() - self.height() + 1))
+            if clamped_x != self.x() or clamped_y != self.y():
+                self.move(clamped_x, clamped_y)
         except RuntimeError:
             pass
 
@@ -2079,6 +2119,9 @@ class QtAdviceOverlay(QWidget):
         self.compact_header.hide()
         self.compact_scroll.hide()
         self.header_widget.show()
+        if self._restore_full_pos is not None:
+            self._full_anchor_pos = QPoint(self._restore_full_pos)
+            self._restore_full_pos = None
         if self.collapsed:
             self.divider.hide()
             self.plain_label.hide()
@@ -2114,9 +2157,6 @@ class QtAdviceOverlay(QWidget):
             # Only grow (never shrink upward) if async font metrics add a few pixels on next tick.
             QTimer.singleShot(0, lambda: self._fit_height(allow_shrink=False))
             self._position_resize_grip()
-        if self._restore_full_pos is not None:
-            self.move(self._restore_full_pos)
-            self._restore_full_pos = None
 
     def _card_hover(self, card, detail, entered):
         if not self.hover_detail_enabled:

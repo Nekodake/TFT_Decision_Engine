@@ -737,6 +737,7 @@ def beam_solve_smeech_9(
 ) -> list[dict[str, Any]]:
     """Beam-search full 9-slot S19 boards activating >= 9 non-unique traits for Smeech.
 
+    Algorithm design inspired by open-source project https://github.com/cjd0901/fast-smeech.
     Supports 6 practical sort perspectives (easiest / high_cap / most_traits / most_collab / most_jazz / most_mosher),
     K/DA star-level counting, Baron(2)/Sona(0) population rules, Akali dual-form mutex, low-cost saturation penalties,
     and >=8/9 overlap diversity filtering.

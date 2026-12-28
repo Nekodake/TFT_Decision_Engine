@@ -42,7 +42,7 @@ def main() -> int:
         "raw": {
             k: v
             for k, v in (pack.get("raw") or {}).items()
-            if k in ("comps", "stats", "unit_items", "items_stats")
+            if k in ("comps", "stats", "stats_by_rank", "unit_items", "items_stats")
         },
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

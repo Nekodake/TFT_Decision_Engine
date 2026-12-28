@@ -7,7 +7,7 @@ from .academy import reference as academy_reference
 from .board_directions import detect_held_emblems, recommend_directions
 from .comp_library import CompLibrary, core_gear, secondary_gear
 from .custom_comps import CUSTOM_PROVIDER, load_custom_comps
-from .data import DATA, atomic_json
+from .data import DATA, atomic_json, normalize_metatft_rank
 from .hotkeys import CAPTURE_HOTKEY, QUICK_LOOKUP_HOTKEY
 from .lookup import compare_augments, find_comp, positioning
 from .s19_mechanics import (
@@ -73,6 +73,7 @@ DEFAULT_OVERLAY_PREFS = {
     "overlay_scale": 1.0,
     "language": "zh_CN",
     "game_client": "tft",
+    "metatft_rank": "all",
 }
 OVERLAY_SCALE_MIN = 0.75
 OVERLAY_SCALE_MAX = 1.60
@@ -152,6 +153,8 @@ def load_overlay_prefs(path=OVERLAY_PREFS_PATH):
             gc = str(saved.get("game_client") or "").strip().lower()
             if gc in ("tft", "jcc"):
                 prefs["game_client"] = gc
+            if saved.get("metatft_rank") is not None:
+                prefs["metatft_rank"] = normalize_metatft_rank(saved.get("metatft_rank"))
     except (OSError, ValueError, TypeError):
         pass
     return prefs
@@ -191,6 +194,7 @@ def save_overlay_prefs(prefs, path=OVERLAY_PREFS_PATH):
         clean["language"] = existing_lang or get_language()
     gc = str(prefs.get("game_client", DEFAULT_OVERLAY_PREFS["game_client"]) or "tft").strip().lower()
     clean["game_client"] = gc if gc in ("tft", "jcc") else "tft"
+    clean["metatft_rank"] = normalize_metatft_rank(prefs.get("metatft_rank", DEFAULT_OVERLAY_PREFS["metatft_rank"]))
     try:
         atomic_json(path, clean)
     except OSError:
@@ -3300,6 +3304,9 @@ def _shop_highlight_slots(scan, roster_ids, three_star_ids, catalog, *, early_id
     allow_priority = bool(cfg.get("shop_hl_priority", True))
     allow_core = bool(cfg.get("shop_hl_core", True))
     allow_early = bool(cfg.get("shop_hl_early", True))
+    cur_lv_hl = (scan or {}).get("level")
+    if isinstance(cur_lv_hl, int) and cur_lv_hl >= 8:
+        allow_early = False
     shop = list((scan or {}).get("shop_units") or [])
     roster_set = set(roster_ids or ())
     star_set = set(three_star_ids or ())
@@ -4790,7 +4797,9 @@ def build_sona_and_smeech_plan(
                     phase_tip = f"{lv8_plan['tip']}{hold_note}"
                 show_ids = list(dict.fromkeys([*lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))[:9]
                 phase_roster = [_unit_tile(u, is_star=False) for u in show_ids]
-                phase_shop_ids = list(dict.fromkeys([*add_ids, *lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))
+                # Once in Smeech unlock phase, never highlight old low-cost Collab/early transition units as "(打工)";
+                # only highlight Smeech solver missing-trait additions (+ Annie/Mel/Swain via smeech_special_tags).
+                phase_shop_ids = list(dict.fromkeys(add_ids))
             elif template_95:
                 phase_headline = f"② {template_95['label']}（当前 {cnt}/9 非单人）"
                 phase_tip = template_95["tip"]
@@ -5193,22 +5202,37 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 smeech_manual_unlocked=smeech_manual_unlocked,
                 sona_track_override=sona_track_override,
             )
-            early_shop_ids = list(detail.get("early_shop_ids") or [])
+            in_smeech_or_later = bool(
+                (sona_plan and sona_plan.get("active_phase") in ("smeech", "lv9", "lv10"))
+                or (isinstance(scan.get("level"), int) and int(scan["level"]) >= 8)
+            )
+            effective_roster_ids = [u["id"] for u in units]
+            early_shop_ids = [] if in_smeech_or_later else list(detail.get("early_shop_ids") or [])
             extra_priority_ids = list(three_star_ids)
+            smeech_special_tags = dict((smeech_live or {}).get("shop_tags") or {})
             if sona_plan and sona_plan.get("phase_shop_ids"):
-                for uid in sona_plan["phase_shop_ids"]:
-                    if uid not in early_shop_ids:
-                        early_shop_ids.append(uid)
+                ph_now = sona_plan.get("active_phase")
+                if ph_now in ("lv9", "lv10"):
+                    for uid in sona_plan["phase_shop_ids"]:
+                        if uid and uid not in effective_roster_ids:
+                            effective_roster_ids.append(uid)
+                elif ph_now == "smeech":
+                    for uid in sona_plan["phase_shop_ids"]:
+                        if uid and uid not in smeech_special_tags:
+                            smeech_special_tags[uid] = ("smeech", "🔓 史密奇")
+                elif not in_smeech_or_later:
+                    for uid in sona_plan["phase_shop_ids"]:
+                        if uid not in early_shop_ids:
+                            early_shop_ids.append(uid)
             if smeech_live and smeech_live.get("show_on_card") and smeech_live.get("add_units"):
                 for uid in smeech_live["add_units"]:
-                    if uid not in early_shop_ids:
-                        early_shop_ids.append(uid)
+                    if uid and uid not in smeech_special_tags:
+                        smeech_special_tags[uid] = ("smeech", "🔓 史密奇")
             for uid in (smeech_highlight_units or ()):
-                if uid and uid not in early_shop_ids:
-                    early_shop_ids.append(uid)
-            smeech_special_tags = dict((smeech_live or {}).get("shop_tags") or {})
+                if uid and uid not in smeech_special_tags:
+                    smeech_special_tags[uid] = ("smeech", "🔓 史密奇")
             shop_slots = _shop_highlight_slots(
-                scan, [u["id"] for u in units], extra_priority_ids, catalog,
+                scan, effective_roster_ids, extra_priority_ids, catalog,
                 early_ids=early_shop_ids, special_tags=smeech_special_tags, prefs=cfg,
             )
             needed_in_shop = {s["id"] for s in shop_slots}

@@ -5,11 +5,12 @@ from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout,
     QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
-from .localized import QLabel, QLineEdit, QPushButton
+from .localized import QComboBox, QLabel, QLineEdit, QPushButton
 
 from ..board_directions import recommend_directions
 from ..comp_library import CompLibrary, core_gear, secondary_gear
-from ..custom_comps import CUSTOM_PROVIDER
+from ..custom_comps import CUSTOM_PROVIDER, encode_tde_share_code
+from ..data import METATFT_RANK_ORDER, METATFT_RANK_TIERS, metatft_rank_label, normalize_metatft_rank
 from ..hotkeys import CAPTURE_HOTKEY, QUICK_LOOKUP_HOTKEY
 from ..overlay_model import (
     _unlocked_unit_ids_from_scan,
@@ -104,6 +105,7 @@ class QtQuickLookupPanel(QWidget):
                  on_open_pool=None, on_new_custom_comp=None, on_edit_custom_comp=None,
                  on_clone_to_custom=None, on_delete_custom_comp=None,
                  on_goal_changed=None, initial_goal="placement",
+                 on_rank_changed=None, initial_rank="all",
                  on_before_action=None, parent=None):
         super().__init__(parent)
         self.request_update = request_update
@@ -132,6 +134,7 @@ class QtQuickLookupPanel(QWidget):
         self.on_clone_to_custom = on_clone_to_custom
         self.on_delete_custom_comp = on_delete_custom_comp
         self.on_goal_changed = on_goal_changed
+        self.on_rank_changed = on_rank_changed
         self.on_before_action = on_before_action
 
         self.catalog = None
@@ -168,6 +171,17 @@ class QtQuickLookupPanel(QWidget):
         self.goal_switch = SegmentedSwitch(GOALS, init_goal)
         self.goal_switch.changed.connect(self._handle_goal_changed)
         top_row.addWidget(self.goal_switch)
+
+        self.rank_combo = QComboBox()
+        self.rank_combo.setObjectName("MetaTftRankCombo")
+        self.rank_combo.setMinimumWidth(86)
+        self.rank_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.rank_combo.setToolTip("切换云顶之弈 MetaTFT 统计段位（全分段 / 翡翠+ / 钻石+ / 大师+ / 宗师+）")
+        for rk in METATFT_RANK_ORDER:
+            self.rank_combo.addItem(METATFT_RANK_TIERS[rk]["label"], rk)
+        self._set_rank_combo_value(initial_rank)
+        self.rank_combo.currentIndexChanged.connect(self._handle_rank_changed)
+        top_row.addWidget(self.rank_combo)
         top_row.addStretch(1)
 
         if self.on_toggle_auto_scan:
@@ -302,6 +316,32 @@ class QtQuickLookupPanel(QWidget):
         else:
             self.render_list()
 
+    def rank(self):
+        data = self.rank_combo.currentData() if hasattr(self, "rank_combo") else "all"
+        return normalize_metatft_rank(data)
+
+    def _set_rank_combo_value(self, rank_key):
+        norm = normalize_metatft_rank(rank_key)
+        self.rank_combo.blockSignals(True)
+        idx = self.rank_combo.findData(norm)
+        if idx >= 0:
+            self.rank_combo.setCurrentIndex(idx)
+        self.rank_combo.blockSignals(False)
+
+    def set_rank(self, rank_key):
+        self._set_rank_combo_value(rank_key)
+
+    def _handle_rank_changed(self, _index):
+        rk = self.rank()
+        if self.on_rank_changed:
+            self.on_rank_changed(rk)
+
+    def _update_rank_visibility(self):
+        is_jcc = bool(self.catalog and self.catalog.pack.get("client_mode") == "jcc")
+        active_source = self.library.source if self.library else self.source()
+        show_rank = bool(not is_jcc and active_source == "metatft")
+        self.rank_combo.setVisible(show_rank)
+
     def set_auto_scan_checked(self, checked):
         if self.auto_scan_toggle is not None:
             self.auto_scan_toggle.blockSignals(True)
@@ -352,6 +392,9 @@ class QtQuickLookupPanel(QWidget):
         else:
             self.source_switch.set_enabled_keys(())
         self.source_switch.set_value(self.library.source if self.library else "metatft", emit=False)
+        if catalog and not is_jcc and catalog.pack.get("metatft_rank"):
+            self._set_rank_combo_value(catalog.pack.get("metatft_rank"))
+        self._update_rank_visibility()
         if not same_season:
             self.owned_components.clear()
             self.board_scan = None
@@ -363,9 +406,14 @@ class QtQuickLookupPanel(QWidget):
         self.render_list(keep_selection=bool(same_season and previous == self.source()))
 
     def change_source(self, source):
+        if self.source_switch.value() != source:
+            self.source_switch.set_value(source, emit=False)
         if self.catalog and (not self.library or source != self.library.source):
             self.library = CompLibrary(self.catalog, source)
+            self._update_rank_visibility()
             self.render_list()
+        else:
+            self._update_rank_visibility()
 
     def _build_component_bar(self):
         _clear_layout(self.parts_layout)
@@ -614,13 +662,18 @@ class QtQuickLookupPanel(QWidget):
 
         if self.library:
             scope = self.library.scope
+            is_jcc = bool(self.catalog and self.catalog.pack.get("client_mode") == "jcc")
             mode = "个人自建站位与笔记" if custom else ("按专家评级" if academy else "平滑排序 · 显示原始统计")
             if use_board_rank:
                 mode = "当前盘面适配优先 · " + mode
             elif self.owned_components:
                 mode = "散件匹配优先 · " + mode
             age = "本地保存" if custom else ("快照待更新" if scope["stale"] else "本地快照")
-            self.count_label.setText(f"{len(self.visible_entries)} 套  ·  S{self.catalog.season}  {scope['patch']}  ·  {age}  ·  {mode}")
+            rank_seg = ""
+            if not custom and not academy and not is_jcc:
+                rlbl = scope.get("rank_label") or metatft_rank_label(self.rank())
+                rank_seg = f"  ·  {rlbl}"
+            self.count_label.setText(f"{len(self.visible_entries)} 套  ·  S{self.catalog.season}  {scope['patch']}{rank_seg}  ·  {age}  ·  {mode}")
         else:
             self.count_label.setText("请在「数据设置」中加载赛季数据")
 
@@ -849,6 +902,12 @@ class QtQuickLookupPanel(QWidget):
                     lambda _=False, c=ref: self.on_edit_custom_comp(c),
                     variant="gold",
                 ))
+            share_btn = _styled_btn("导出TDE码", None, variant="ghost")
+            share_btn.setToolTip("复制 TDE1 完整分享码（含 4×7 站位、装备、前期与笔记，群友粘贴即可无损导入）")
+            share_btn.clicked.connect(
+                lambda _=False, c=ref, nm=details["name"], b=share_btn: self._copy_tde_share_code(c, nm, b)
+            )
+            actions.addWidget(share_btn)
             if self.on_delete_custom_comp:
                 actions.addWidget(_styled_btn(
                     "删除",
@@ -1343,6 +1402,12 @@ class QtQuickLookupPanel(QWidget):
             QApplication.clipboard().setText(code)
         btn.setText("✓ 已复制阵容码")
         QTimer.singleShot(1500, lambda b=btn: b.setText("复制阵容码") if b and not b.isHidden() else None)
+
+    def _copy_tde_share_code(self, comp_ref, name, btn):
+        code = encode_tde_share_code(comp_ref, catalog=self.catalog)
+        QApplication.clipboard().setText(code)
+        btn.setText("✓ 已复制TDE码")
+        QTimer.singleShot(1500, lambda b=btn: b.setText("导出TDE码") if b and not b.isHidden() else None)
 
     def _open_detail(self, source, identifier):
         if self.on_before_action:

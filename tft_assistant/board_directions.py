@@ -60,6 +60,30 @@ def detect_held_emblems(scan, catalog) -> list[dict]:
 
 _NON_PREREQ_TRAIT_ITEMS = frozenset({"DA_Heavenscale19_DangerousItem"})
 
+# Strictly physical vs strictly magic finished offensive items (excluding hybrid/AS/mana items like
+# Guinsoo, Red Buff, Giant Slayer, Guardbreaker, Hand of Justice, Spear of Shojin).
+_STRICT_AD_FINISHED = frozenset({
+    "DA_InfinityEdge",
+    "DA_Deathblade",
+    "DA_LastWhisper",
+    "DA_KrakensFury",
+    "DA_RunaansHurricane",
+    "DA_EdgeOfNight",
+    "DA_SteraksGage",
+    "DA_Bloodthirster",
+    "DA_TitansResolve",
+})
+_STRICT_AP_FINISHED = frozenset({
+    "DA_JeweledGauntlet",
+    "DA_BlueBuff",
+    "DA_RabadonsDeathcap",
+    "DA_ArchangelsStaff",
+    "DA_NashorsTooth",
+    "DA_Morellonomicon",
+    "DA_VoidStaff",
+    "DA_AdaptiveHelm",
+})
+
 
 def _eligible(comp, special, augments, held):
     # A qualifying X guide can also be inferred for a MetaTFT cluster.
@@ -175,6 +199,22 @@ def _gear_fit(entry, comp, finished, parts, recipes, core_items=None, carry_item
     # Raw uncrafted components alone should never saturate gear fit to 100%.
     if finished.total() == 0:
         fit = min(fit, .62)
+    # Finished offensive item direction conflict dampening: penalize opposite-damage comps when
+    # the player already slammed strictly AD/AP carry items that this comp does not want.
+    matched_carry_cnt = sum(1 for item in matched if item in carry_items)
+    if matched_carry_cnt == 0 and norm_finished:
+        unmatched_ad = sum(
+            cnt for iid, cnt in norm_finished.items()
+            if iid in _STRICT_AD_FINISHED and iid not in wanted
+        )
+        unmatched_ap = sum(
+            cnt for iid, cnt in norm_finished.items()
+            if iid in _STRICT_AP_FINISHED and iid not in wanted
+        )
+        if carry_damage == "ap" and unmatched_ad >= 1:
+            fit *= .68 if unmatched_ad >= 2 else .84
+        elif carry_damage == "ad" and unmatched_ap >= 1:
+            fit *= .68 if unmatched_ap >= 2 else .84
     if not carry_craftable and all_parts.total() >= 2 and all_parts.total() + finished.total() >= 3:
         ad_parts = all_parts.get("DA_Component_BFSword", 0) + all_parts.get("DA_Component_RecurveBow", 0)
         ap_parts = all_parts.get("DA_Component_NeedlesslyLargeRod", 0) + all_parts.get("DA_Component_TearOfTheGoddess", 0)
@@ -403,6 +443,7 @@ class BoardScanStabilizer:
         #    - During prep, preserve last confirmed units when panel flickers empty or player switches to leaderboard,
         #      pruning any cached unit whose traits have vanished from the current left rail.
         cur_recap = list(out.get("recap_units") or [])
+        cur_recap_unconfirmed = int(scan.get("recap_unconfirmed") or 0)
         cur_stage_str = str(out.get("stage") or "").strip() or None
         raw_no_shop_hud = (
             scan.get("level") is None
@@ -417,7 +458,14 @@ class BoardScanStabilizer:
             and len(cur_recap_ids) >= 3
             and len(cur_recap_ids - set(self._match_recap_units)) >= 2
         )
-        if suspected_scout_recap:
+        # Mid-combat row-resort slide animation clips/shifts multiple recap rows at once,
+        # causing >=2 rows to fail portrait confidence. Treat such degraded frames as occluded
+        # so the board roster doesn't jitter between 8 units -> 2 units -> 8 units.
+        degraded_slide_recap = bool(
+            cur_recap_unconfirmed >= 2
+            and (len(self._match_recap_units) >= 3 or len(cur_recap) <= cur_recap_unconfirmed + 2)
+        )
+        if suspected_scout_recap or degraded_slide_recap:
             cur_recap = []
             out["recap_units"] = []
         if out.get("in_combat"):
@@ -429,6 +477,8 @@ class BoardScanStabilizer:
                 for u in (prev.get("recap_units") or []):
                     if isinstance(u, dict) and u.get("id") and u["id"] not in merged_recap:
                         merged_recap[u["id"]] = u
+            if not merged_recap and degraded_slide_recap and self._match_recap_units:
+                merged_recap = {uid: dict(u) for uid, u in self._match_recap_units.items()}
             if merged_recap:
                 out["recap_units"] = list(merged_recap.values())
         elif not cur_recap:
@@ -475,7 +525,7 @@ class BoardScanStabilizer:
         # on our own board (never let scout/carousel frames with no shop HUD pollute _match_recap_units!).
         # Replace stale previous-round units once a new stage reports >=3 live units so sold early-game
         # units never accumulate as phantom ghosts during Stage 4/5 pivots.
-        if cur_recap and not suspected_scout_recap:
+        if cur_recap and not suspected_scout_recap and not degraded_slide_recap:
             fresh_list = list(out.get("recap_units") or cur_recap)
             stage_changed = bool(cur_stage_str and self._match_recap_stage and cur_stage_str != self._match_recap_stage)
             if stage_changed and len(cur_recap) >= 3:
@@ -648,20 +698,20 @@ class DirectionStabilizer:
 
 def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
                          owned_augments=None, excluded_comps=None, allowed_comps=None):
-    """Score the full qualified pool with role-tiered weighting (Carry > Tank > Early Holder > Filler).
+    """Score the full qualified pool with stage-dynamic weighting (Items > Units > Traits early; Units > Items > Traits late).
 
     Match lists use catalog IDs except for traits, which use CompLibrary names.
-    Visible boards weight gear, traits and heroes at 35%, 25% and 40%, shifting to
-    50%, 25% and 25% with two or more components on sparse Stage 1–2 boards.
-    Hidden boards weight gear, traits and carry/tank shop at 58%, 38% and 4%.
-    Scores blend fit (85%) with the source's strength metric (15%).
+    Visible boards weight gear, heroes and traits at 54% / 36% / 10% in Stages 1–3,
+    shifting to 40% / 48% / 12% in Stage 4+ (deep 5+ verticals keep an independent bonus).
+    Hidden boards weight gear, traits and shop at 68% / 20% / 12% early and 58% / 28% / 14% late.
+    Scores blend resource fit (92%) with the source's strength metric (8%).
     """
     library = CompLibrary(catalog, source)
     goal = goal if goal in library.rankings else "win"
     entries = library.entries(goal, limit=None)
     # Academy snapshots may omit trait data for every guide. Keep one scale
     # across candidates from the same source, including partially mapped rows.
-    trait_weight = .25 if any(entry["traits"] for entry in entries) else 0
+    has_trait_data = any(entry["traits"] for entry in entries)
     strengths = {str(row["comp"]["id"]): row["strength"] for row in library.rankings[goal]}
     recipes = library.academy.get("recipes") or catalog.pack.get("recipes", {})
     parts = Counter(scan.get("inventory_components") or {})
@@ -883,10 +933,14 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
                 + 0.010 * sum(1 for u in shop_hits if u not in (carry, tank))
             )
             unit_fit = min(1.0, points / denom + shop_bonus)
-            fit = (.30 * item_fit + trait_weight * trait_fit + .45 * unit_fit) / (.75 + trait_weight)
+            if early_transition:
+                w_item, w_unit, w_trait = .54, .36, (.10 if has_trait_data else 0.0)
+            else:
+                w_item, w_unit, w_trait = .40, .48, (.12 if has_trait_data else 0.0)
+            fit = (w_item * item_fit + w_trait * trait_fit + w_unit * unit_fit) / (w_item + w_trait + w_unit)
             badge = f"{len(items)}成装·{len(shared)}羁绊·{len(matched) + len(matched_early)}英雄"
         else:
-            # Recap panel hidden: keep traits & gear balanced; give carry/tank shop hits meaningful weight
+            # Recap panel hidden: prioritize items over shallow filler traits; keep carry/tank shop hits meaningful
             shop_pts = (
                 (0.55 if carry and carry in shop else 0.0)
                 + (0.40 if tank and tank in shop else 0.0)
@@ -894,8 +948,11 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
                 + 0.14 * sum(1 for u in shop_hits if u not in (carry, tank))
             )
             shop_fit = min(1.0, shop_pts)
-            t_w = .46 if trait_weight else 0
-            fit = (.44 * item_fit + t_w * trait_fit + .10 * shop_fit) / (.54 + t_w)
+            if early_transition:
+                w_item, w_trait, w_shop = .68, (.20 if has_trait_data else 0.0), .12
+            else:
+                w_item, w_trait, w_shop = .58, (.28 if has_trait_data else 0.0), .14
+            fit = (w_item * item_fit + w_trait * trait_fit + w_shop * shop_fit) / (w_item + w_trait + w_shop)
             badge = f"{len(items)}成装·{len(shared)}羁绊" + (f"·商店{len(shop_hits)}" if shop_hits else "")
 
         # Anchor guards: never push a 0-card comp (especially a reroll comp) to the top purely from components.
@@ -923,13 +980,16 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
         # Dynamic owned-augment synergy (trait emblems, reroll pace, fast-8/9 econ, AD/AP bias)
         aug_synergy_reasons = []
         aug_synergy_pts = 0.0
+        has_fast_level_aug = False
         is_fast_comp = pace_lbl in ("速8", "速9") or level_lbl in ("fast 8", "fast 9")
         entry_trait_set = set(entry.get("traits") or ())
         for aid, af in aug_features.items():
-            if aid in req_augs or aid in rec_augs:
-                continue
             tags_a = af.get("tags") or set()
             pure_econ_a = ("econ" in tags_a) and not (tags_a & {"combat", "items", "trait"})
+            if (af.get("pace_bias") == "fast_level" or pure_econ_a) and aid not in req_augs:
+                has_fast_level_aug = True
+            if aid in req_augs or aid in rec_augs:
+                continue
             if af.get("is_trait_specific") and any(t in entry_trait_set for t in af.get("linked_traits") or ()):
                 aug_synergy_pts += 0.15
                 aug_synergy_reasons.append(f"已选强化「{af['name']}」契合羁绊")
@@ -937,7 +997,7 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
                 aug_synergy_pts += 0.10
                 aug_synergy_reasons.append(f"已选「{af['name']}」利好赌狗追三")
             elif (af.get("pace_bias") == "fast_level" or pure_econ_a) and is_fast_comp:
-                aug_synergy_pts += 0.08
+                aug_synergy_pts += 0.10
                 aug_synergy_reasons.append(f"已选「{af['name']}」利好运营上高费")
             elif af.get("damage_bias") in ("ad", "ap") and af.get("damage_bias") == carry_damage:
                 aug_synergy_pts += 0.06
@@ -1044,10 +1104,26 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
                 fit *= conf
             elif not board and finished.total() == 0:
                 fit *= 0.76
-        effective_fit = min(
-            1.0,
-            fit + vertical_bonus + sona_collab_bonus + aug_bonus + min(0.22, aug_synergy_pts) + emblem_bonus + art_bonus + reroll_star_bonus + worth_wait_bonus,
+        # Bidirectional pace penalty: fast-leveling / pure-econ augments de-prioritize reroll comps
+        # unless the player already hit a 2★+ core carry, Hero Augment, or Worth the Wait anchor.
+        fast_aug_reroll_penalty = 0.0
+        if has_fast_level_aug and (is_low_reroll or is_mid_reroll):
+            reroll_exempt = bool(
+                matched_req_augs
+                or worth_wait_bonus > 0
+                or (carry and unit_stars.get(carry, 0) >= 2)
+            )
+            if not reroll_exempt:
+                fast_aug_reroll_penalty = -0.10 if is_low_reroll else -0.05
+        raw_fit = max(
+            0.0,
+            min(
+                1.0,
+                fit + vertical_bonus + sona_collab_bonus + aug_bonus + min(0.22, aug_synergy_pts) + fast_aug_reroll_penalty + emblem_bonus + art_bonus + reroll_star_bonus + worth_wait_bonus,
+            ),
         )
+        # Blend 92% resource fit with 8% meta strength so equally fitting boards prefer stronger meta comps.
+        effective_fit = max(0.0, min(1.0, 0.92 * raw_fit + 0.08 * float(strength))) if raw_fit > 0.0 else 0.0
         # Never let a 0-card reroll comp float into Top 3 without seeing its core carry.
         if is_low_reroll and not carry_seen and matched_total == 0 and worth_wait_bonus <= 0:
             effective_fit = round(effective_fit * .80, 6)
@@ -1065,7 +1141,7 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             goal_tie = max(0.0, min(1.0, top4_rate))
         else:
             goal_tie = max(0.0, min(1.0, (8.0 - avg_placement) / 5.0)) if avg_placement < 9.0 else float(strength)
-        score = round(100.0 * effective_fit + 0.40 * goal_tie + 0.05 * float(strength), 4)
+        score = round(100.0 * effective_fit + 0.40 * goal_tie + 0.08 * float(strength), 4)
         reasons = []
         if sona_collab_reason:
             reasons.append(sona_collab_reason)

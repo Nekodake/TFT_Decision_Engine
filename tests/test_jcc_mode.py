@@ -1099,9 +1099,12 @@ class TestJccMode(unittest.TestCase):
         self.assertEqual(augment_rating(jcc_cat, "DA_NonExistent_Jcc_Augment", stage="2-1"), {})
 
         # 3) JCC augment comparison & overlay 3-choice card display concrete avg/top4/win/count stats
+        tower_meta = augment_rating(jcc_cat, "DA_TheTower", stage="2-1")
+        self.assertIsNotNone(tower_meta.get("avg"))
+        self.assertIsNotNone(tower_meta.get("win"))
         comp_res = compare_augments(jcc_cat, ["DA_CalledShot", "DA_TheTower", "DA_Flexible"], stage="2-1")
         r_tower = next(r for r in comp_res["ranked"] if r["id"] == "DA_TheTower")
-        self.assertIn("均名 3.89", r_tower["reasons"][0])
+        self.assertIn(f"均名 {tower_meta['avg']:.2f}", r_tower["reasons"][0])
         self.assertIn("前四", r_tower["reasons"][0])
         self.assertIn("吃鸡", r_tower["reasons"][0])
 
@@ -1110,8 +1113,8 @@ class TestJccMode(unittest.TestCase):
             jcc_cat,
         )
         card_tower = next(it for it in pl["items"] if it["id"] == "DA_TheTower")
-        self.assertIn("均3.89", card_tower["tags"])
-        self.assertIn("鸡20.0%", card_tower["tags"])
+        self.assertIn(f"均{tower_meta['avg']:.2f}", card_tower["tags"])
+        self.assertIn(f"鸡{tower_meta['win'] * 100:.1f}%", card_tower["tags"])
 
     def test_smeech_page2_traits_plus1_plus2_core_tags_and_recap_snapshot_preservation(self):
         from tft_assistant.overlay_model import build_overlay_payload

@@ -4,14 +4,15 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout,
+    QApplication, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
     QScrollArea, QTextEdit, QVBoxLayout, QWidget,
 )
 from .localized import QComboBox, QDialog, QLabel, QLineEdit, QPushButton
 
 from ..comp_library import CompLibrary
 from ..custom_comps import (
-    PACE_CHOICES, clone_from_existing_comp, normalize_custom_comp,
+    PACE_CHOICES, clone_from_existing_comp, encode_tde_share_code,
+    import_comp_from_code, normalize_custom_comp,
 )
 from ..data import normalized
 from ..i18n import ui_text
@@ -378,10 +379,10 @@ class QtCustomCompEditorDialog(QDialog):
         root.setContentsMargins(16, 12, 16, 12)
         root.setSpacing(10)
 
-        # Header Bar: Title + Clone Template + Team Code + Clear
+        # Header Bar: Title + Clone Template + Import/Export Codes + Clear
         top = QHBoxLayout()
-        top.setSpacing(8)
-        title = QLabel("自定义阵容编辑器（站位 · 配装 · 运营笔记）")
+        top.setSpacing(6)
+        title = QLabel("自定义阵容编辑器")
         title.setFont(qfont(13, True))
         title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         top.addWidget(title)
@@ -391,20 +392,33 @@ class QtCustomCompEditorDialog(QDialog):
         tpl_lbl.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
         top.addWidget(tpl_lbl)
         self.template_combo = QComboBox()
-        self.template_combo.setFixedWidth(230)
+        self.template_combo.setFixedWidth(195)
         self._populate_templates()
         top.addWidget(self.template_combo)
-        load_tpl_btn = QPushButton("载入模板")
-        load_tpl_btn.setProperty("variant", "gold")
+        load_tpl_btn = QPushButton("载入")
+        load_tpl_btn.setProperty("variant", "ghost")
         load_tpl_btn.clicked.connect(self._load_selected_template)
         top.addWidget(load_tpl_btn)
 
-        self.copy_code_btn = QPushButton("复制阵容码")
+        self.import_code_btn = QPushButton("导入阵容码")
+        self.import_code_btn.setProperty("variant", "gold")
+        self.import_code_btn.setToolTip("粘贴云顶官方阵容码 (02...TFTSet19) 或 TDE 完整分享码 (TDE1:...) 直接导入")
+        self.import_code_btn.clicked.connect(self._open_import_code_dialog)
+        top.addWidget(self.import_code_btn)
+
+        self.share_code_btn = QPushButton("导出TDE码")
+        self.share_code_btn.setProperty("variant", "ghost")
+        self.share_code_btn.setToolTip("生成 TDE1 完整分享码（含 4×7 站位、装备、前期过渡与笔记，发给群友一键无损导入）")
+        self.share_code_btn.clicked.connect(self._copy_tde_share_code)
+        top.addWidget(self.share_code_btn)
+
+        self.copy_code_btn = QPushButton("复制游戏码")
         self.copy_code_btn.setProperty("variant", "ghost")
+        self.copy_code_btn.setToolTip("生成云顶小队规划器阵容码（02...TFTSet19，游戏内 Ctrl+V 导入）")
         self.copy_code_btn.clicked.connect(self._copy_team_code)
         top.addWidget(self.copy_code_btn)
 
-        clear_btn = QPushButton("清空棋盘")
+        clear_btn = QPushButton("清空")
         clear_btn.setProperty("variant", "ghost")
         clear_btn.clicked.connect(self._clear_board)
         top.addWidget(clear_btn)
@@ -730,6 +744,51 @@ class QtCustomCompEditorDialog(QDialog):
         else:
             QApplication.clipboard().setText(code)
         self.status_label.setText(f"已复制「{name}」小队规划器阵容码（游戏内 Ctrl+V 导入）。")
+        self.status_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px; font-weight: 600;")
+
+    def _copy_tde_share_code(self):
+        self._sync_active_board_storage()
+        if not self._final_cells or not self.catalog:
+            self.status_label.setText("请先在棋盘上放置至少 1 名棋子再导出 TDE 分享码。")
+            self.status_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11.5px; font-weight: 600;")
+            return
+        payload = self.build_payload()
+        code = encode_tde_share_code(payload, catalog=self.catalog)
+        QApplication.clipboard().setText(code)
+        self.status_label.setText(
+            f"已复制「{payload['name']}」TDE 完整分享码（含 4×7 站位/装备/前期/笔记，群友粘贴即可无损导入）。"
+        )
+        self.status_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px; font-weight: 600;")
+
+    def apply_imported_code(self, code_text: str, *, auto_fill_items: bool = True) -> dict:
+        """Decode a Riot TFT team code or TDE1 share code and populate the editor fields & hex board."""
+        res = import_comp_from_code(code_text, self.catalog, auto_fill_items=auto_fill_items)
+        if not res.get("ok"):
+            return res
+        draft = res["comp"]
+        if res.get("kind") == "tde_share" or not self.name_input.text().strip():
+            self.name_input.setText(draft["name"])
+        if draft.get("pace_badge") in PACE_CHOICES:
+            self.pace_combo.setCurrentText(draft["pace_badge"])
+        if res.get("kind") != "tft_planner":
+            self.tempo_input.setText(draft.get("tempo_note") or "")
+            self.notes_edit.setPlainText(draft.get("notes") or "")
+        self._final_cells = list(draft.get("position_units") or [])
+        self._early_cells = self._hydrate_early_cells(draft.get("early_units") or [])
+        self.early_unit_ids = [u["id"] for u in self._early_cells if u.get("id")]
+        self._board_mode = "final"
+        self.board_mode_switch.set_value("final", emit=False)
+        self.board_mode_hint.setText("留空前期站位时，系统会自动按最终阵推演 4/6 人口过渡阵")
+        self.board.set_cells(self._final_cells)
+        self._render_picker()
+        self.status_label.setText(res.get("summary") or f"已导入阵容「{draft['name']}」。")
+        self.status_label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11.5px; font-weight: 600;")
+        return res
+
+    def _open_import_code_dialog(self):
+        dlg = QtImportCompCodeDialog(self.catalog, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.imported_code_text is not None:
+            self.apply_imported_code(dlg.imported_code_text, auto_fill_items=dlg.auto_fill_items)
 
     def _on_board_changed(self):
         self._sync_active_board_storage()
@@ -767,7 +826,7 @@ class QtCustomCompEditorDialog(QDialog):
         except Exception:
             pass
         if self._picker_tab == "champions":
-            self._render_picker()
+            self._render_picker(preserve_scroll=True)
 
     def _refresh_inspector(self, idx: int):
         _clear_layout(self.insp_portrait_box)
@@ -877,7 +936,7 @@ class QtCustomCompEditorDialog(QDialog):
             self._early_cells = self._hydrate_early_cells(self._early_cells + [{"id": uid, "stars": 1, "items": []}])
         if self._board_mode == "early":
             self.board.set_cells(self._early_cells)
-        self._render_picker()
+        self._render_picker(preserve_scroll=True)
         self._on_board_changed()
 
     def _on_picker_tab_changed(self, tab: str):
@@ -924,7 +983,20 @@ class QtCustomCompEditorDialog(QDialog):
         self._rebuild_subfilters()
         self._render_picker()
 
-    def _render_picker(self):
+    def _swap_picker_host(self, host: QWidget, *, preserve_scroll: bool = False):
+        """Detach the previous QScrollArea host and defer deletion via deleteLater() so clicking a card
+        never frees the GlassCard C++ object synchronously inside its own mouseReleaseEvent."""
+        vbar = self.picker_scroll.verticalScrollBar()
+        prev_scroll = vbar.value() if preserve_scroll else 0
+        old_host = self.picker_scroll.takeWidget()
+        self.picker_scroll.setWidget(host)
+        if old_host is not None and old_host is not host:
+            old_host.hide()
+            old_host.setParent(None)
+            old_host.deleteLater()
+        vbar.setValue(min(prev_scroll, vbar.maximum()) if preserve_scroll else 0)
+
+    def _render_picker(self, *, preserve_scroll: bool = False):
         # Rebuild a clean host widget and attach it to QScrollArea AFTER populating all rows,
         # so QScrollArea computes the exact scrollable height instead of squeezing rows into the viewport.
         host = QWidget()
@@ -942,7 +1014,7 @@ class QtCustomCompEditorDialog(QDialog):
         self.picker_host = host
         self.picker_grid = grid
         if not self.catalog:
-            self.picker_scroll.setWidget(host)
+            self._swap_picker_host(host, preserve_scroll=preserve_scroll)
             return
         query = normalized(self.picker_search.text())
 
@@ -997,8 +1069,7 @@ class QtCustomCompEditorDialog(QDialog):
                 grid.addWidget(card, r, c)
             num_rows = max(1, (len(rows) + cols - 1) // cols)
             host.setMinimumHeight(num_rows * 74 + 12)
-            self.picker_scroll.setWidget(host)
-            self.picker_scroll.verticalScrollBar().setValue(0)
+            self._swap_picker_host(host, preserve_scroll=preserve_scroll)
             return
 
         # Equipment picker
@@ -1048,8 +1119,7 @@ class QtCustomCompEditorDialog(QDialog):
             grid.addWidget(card, r, c)
         num_rows = max(1, (len(items) + cols - 1) // cols)
         host.setMinimumHeight(num_rows * 46 + 12)
-        self.picker_scroll.setWidget(host)
-        self.picker_scroll.verticalScrollBar().setValue(0)
+        self._swap_picker_host(host, preserve_scroll=preserve_scroll)
 
     def build_payload(self) -> dict:
         self._sync_active_board_storage()
@@ -1078,4 +1148,105 @@ class QtCustomCompEditorDialog(QDialog):
     def _delete_current(self):
         if self._editing_id and self.on_delete:
             self.on_delete(self._editing_id)
+        self.accept()
+
+
+class QtImportCompCodeDialog(QDialog):
+    """Compact modal dialog to paste & validate a Riot TFT team code or TDE1 full share code."""
+
+    def __init__(self, catalog, *, parent=None):
+        super().__init__(parent)
+        self.catalog = catalog
+        self.imported_code_text: str | None = None
+        self.auto_fill_items: bool = True
+
+        self.setWindowTitle("导入阵容码 · TDE")
+        self.resize(540, 320)
+        self.setMinimumSize(460, 270)
+        self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
+        apply_dark_titlebar(self)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        hdr = QLabel("粘贴阵容码直接生成自定义阵容")
+        hdr.setFont(qfont(12, True))
+        hdr.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        lay.addWidget(hdr)
+
+        desc = QLabel(
+            "• 云顶官方阵容码（02...TFTSet19）：纯本地解码英雄并按前/后排自动摆盘\n"
+            "• TDE 完整分享码（TDE1:...）：100% 无损导入站位、装备、前期过渡与笔记（云/铲通用）"
+        )
+        desc.setWordWrap(True)
+        desc.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11px;")
+        lay.addWidget(desc)
+
+        self.code_edit = QTextEdit()
+        self.code_edit.setPlaceholderText("在此粘贴 02...TFTSet19 或 TDE1:... 阵容码…")
+        self.code_edit.setMinimumHeight(96)
+        self.code_edit.setStyleSheet(
+            f"QTextEdit {{ background: rgba(255,255,255,0.05); border: 1px solid rgba(229,197,122,0.28); "
+            f"border-radius: 8px; padding: 8px; color: {FG_HEX}; font-size: 11.5px; }}"
+        )
+        lay.addWidget(self.code_edit, 1)
+
+        # Auto-prefill when clipboard already holds a valid TDE1 or TFTSet code
+        try:
+            clip = (QApplication.clipboard().text() or "").strip()
+            if clip and ("TDE1:" in clip or ("02" in clip and "TFTSet" in clip)):
+                self.code_edit.setPlainText(clip)
+        except Exception:
+            pass
+
+        self.auto_items_chk = QCheckBox("导入云顶官方阵容码时，自动为核心棋子预填热门三神装")
+        self.auto_items_chk.setChecked(True)
+        self.auto_items_chk.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11px;")
+        lay.addWidget(self.auto_items_chk)
+
+        self.err_label = QLabel("")
+        self.err_label.setWordWrap(True)
+        self.err_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px; font-weight: 600;")
+        self.err_label.hide()
+        lay.addWidget(self.err_label)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        paste_btn = QPushButton("从剪贴板粘贴")
+        paste_btn.setProperty("variant", "ghost")
+        paste_btn.clicked.connect(self._paste_clipboard)
+        btns.addWidget(paste_btn)
+        btns.addStretch(1)
+        cancel_btn = QPushButton("取消")
+        cancel_btn.setProperty("variant", "ghost")
+        cancel_btn.clicked.connect(self.reject)
+        btns.addWidget(cancel_btn)
+        ok_btn = QPushButton("确认导入")
+        ok_btn.setProperty("variant", "primary")
+        ok_btn.clicked.connect(self._confirm)
+        btns.addWidget(ok_btn)
+        lay.addLayout(btns)
+
+        self.code_edit.setFocus()
+
+    def _paste_clipboard(self):
+        try:
+            txt = (QApplication.clipboard().text() or "").strip()
+            if txt:
+                self.code_edit.setPlainText(txt)
+                self.err_label.hide()
+        except Exception:
+            pass
+
+    def _confirm(self):
+        txt = self.code_edit.toPlainText().strip()
+        auto_items = self.auto_items_chk.isChecked()
+        probe = import_comp_from_code(txt, self.catalog, auto_fill_items=auto_items)
+        if not probe.get("ok"):
+            self.err_label.setText(probe.get("error") or "无法解析该阵容码。")
+            self.err_label.show()
+            return
+        self.imported_code_text = txt
+        self.auto_fill_items = auto_items
         self.accept()

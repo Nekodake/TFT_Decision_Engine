@@ -184,11 +184,11 @@ def _jcc_portrait_rows(image):
     boxes = []
     for i in range(8):
         y0 = round((0.207 + i * 0.0508) * height)
-        # Keep the 8 visible rows (even when row 8 is slightly clipped by the bottom 3-button bar),
-        # while never letting the 3-button bar itself be treated as a champion row.
+        # Keep the 8 visible rows (even when row 8 is clipped at the bottom by the 3-button bar),
+        # while never letting the 3-button bar itself leak into the portrait crop.
         if y0 + int(size * 0.65) > btn_bar_top or y0 + size >= height:
             break
-        vis_h = min(size, max(12, btn_bar_top - y0))
+        vis_h = min(size, max(12, btn_bar_top - 2 - y0))
         bar_y0 = y0 + int(size * 0.45)
         bar_y1 = min(btn_bar_top - 1, y0 + int(size * 0.95))
         if bar_y1 <= bar_y0 + 2:
@@ -212,7 +212,7 @@ def _jcc_portrait_rows(image):
         slot_patch = img_rgb[y0:y0 + vis_h, x0:min(width, x0 + size)]
         has_icon = bool(slot_patch.size and float(slot_patch.std()) >= 24.0 and float(slot_patch.max()) >= 110)
         if has_bar and has_icon:
-            boxes.append([x0, y0, size, size])
+            boxes.append([x0, y0, size, vis_h])
     if not boxes:
         return [], "没有发现输出统计头像；请展开我方输出统计"
     return boxes, None
@@ -350,8 +350,11 @@ class RecapRecognizer:
         for entry, resized in zip(self.templates, resized_all):
             self.pyramid.setdefault((entry["id"], 30), resized)
         if self.templates:
+            self._resized_templates = np.stack(resized_all).astype(np.float32)
             self._full, tiles = _portrait_features(resized_all)
             self._tiles = np.ascontiguousarray(tiles.transpose(1, 0, 2))
+        else:
+            self._resized_templates = None
 
     def _load(self, identifier, name, kind, path):
         try:
@@ -361,17 +364,74 @@ class RecapRecognizer:
         except (OSError, ValueError):
             pass
 
+    def _match_clipped_top(self, image, box):
+        """Match a bottom-clipped JCC portrait (e.g. row 8 truncated by the bottom 3-button bar)
+        strictly against the aligned top visible rows of every 30x30 reference portrait template."""
+        x, y, width, height = box
+        if width < 10 or height < 10 or self._resized_templates is None:
+            return None
+        vis_rows = max(14, min(29, round(30.0 * height / float(width))))
+        patch = np.asarray(image.crop((x, y, x + width, y + height)).convert("RGB"))
+        step = max(1, round(width / 30))
+        variants = [
+            (0, 0, width),
+            (0, 0, round(width * 0.94)),
+            (0, 0, round(width * 0.88)),
+            (-step, 0, round(width * 0.92)),
+            (step, 0, round(width * 0.92)),
+            (0, step, round(width * 0.92)),
+        ]
+        crops = []
+        for dx, dy, cw in dict.fromkeys(variants):
+            ch = max(8, round(cw * height / float(width)))
+            left = (width - cw) // 2 + dx
+            top = dy
+            if cw >= 8 and 0 <= left <= width - cw and 0 <= top <= height - ch:
+                crops.append(cv2.resize(patch[top:top + ch, left:left + cw], (30, vis_rows), interpolation=cv2.INTER_AREA))
+        if not crops:
+            return None
+
+        def _top_feats(arr_list):
+            px = np.stack(arr_list).astype(np.float32)
+            # Full visible top strip (per-channel centered unit vector)
+            full_px = np.ascontiguousarray(px.transpose(0, 3, 1, 2))
+            full_px -= full_px.mean(axis=(2, 3), keepdims=True)
+            full_v = full_px.reshape(len(px), -1)
+            full_v /= np.maximum(np.linalg.norm(full_v, axis=-1, keepdims=True), 1e-5)
+            # 2x3 = 6 independent tiles covering the top 20 (or vis_rows//2 * 2) rows
+            th = max(6, (vis_rows // 2))
+            t_px = px[:, :th * 2, :, :].reshape(len(px), 2, th, 3, 10, 3).transpose(0, 1, 3, 2, 4, 5).reshape(len(px), 6, -1)
+            t_px -= t_px.mean(axis=-1, keepdims=True)
+            t_px /= np.maximum(np.linalg.norm(t_px, axis=-1, keepdims=True), 1e-5)
+            return full_v, t_px
+
+        c_full, c_tiles = _top_feats(crops)
+        t_full, t_tiles = _top_feats(list(self._resized_templates[:, :vis_rows, :, :]))
+        t_tiles_t = np.ascontiguousarray(t_tiles.transpose(1, 0, 2))
+        scores = np.einsum("cf,tf->ct", c_full, t_full).clip(-1, 1)
+        local = np.einsum("ckf,ktf->ctk", c_tiles, t_tiles_t).clip(-1, 1)
+        # Drop 2 weakest tiles out of 6 (handles star badge overlay at the top edge)
+        robust = np.sort(local, axis=-1)[:, :, 2:].mean(axis=-1)
+        return scores, robust
+
     def match(self, image, box, *, client_mode=None):
         mode = self.client_mode if client_mode is None else str(client_mode).strip().lower()
-        crops = _portrait_crops(image, box, client_mode=mode)
-        if not self.templates or not crops:
+        if not self.templates:
             return {"bbox": box, "status": "unconfirmed", "reason": "当前赛季头像缓存未就绪"}
-        full, tiles = _portrait_features(crops)
-        # Small batches: einsum avoids starting a BLAS thread pool per row.
-        scores = np.einsum("cf,tf->ct", full, self._full).clip(-1, 1)
-        local = np.einsum("ckf,ktf->ctk", tiles, self._tiles).clip(-1, 1)
-        # A cursor can obscure a corner. Require agreement in six of nine tiles.
-        robust = np.sort(local, axis=-1)[:, :, 3:].mean(axis=-1)
+        clipped = (mode == "jcc" and len(box) == 4 and box[3] < box[2] - 2)
+        clipped_res = self._match_clipped_top(image, box) if clipped else None
+        if clipped_res is not None:
+            scores, robust = clipped_res
+        else:
+            crops = _portrait_crops(image, box, client_mode=mode)
+            if not crops:
+                return {"bbox": box, "status": "unconfirmed", "reason": "当前赛季头像缓存未就绪"}
+            full, tiles = _portrait_features(crops)
+            # Small batches: einsum avoids starting a BLAS thread pool per row.
+            scores = np.einsum("cf,tf->ct", full, self._full).clip(-1, 1)
+            local = np.einsum("ckf,ktf->ctk", tiles, self._tiles).clip(-1, 1)
+            # A cursor can obscure a corner. Require agreement in six of nine tiles.
+            robust = np.sort(local, axis=-1)[:, :, 3:].mean(axis=-1)
         combined = .65 * scores + .35 * robust
         # Rank distinct champion identities (aggregating multi-templates of the same id so alternate art
         # never competes against the same champion's primary portrait and shrinks margin!).

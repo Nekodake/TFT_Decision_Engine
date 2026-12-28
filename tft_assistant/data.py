@@ -37,6 +37,146 @@ SOURCES = {
     "tiers": "https://api-hc.metatft.com/tft-stat-api/augments_tiers",
 }
 
+METATFT_RANK_ORDER: tuple[str, ...] = ("all", "emerald", "diamond", "master", "gm")
+METATFT_RANK_TIERS: dict[str, dict] = {
+    "all": {
+        "label": "全分段",
+        "api_rank": None,
+        "min_samples": 1000,
+        "prior_samples": 1000,
+    },
+    "emerald": {
+        "label": "翡翠+",
+        "api_rank": "EMERALD,DIAMOND,MASTER,GRANDMASTER,CHALLENGER",
+        "min_samples": 500,
+        "prior_samples": 600,
+    },
+    "diamond": {
+        "label": "钻石+",
+        "api_rank": "DIAMOND,MASTER,GRANDMASTER,CHALLENGER",
+        "min_samples": 200,
+        "prior_samples": 300,
+    },
+    "master": {
+        "label": "大师+",
+        "api_rank": "MASTER,GRANDMASTER,CHALLENGER",
+        "min_samples": 80,
+        "prior_samples": 150,
+    },
+    "gm": {
+        "label": "宗师+",
+        "api_rank": "GRANDMASTER,CHALLENGER",
+        "min_samples": 30,
+        "prior_samples": 80,
+    },
+}
+
+
+def normalize_metatft_rank(rank_key: str | None) -> str:
+    key = str(rank_key or "all").strip().lower()
+    return key if key in METATFT_RANK_TIERS else "all"
+
+
+def metatft_rank_label(rank_key: str | None) -> str:
+    return str(METATFT_RANK_TIERS[normalize_metatft_rank(rank_key)]["label"])
+
+
+def metatft_stats_url(rank_key: str | None) -> str:
+    norm = normalize_metatft_rank(rank_key)
+    api_rank = METATFT_RANK_TIERS[norm].get("api_rank")
+    if not api_rank:
+        return SOURCES["stats"]
+    return f"{SOURCES['stats']}?queue=1100&rank={api_rank}"
+
+
+def fetch_metatft_rank_stats(
+    ranks: tuple[str, ...] = ("emerald", "diamond", "master", "gm"),
+    *,
+    expected_cluster_id=None,
+    expected_set: str | None = None,
+    expected_queue=None,
+) -> dict[str, dict]:
+    """Concurrently fetch rank-filtered MetaTFT comps_stats payloads, degrading gracefully per rank."""
+    target_ranks = [r for r in ranks if r in METATFT_RANK_TIERS and r != "all"]
+    if not target_ranks:
+        return {}
+    out: dict[str, dict] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(target_ranks))) as executor:
+        futs = {
+            executor.submit(copy_context().run, get_json, metatft_stats_url(rk)): rk
+            for rk in target_ranks
+        }
+        for fut in concurrent.futures.as_completed(futs):
+            rk = futs[fut]
+            try:
+                payload = fut.result()
+            except Exception as error:
+                debug.record("data.rank_stats_failed", rank=rk, error=str(error))
+                continue
+            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                continue
+            if expected_set and payload.get("tft_set") != expected_set:
+                continue
+            if expected_queue is not None and payload.get("queue_id") != expected_queue:
+                continue
+            if expected_cluster_id is not None and str(payload.get("cluster_id")) != str(expected_cluster_id):
+                continue
+            out[rk] = payload
+    return out
+
+
+def apply_metatft_rank(base_catalog: "Catalog", rank_key: str | None) -> "Catalog":
+    """Return a Catalog view using rank-filtered MetaTFT comps_stats when available (non-destructive)."""
+    if base_catalog is None or base_catalog.pack.get("client_mode") == "jcc":
+        return base_catalog
+    norm = normalize_metatft_rank(rank_key)
+    tier_cfg = METATFT_RANK_TIERS[norm]
+    raw = base_catalog.pack.get("raw") or {}
+    if norm == "all":
+        if base_catalog.pack.get("metatft_rank", "all") == "all":
+            return base_catalog
+        pack = deepcopy(base_catalog.pack)
+        pack["metatft_rank"] = "all"
+        pack.pop("metatft_rank_fallback", None)
+        meta = dict(pack.get("statistics_metadata") or {})
+        meta["rank_key"] = "all"
+        meta["rank_filter"] = tier_cfg["label"]
+        meta["min_samples"] = tier_cfg["min_samples"]
+        meta["prior_samples"] = tier_cfg["prior_samples"]
+        pack["statistics_metadata"] = meta
+        return Catalog(pack)
+
+    stats_by_rank = raw.get("stats_by_rank") if isinstance(raw.get("stats_by_rank"), dict) else {}
+    rank_stats = stats_by_rank.get(norm)
+    base_cluster = ((raw.get("comps") or {}).get("cluster_id"))
+    valid_rank = (
+        isinstance(rank_stats, dict)
+        and isinstance(rank_stats.get("results"), list)
+        and len(rank_stats["results"]) > 1
+        and (base_cluster is None or rank_stats.get("cluster_id") is None or str(rank_stats.get("cluster_id")) == str(base_cluster))
+    )
+    if not valid_rank:
+        pack = deepcopy(base_catalog.pack)
+        pack["_rank_overlay"] = True
+        pack["metatft_rank"] = norm
+        pack["metatft_rank_fallback"] = True
+        meta = dict(pack.get("statistics_metadata") or {})
+        meta["rank_key"] = "all"
+        meta["rank_filter"] = f"{tier_cfg['label']}（未缓存，暂显全分段）"
+        pack["statistics_metadata"] = meta
+        return Catalog(pack)
+
+    pack = deepcopy(base_catalog.pack)
+    pack["_rank_overlay"] = True
+    pack["metatft_rank"] = norm
+    pack.pop("metatft_rank_fallback", None)
+    pack.setdefault("raw", {})["stats"] = deepcopy(rank_stats)
+    pack["statistics_metadata"] = statistics_metadata(rank_stats, rank_key=norm)
+    min_s = int(tier_cfg["min_samples"])
+    prior_s = int(tier_cfg["prior_samples"])
+    pack["comps"] = normalize_comps(Catalog(pack), min_samples=min_s, prior_samples=prior_s)
+    return Catalog(pack)
+
 
 def rankings_mirror_urls(season: int) -> tuple[str, ...]:
     """Return China-accessible multi-CDN mirror URLs for daily gzipped rankings snapshots."""
@@ -370,8 +510,22 @@ class DataStore:
                     raise next(iter(errors.values()))
                 self._validate_statistics(catalog, refreshed)
                 pack.setdefault("raw", {}).update(refreshed)
+                rank_stats = fetch_metatft_rank_stats(
+                    expected_cluster_id=refreshed["stats"].get("cluster_id"),
+                    expected_set=refreshed["stats"].get("tft_set"),
+                    expected_queue=refreshed["stats"].get("queue_id"),
+                )
+                if rank_stats:
+                    pack["raw"]["stats_by_rank"] = rank_stats
+                elif isinstance(pack["raw"].get("stats_by_rank"), dict):
+                    # Discard stale rank stats if cluster_id rolled over.
+                    cur_cid = str(refreshed["stats"].get("cluster_id"))
+                    pack["raw"]["stats_by_rank"] = {
+                        rk: rv for rk, rv in pack["raw"]["stats_by_rank"].items()
+                        if isinstance(rv, dict) and str(rv.get("cluster_id")) == cur_cid
+                    }
                 pack.setdefault("sources", {}).update({key: SOURCES[key] for key in keys})
-                pack["statistics_metadata"] = statistics_metadata(refreshed["stats"])
+                pack["statistics_metadata"] = statistics_metadata(refreshed["stats"], rank_key="all")
                 pack["comps"] = normalize_comps(Catalog(pack))
                 if len(pack["comps"]) < 3:
                     raise ValueError("有效阵容统计不足")
@@ -455,6 +609,14 @@ class DataStore:
         if "comps" in raw and "stats" in raw and str(raw["comps"].get("cluster_id")) != str(raw["stats"].get("cluster_id")):
             errors["stats"] = "阵容定义与统计分组版本不一致"
             raw.pop("stats")
+        if "comps" in raw and "stats" in raw:
+            rank_stats = fetch_metatft_rank_stats(
+                expected_cluster_id=raw["stats"].get("cluster_id"),
+                expected_set=raw["stats"].get("tft_set"),
+                expected_queue=raw["stats"].get("queue_id"),
+            )
+            if rank_stats:
+                raw["stats_by_rank"] = rank_stats
         entities = {key: raw[key]["data"] for key in ("champions", "items", "augments", "traits")}
         if not all(entities.values()):
             raise ValueError("官方实体数据为空，取消更新")
@@ -531,15 +693,21 @@ class DataStore:
         return self._publish(pack)
 
 
-def statistics_metadata(stats):
+def statistics_metadata(stats, *, rank_key: str = "all"):
+    norm = normalize_metatft_rank(rank_key)
+    tier_cfg = METATFT_RANK_TIERS[norm]
     return {"provider": "MetaTFT", "cluster_id": stats.get("cluster_id"),
             "queue_id": stats.get("queue_id"), "tft_set": stats.get("tft_set"),
             "updated_at": datetime.fromtimestamp(stats["updated"] / 1000, timezone.utc).isoformat(timespec="seconds")
             if type(stats.get("updated")) in (int, float) else None,
-            "rank_filter": "unverified", "region_filter": "unverified"}
+            "rank_key": norm,
+            "rank_filter": tier_cfg["label"],
+            "min_samples": tier_cfg["min_samples"],
+            "prior_samples": tier_cfg["prior_samples"],
+            "region_filter": "unverified"}
 
 
-def normalize_comps(catalog):
+def normalize_comps(catalog, *, min_samples: int | None = None, prior_samples: int | None = None):
     raw = catalog.pack["raw"]
     details = raw["comps"]["results"]["data"]["cluster_details"]
     stats = {str(row["cluster"]): row for row in raw["stats"]["results"] if row.get("cluster")}
@@ -558,8 +726,13 @@ def normalize_comps(catalog):
             if unit:
                 builds.append({"unit": unit, "items": [item for item in items if item], "count": build.get("count", 0)})
         labels = [catalog.resolve(entry.get("name", ""), "traits" if entry.get("type") == "trait" else "champions") for entry in detail.get("name", [])]
-        comps.append({"id": str(key), "name": " · ".join(catalog.name(label) for label in labels if label) or " / ".join(catalog.name(u) for u in units[:2]),
-                      "units": units, "builds": builds, "count": count,
-                      "avg": sum((i + 1) * n for i, n in enumerate(places)) / count,
-                      "top4": sum(places[:4]) / count, "win": places[0] / count})
+        row = {"id": str(key), "name": " · ".join(catalog.name(label) for label in labels if label) or " / ".join(catalog.name(u) for u in units[:2]),
+               "units": units, "builds": builds, "count": count,
+               "avg": sum((i + 1) * n for i, n in enumerate(places)) / count,
+               "top4": sum(places[:4]) / count, "win": places[0] / count}
+        if type(min_samples) is int and min_samples > 0:
+            row["min_samples"] = min_samples
+        if type(prior_samples) is int and prior_samples > 0:
+            row["prior_samples"] = prior_samples
+        comps.append(row)
     return comps

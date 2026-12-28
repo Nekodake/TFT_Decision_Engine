@@ -198,7 +198,21 @@ def load_local_jcc_snapshot(season: int = 19, *, data_dir: Path | None = None) -
     if not cands:
         return None
     cands.sort(key=lambda c: str(c.get("fetched_at") or ""), reverse=True)
-    return cands[0]
+    chosen = deepcopy(cands[0])
+    # Never let a transient datatft.com hiccup wipe out the DataTFT guides tab:
+    # if the newest snapshot lacks guides, inherit them from the bundled/older snapshot.
+    if not (isinstance(chosen.get("guides"), dict) and chosen["guides"].get("comps")):
+        for fallback in cands[1:]:
+            fb_guides = fallback.get("guides")
+            if isinstance(fb_guides, dict) and fb_guides.get("comps"):
+                chosen["guides"] = deepcopy(fb_guides)
+                fb_diag = fallback.get("diagnostics") or {}
+                ch_diag = chosen.setdefault("diagnostics", {})
+                for dk, dv in fb_diag.items():
+                    if str(dk).startswith("guides_") and dv and not ch_diag.get(dk):
+                        ch_diag[dk] = dv
+                break
+    return chosen
 
 
 def fetch_jcc_rankings_mirror(season: int = 19, timeout: float = 6.0) -> dict | None:
