@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0_(No_Claude)-d9b36c?style=flat-square" alt="License: MITNC-1.0" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.0.1-5cc8ff?style=flat-square" alt="Version: v2.0.1" />
+  <img src="https://img.shields.io/badge/Version-v2.0.2-5cc8ff?style=flat-square" alt="Version: v2.0.2" />
   <img src="https://img.shields.io/badge/Platform-云顶之弈_PC_%7C_金铲铲之战_PC-48c78e?style=flat-square" alt="Platforms" />
 </p>
 
