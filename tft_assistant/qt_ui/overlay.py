@@ -3233,10 +3233,35 @@ class QtAdviceOverlay(QWidget):
                     sh.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
                     self.structured_layout.addWidget(sh)
                 self._add_owned_augments_row(payload)
-            if payload.get("footer") and not compact:
-                ft = QLabel(payload["footer"])
-                ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                self.structured_layout.addWidget(ft)
+            show_collab_shortcut = bool(
+                not compact
+                and (self.on_open_s19_tab or self.on_open_s19_tools)
+                and mode in ("comps", "locked")
+            )
+            if (payload.get("footer") or show_collab_shortcut) and not compact:
+                foot_row = QHBoxLayout()
+                # Leave right padding so the bottom-right resize grip never overlaps the collab shortcut button.
+                foot_row.setContentsMargins(0, 0, 14 if show_collab_shortcut else 0, 0)
+                foot_row.setSpacing(6)
+                if payload.get("footer"):
+                    ft = QLabel(payload["footer"])
+                    ft.setWordWrap(True)
+                    ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                    foot_row.addWidget(ft, 1)
+                else:
+                    foot_row.addStretch(1)
+                if show_collab_shortcut:
+                    gid = payload.get("collab_group_id") or (payload.get("sona_plan") or {}).get("collab_group_id")
+                    has_collab = bool(payload.get("has_collab_pool") or (payload.get("sona_plan") or {}).get("has_collab_pool"))
+                    collab_lbl = f"🎵 合奏#{gid}" if gid else ("🎵 已选合奏" if has_collab else "🎵 选合奏")
+                    collab_btn = _mini_btn(
+                        collab_lbl,
+                        lambda: (self.on_open_s19_tab("collab") if self.on_open_s19_tab else self.on_open_s19_tools()),
+                        active=has_collab,
+                        tooltip="快捷打开琴女合奏棋子选择（不切出游戏即可定本局合奏池并一键锁琴女）",
+                    )
+                    foot_row.addWidget(collab_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.structured_layout.addLayout(foot_row)
 
             # Deeply polish & activate the off-tree container BEFORE touching the visible overlay!
             eff_scale = self._effective_font_scale()

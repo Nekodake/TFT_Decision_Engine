@@ -5408,6 +5408,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 "pending_aug_pick": pending_aug_opts,
                 "shop_highlight_slots": shop_slots,
                 "excluded_count": len(excluded),
+                "has_collab_pool": bool(collab_units),
+                "collab_group_id": collab_group_id,
                 "detail": detail,
                 "default_detail": detail,
                 "collapsed_text": collapsed_text,
@@ -5416,7 +5418,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                     if bool(cfg.get("hover_detail_popup", True))
                     else f"右键卡片或点上方「展开详情」看站位/过渡 · {CAPTURE_HOTKEY} 刷新 · {QUICK_LOOKUP_HOTKEY} 快查"
                 ),
-                "signature": (*sig, bool(cfg.get("hover_detail_popup", True))),
+                "signature": (*sig, bool(cfg.get("hover_detail_popup", True)), collab_group_id, bool(collab_units)),
             }
 
     # 3) Top 3 Direction Recommendations Mode
@@ -5634,6 +5636,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
         "shop_highlight_slots": shop_slots,
         "excluded_count": len(excluded),
         "pool_count": len(allowed),
+        "has_collab_pool": bool(collab_units),
+        "collab_group_id": collab_group_id,
         "default_detail": items[0]["detail"] if items else None,
         "collapsed_text": collapsed_text,
         "footer": (
@@ -5641,5 +5645,5 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             if bool(cfg.get("hover_detail_popup", True))
             else f"{pool_prefix}右键卡片或点上方「展开详情」看站位 · {CAPTURE_HOTKEY} 刷新"
         ),
-        "signature": (*sig, bool(cfg.get("hover_detail_popup", True))),
+        "signature": (*sig, bool(cfg.get("hover_detail_popup", True)), collab_group_id, bool(collab_units)),
     }

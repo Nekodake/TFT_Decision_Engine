@@ -1359,13 +1359,33 @@ class TestJccMode(unittest.TestCase):
             self.assertIn(s["add_count"], (1, 2))
 
         app = QApplication.instance() or QApplication([])
-        ov = QtAdviceOverlay(lambda: None)
+        opened_tabs = []
+        ov = QtAdviceOverlay(lambda: None, on_open_s19_tab=lambda tab: opened_tabs.append(tab))
         try:
             ov.update_structured(pl, True, catalog=jcc_cat)
             app.processEvents()
             texts = [lbl.text() for lbl in ov.findChildren(QLabel)]
             self.assertTrue(any("识别到的场上棋子（8人" in t for t in texts), texts)
             self.assertTrue(any("可补齐羁绊组合（最少 1 张 · 仅列 1~2 张组合）" in t for t in texts), texts)
+
+            # Bottom-right collab shortcut is present in BOTH locked mode AND unlocked list mode (so player can lock Sona without Alt-Tabbing)
+            from PySide6.QtWidgets import QPushButton
+            pl_list = build_overlay_payload(scan, jcc_cat, source="metatft", target_comp=None)
+            ov.update_structured(pl_list, True, catalog=jcc_cat)
+            app.processEvents()
+            collab_btns = [b for b in ov.findChildren(QPushButton) if "选合奏" in b.text()]
+            self.assertTrue(collab_btns)
+            collab_btns[0].click()
+            self.assertEqual(opened_tabs, ["collab"])
+
+            # When collab group is selected, bottom-right shortcut displays group ID badge
+            pl_with_gid = build_overlay_payload(
+                scan, jcc_cat, source="metatft", target_comp=None,
+                collab_units=["DA_Katarina19", "DA_Karthus19", "DA_Galio19"], collab_group_id=21,
+            )
+            ov.update_structured(pl_with_gid, True, catalog=jcc_cat)
+            app.processEvents()
+            self.assertTrue(any("合奏#21" in b.text() for b in ov.findChildren(QPushButton)))
         finally:
             ov.close_overlay()
 
