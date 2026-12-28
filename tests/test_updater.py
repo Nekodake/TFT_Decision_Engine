@@ -14,6 +14,7 @@ from unittest.mock import patch
 import zipfile
 
 from tft_assistant.updater import (
+    PRESERVED_DATA_DIRS,
     UpdateCancelledError,
     UpdateError,
     build_download_candidates,
@@ -41,6 +42,9 @@ def _make_portable_zip(zip_path: Path, *, prefix: str = "TDE/", exe_bytes: bytes
 
 
 class UpdaterTests(unittest.TestCase):
+    def test_preserved_data_dirs_includes_history(self):
+        self.assertIn("history", PRESERVED_DATA_DIRS)
+
     def test_build_download_candidates_adds_china_mirrors_for_github(self):
         info = {
             "download_urls": [

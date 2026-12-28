@@ -42,6 +42,12 @@ from ..jcc_data import (
     fetch_jcc_rankings_mirror, load_local_jcc_snapshot, save_local_jcc_snapshot,
 )
 from ..lookup import compare_augments, find_comp
+from ..match_history import (
+    DEFAULT_HISTORY_PATH,
+    MatchHistoryStore,
+    MatchSessionRecorder,
+    parse_stage_tuple as _parse_stage_tuple,
+)
 from ..match_timeline import MatchTimeline
 from ..model_api import ModelSettings
 from ..models import GameState
@@ -74,13 +80,6 @@ from .widgets import PillToggle, SegmentedSwitch
 
 
 ASSISTANT_TITLES = ("云铲决策助手", "云顶决策助手", "云顶即时建议", QUICK_LOOKUP_TITLE)
-
-
-def _parse_stage_tuple(stage):
-    parts = str(stage or "").strip().split("-")
-    if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-        return int(parts[0]), int(parts[1])
-    return None
 
 
 _AUGMENT_SCAN_STAGES = frozenset({"1-4", "2-1", "2-2", "3-1", "3-2", "3-3", "4-1", "4-2", "4-3"})
@@ -279,6 +278,8 @@ class QtApp(QMainWindow):
         self.last_direction_sig = None
         self.scan_stabilizer = BoardScanStabilizer()
         self.direction_stabilizer = DirectionStabilizer()
+        self.match_history = MatchHistoryStore()
+        self.match_recorder = MatchSessionRecorder(client_mode=self.game_client)
         self.last_augment_comparison = None
         self._active_aug_session = None
         self._last_auto_aug_round = None
@@ -509,11 +510,11 @@ class QtApp(QMainWindow):
         custom_btn.clicked.connect(lambda: self.show_custom_comp_editor())
         hl.addWidget(custom_btn)
 
-        timeline_btn = QPushButton("复盘")
-        timeline_btn.setStyleSheet("padding: 4px 8px;")
-        timeline_btn.setToolTip("查看本局复盘时间线")
-        timeline_btn.clicked.connect(self.show_timeline)
-        hl.addWidget(timeline_btn)
+        self.timeline_btn = QPushButton("复盘")
+        self.timeline_btn.setStyleSheet("padding: 4px 8px;")
+        self.timeline_btn.setToolTip("查看本局复盘、标记上局名次与历史诊断")
+        self.timeline_btn.clicked.connect(self.show_timeline)
+        hl.addWidget(self.timeline_btn)
 
         aug_btn = QPushButton("海克斯")
         aug_btn.setStyleSheet("padding: 4px 8px;")
@@ -809,8 +810,45 @@ class QtApp(QMainWindow):
         if getattr(self, "s19_tools_dialog", None) is not None:
             self.s19_tools_dialog._apply_client_theme()
 
+    def _is_default_history_blocked(self) -> bool:
+        try:
+            return (
+                (os.environ.get("QT_QPA_PLATFORM") == "offscreen" or "unittest" in sys.modules)
+                and self.match_history.path.resolve() == DEFAULT_HISTORY_PATH.resolve()
+            )
+        except OSError:
+            return False
+
+    def _archive_current_match(self, *, end_reason: str = "auto_new_match", status: str = "completed") -> bool:
+        if not self.match_recorder.has_meaningful_data():
+            return False
+        if self._is_default_history_blocked():
+            return False
+        try:
+            self.match_history.upsert(self.match_recorder.build_record(end_reason=end_reason, status=status))
+            self._refresh_timeline_badge()
+            return True
+        except OSError:
+            return False
+
+    def _refresh_timeline_badge(self):
+        btn = getattr(self, "timeline_btn", None)
+        if btn is None:
+            return
+        if self._is_default_history_blocked():
+            btn.setText("复盘")
+            return
+        try:
+            has_untagged = self.match_history.latest_untagged(client_mode=self.game_client) is not None
+        except OSError:
+            has_untagged = False
+        btn.setText("复盘·待标" if has_untagged else "复盘")
+
     def set_game_client(self, mode):
         mode = "jcc" if str(mode or "").strip().lower() == "jcc" else "tft"
+        if getattr(self, "game_client", None) and self.game_client != mode:
+            self._archive_current_match(end_reason="client_switch", status="incomplete")
+            self.match_recorder.reset(client_mode=mode)
         self.game_client = mode
         if hasattr(self, "client_switch") and self.client_switch.value() != mode:
             self.client_switch.set_value(mode, emit=False)
@@ -1011,6 +1049,7 @@ class QtApp(QMainWindow):
                 "unlocked_champions": sorted(self.unlocked_champions),
                 "gwen_salvage_encounter": bool(self.gwen_salvage_encounter),
                 "stage": (self.last_board_scan or {}).get("stage"),
+                "match_recorder": self.match_recorder.export_active_state(),
                 "updated_at": time.time(),
             })
         except OSError:
@@ -1050,6 +1089,8 @@ class QtApp(QMainWindow):
             saved_stage = _parse_stage_tuple(payload.get("stage"))
             if saved_stage is not None:
                 self._match_peak_stage = saved_stage
+            if isinstance(payload.get("match_recorder"), dict):
+                self.match_recorder.restore_active_state(payload["match_recorder"])
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -1364,6 +1405,18 @@ class QtApp(QMainWindow):
         if self.augment_dialog and self.augment_dialog.isVisible():
             self.augment_dialog.set_target(self.state.target_comp)
         self.set_status("目标阵容：" + (comp["name"] + " · 悬浮窗已切换锁阵专注模式" if comp else "保持灵活（Top 3 推荐）"))
+        if comp and getattr(self, "match_recorder", None) is not None:
+            self.match_recorder.observe_target_change(
+                self.state.target_comp,
+                comp.get("name"),
+                (self.last_board_scan or {}).get("stage"),
+                self.last_board_scan,
+                self.last_direction_result,
+                excluded_comps=self.excluded_comps,
+                pool_active=bool(self._active_allowed_comps()),
+                source=self.quick_lookup.source() if hasattr(self, "quick_lookup") else None,
+                goal=self.state.comp_goal,
+            )
         debug.record("strategy.target_selected", comp_id=identifier, season=catalog.season if catalog else None)
         self.update_overlay()
 
@@ -1946,6 +1999,8 @@ class QtApp(QMainWindow):
                 self.last_board_scan.pop("augment_comparison", None)
                 self.last_board_scan.pop("augment_choices", None)
         self.state.augments = list(self.owned_augments)
+        if getattr(self, "match_recorder", None) is not None:
+            self.match_recorder.sync_owned_augments(self.owned_augments, stage=(self.last_board_scan or {}).get("stage"))
         self._save_active_match_state()
         self.last_direction_sig = None
         self.quick_lookup.render_list(keep_selection=True)
@@ -1967,6 +2022,8 @@ class QtApp(QMainWindow):
         if isinstance(self._last_auto_aug_round, dict):
             self._last_auto_aug_round["picked"] = new_id
         self.state.augments = list(self.owned_augments)
+        if getattr(self, "match_recorder", None) is not None:
+            self.match_recorder.sync_owned_augments(self.owned_augments, stage=(self.last_board_scan or {}).get("stage"))
         self._save_active_match_state()
         self.last_direction_sig = None
         self.quick_lookup.render_list(keep_selection=True)
@@ -3003,6 +3060,7 @@ class QtApp(QMainWindow):
                 )
                 return
         self._pending_scout_ts = 0.0
+        raw_scan_snapshot = dict(scan)
 
         # 2b) In Golden Spatula PC, dragging an item/unit or popping a loot orb temporarily fades out
         # the entire left trait rail while Stage/Level/Shop remain visible. Preserve previous traits
@@ -3183,6 +3241,11 @@ class QtApp(QMainWindow):
             )
             stabilized["augment_comparison"] = comparison
             self.last_augment_comparison = comparison
+            if trigger != "image":
+                self.match_recorder.observe_augment_choices(
+                    comparison, stage=stage, hp=stabilized.get("hp"),
+                    target_id=target, owned_augments=self.owned_augments,
+                )
             self.quick_lookup.apply_board_scan(stabilized)
             self.quick_lookup_overlay.apply_board_scan(stabilized)
             if self.augment_dialog and self.augment_dialog.isVisible():
@@ -3274,6 +3337,7 @@ class QtApp(QMainWindow):
                     if len(self.owned_augments) > 4:
                         self.owned_augments = self.owned_augments[-4:]
                     self.state.augments = list(self.owned_augments)
+                    self.match_recorder.sync_owned_augments(self.owned_augments, stage=sess.get("stage"))
                     self._save_active_match_state()
                     self._last_auto_aug_round = {
                         "picked": picked, "choices": valid_choices, "modal_choices": choices,
@@ -3352,6 +3416,21 @@ class QtApp(QMainWindow):
         self.timeline.record(
             stabilized, catalog=catalog, target_comp=target_name, top_comp=top, owned_augments=self.owned_augments
         )
+        if trigger != "image":
+            self.match_recorder.observe_scan(
+                raw_scan_snapshot,
+                stabilized,
+                direction_result=rec,
+                target_comp=self.state.target_comp,
+                target_name=target_name,
+                excluded_comps=self.excluded_comps,
+                pool_active=bool(allowed),
+                source=src,
+                goal=goal,
+                client_mode=self.game_client,
+                season=catalog.season if catalog else None,
+                patch=catalog.patch if catalog else None,
+            )
         self.set_status(f"盘面扫描完成（{elapsed:.0f}ms）· {rec['headline']}（首选：{top}）")
         debug.record("board.scan_completed", trigger=trigger, elapsed_ms=elapsed, stage=stabilized.get("stage"),
                      level=stabilized.get("level"), gold=stabilized.get("gold"), hud_raw=stabilized.get("hud_raw"),
@@ -3674,7 +3753,14 @@ class QtApp(QMainWindow):
             self.s19_tools_dialog.activateWindow()
 
     def show_timeline(self):
-        QtTimelineDialog(self.timeline, parent=self).exec()
+        QtTimelineDialog(
+            self.timeline,
+            parent=self,
+            app_ref=self,
+            history_store=self.match_history,
+            client_mode=self.game_client,
+        ).exec()
+        self._refresh_timeline_badge()
 
     def show_settings(self):
         self.pause_hotkeys()
@@ -3938,6 +4024,8 @@ class QtApp(QMainWindow):
                         if len(self.owned_augments) > 4:
                             self.owned_augments = self.owned_augments[-4:]
                         self.state.augments = list(self.owned_augments)
+                        if getattr(self, "match_recorder", None) is not None:
+                            self.match_recorder.sync_owned_augments(self.owned_augments, stage=pend.get("stage"))
                         self._save_active_match_state()
                     self._last_auto_aug_round = {
                         "picked": cid, "choices": p_choices, "stage": pend.get("stage"),
@@ -3974,6 +4062,8 @@ class QtApp(QMainWindow):
                 idx = self.owned_augments.index(old_picked)
                 self.owned_augments[idx] = cid
                 self.state.augments = list(self.owned_augments)
+                if getattr(self, "match_recorder", None) is not None:
+                    self.match_recorder.sync_owned_augments(self.owned_augments, stage=rnd.get("stage"))
                 self._save_active_match_state()
                 rnd["picked"] = cid
                 rnd["via"] = "pillar_icon"
@@ -4332,6 +4422,13 @@ class QtApp(QMainWindow):
 
     def _reset_match_progress(self, reason="user_new_match"):
         """Reset per-match state (target comp, owned augments, excluded comps, collab, timeline)."""
+        self._archive_current_match(end_reason=reason, status="completed")
+        self.match_recorder.reset(
+            client_mode=self.game_client,
+            season=self.catalog.season if self.catalog else None,
+            patch=self.catalog.patch if self.catalog else None,
+            goal=self.state.comp_goal,
+        )
         self.state = GameState(season=self.catalog.season, patch=self.catalog.patch,
                                catalog_snapshot=self.catalog.snapshot) if self.catalog else GameState()
         self.owned_augments = []
@@ -4430,6 +4527,10 @@ class QtApp(QMainWindow):
                 return
 
         self.closed = True
+        try:
+            self._archive_current_match(end_reason="app_close", status="incomplete")
+        except Exception:
+            pass
         try:
             self._persist_overlay_flags()
         except Exception:

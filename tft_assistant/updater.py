@@ -49,7 +49,7 @@ GITHUB_PROXY_PREFIXES = (
 )
 
 # Subdirectories inside <install_dir>/data that hold user-authored state and must NEVER be overwritten.
-PRESERVED_DATA_DIRS = ("config", "logs", "recaps")
+PRESERVED_DATA_DIRS = ("config", "history", "logs", "recaps")
 
 CHUNK_SIZE = 64 * 1024
 PARALLEL_WORKERS = 4

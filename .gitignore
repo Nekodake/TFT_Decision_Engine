@@ -27,6 +27,7 @@ data/assets/
 data/research/
 data/tft-debug-*.zip
 data/debug_settings.json
+data/active_match_state.json
 
 # Keep only the latest active season snapshot for out-of-the-box GitHub clone
 data/packs/*
