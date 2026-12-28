@@ -104,47 +104,103 @@ def _portrait_crops(image, box, *, client_mode="tft"):
     return crops
 
 
+def _jcc_recap_panel_open(img_rgb, width: int, height: int) -> tuple[bool, str | None]:
+    """Strictly verify Golden Spatula PC's right combat-recap panel is open.
+
+    Checks three fixed-proportion UI anchors together (<1ms, zero OCR):
+    1. Main dark panel frame + top title bar ("已造成伤害 / 已承受伤害 / 护盾和治疗").
+    2. Bottom 3-tab icon strip (Damage / Tanked / Shield+Heal) at y=[0.594..0.621].
+    3. Dual switcher directly underneath (Left=Combat Recap active gold border vs Right=HP leaderboard).
+    """
+    bx0 = max(0, round(width - 0.186 * height))
+    bx1 = min(width, round(width - 0.029 * height))
+    if bx1 <= bx0 + 36 or height < 360:
+        return False, "统计区域尺寸不足"
+
+    # 1) Top title bar & main dark panel body
+    hdr = img_rgb[round(0.172 * height):round(0.200 * height), bx0:bx1]
+    body = img_rgb[round(0.172 * height):round(0.590 * height), bx0:bx1]
+    if not hdr.size or not body.size:
+        return False, "统计区域尺寸不足"
+    hdr_dark = float((hdr.max(axis=2) < 98).mean())
+    body_dark = float((body.max(axis=2) < 108).mean())
+    if hdr_dark < 0.72 or body_dark < 0.65:
+        return False, "尚未确认输出统计面板外框"
+
+    # 2) Bottom 3-button mode bar (输出 / 承伤 / 护盾治疗)
+    by0, by1 = round(0.594 * height), round(0.621 * height)
+    btn_bar = img_rgb[by0:by1, bx0:bx1]
+    if not btn_bar.size or btn_bar.shape[0] < 6 or btn_bar.shape[1] < 36:
+        return False, "尚未确认输出统计底部切换栏"
+    btn_dark = float((btn_bar.max(axis=2) < 98).mean())
+    if btn_dark < 0.75:
+        return False, "尚未确认输出统计底部切换栏"
+    bw = btn_bar.shape[1]
+    pad_y = max(1, btn_bar.shape[0] // 10)
+    pad_x = max(2, bw // 45)
+    for k in range(3):
+        c0 = int(k * bw / 3) + pad_x
+        c1 = int((k + 1) * bw / 3) - pad_x
+        if c1 <= c0:
+            return False, "尚未确认输出统计底部切换按钮"
+        sl = btn_bar[pad_y:max(pad_y + 1, btn_bar.shape[0] - pad_y), c0:c1]
+        icon_frac = float((sl.mean(axis=2) > 110).mean())
+        if not (0.020 <= icon_frac <= 0.220):
+            return False, "尚未检测到输出/承伤/护盾治疗切换按钮"
+
+    # 3) Dual tab bar beneath the panel: Left (crossed swords = recap) must hold the gold active border
+    ty0, ty1 = round(0.648 * height), round(0.680 * height)
+    tx_mid = round(width - 0.107 * height)
+    if ty1 <= ty0 + 4 or tx_mid <= bx0 + 8 or bx1 <= tx_mid + 8:
+        return False, "尚未确认统计/血量切换条"
+    left_tab = img_rgb[ty0:ty1, bx0:tx_mid].astype(np.float32)
+    right_tab = img_rgb[ty0:ty1, tx_mid:bx1].astype(np.float32)
+
+    def _gold_frac(patch):
+        r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+        return float(((r > 135) & (g > 110) & (r - b > 35) & (g - b > 20)).mean())
+
+    g_left = _gold_frac(left_tab)
+    g_right = _gold_frac(right_tab)
+    if g_left < 0.020 or g_left <= g_right * 1.8 or g_right > 0.025:
+        return False, "当前处于玩家血量榜（未切到输出统计）"
+
+    return True, None
+
+
 def _jcc_portrait_rows(image):
     """Detect fixed-grid champion portrait rows in Golden Spatula PC's right combat damage panel."""
     width, height = image.size
     img_rgb = np.asarray(image.convert("RGB"))
-    # Damage recap panel sits at x=[w-0.195*h .. w-0.025*h], y=[0.175*h .. 0.62*h].
-    px0 = max(0, round(width - 0.195 * height))
-    px1 = min(width, round(width - 0.025 * height))
-    py0 = round(0.195 * height)
-    py1 = round(0.455 * height)
-    if px1 <= px0 + 30 or py1 <= py0 + 40:
-        return [], "统计区域尺寸不足"
-    panel = img_rgb[py0:py1, px0:px1]
-    r, g, b = panel[:, :, 0].astype(np.float32), panel[:, :, 1].astype(np.float32), panel[:, :, 2].astype(np.float32)
-    # Check damage bars strictly inside the inner bar column [w-0.132*h .. w-0.088*h] so orange player-avatar
-    # rings on the right HP leaderboard (at w-0.085*h..w-0.030*h) NEVER trigger false precheck runs.
-    bx0 = max(px0, round(width - 0.132 * height))
-    bx1 = max(bx0 + 8, min(px1, round(width - 0.088 * height)))
-    bar_panel = img_rgb[py0:py1, bx0:bx1]
-    br_p = bar_panel[:, :, 0].astype(np.float32)
-    bg_p = bar_panel[:, :, 1].astype(np.float32)
-    bb_p = bar_panel[:, :, 2].astype(np.float32)
-    dark_frac = float(((r < 75) & (g < 80) & (b < 95)).mean())
-    bar_frac = float((((bb_p > 165) & (bg_p > 135) & (br_p < 95)) | ((br_p > 180) & (bg_p > 60) & (bg_p < 145) & (bb_p < 65))).mean())
-    if dark_frac < 0.32 or bar_frac < 0.015:
-        return [], "尚未确认输出统计面板已展开"
+    is_open, err = _jcc_recap_panel_open(img_rgb, width, height)
+    if not is_open:
+        return [], err or "尚未确认输出统计面板已展开"
 
     x0 = max(0, round(width - 0.1765 * height))
     size = max(18, round(0.0385 * height))
     bar_x0 = min(width - 4, x0 + size + 4)
     bar_x1 = min(width, round(width - 0.032 * height))
+    btn_bar_top = round(0.594 * height)
     boxes = []
-    for i in range(10):
+    for i in range(8):
         y0 = round((0.207 + i * 0.0508) * height)
-        if y0 + size > round(0.640 * height) or y0 + size >= height:
+        # Keep the 8 visible rows (even when row 8 is slightly clipped by the bottom 3-button bar),
+        # while never letting the 3-button bar itself be treated as a champion row.
+        if y0 + int(size * 0.65) > btn_bar_top or y0 + size >= height:
             break
-        bar_patch = img_rgb[y0 + int(size * 0.45):y0 + int(size * 0.95), bar_x0:bar_x1]
+        vis_h = min(size, max(12, btn_bar_top - y0))
+        bar_y0 = y0 + int(size * 0.45)
+        bar_y1 = min(btn_bar_top - 1, y0 + int(size * 0.95))
+        if bar_y1 <= bar_y0 + 2:
+            break
+        bar_patch = img_rgb[bar_y0:bar_y1, bar_x0:bar_x1]
         if not bar_patch.size:
             break
         br, bg, bb = bar_patch[:, :, 0].astype(np.float32), bar_patch[:, :, 1].astype(np.float32), bar_patch[:, :, 2].astype(np.float32)
-        has_bar = float((((bb > 160) & (bg > 130) & (br < 95)) | ((br > 175) & (bg > 55) & (bg < 145) & (bb < 65)) | ((br > 200) & (bg > 200) & (bb > 200))).mean()) >= 0.020
-        slot_patch = img_rgb[y0:y0 + size, x0:min(width, x0 + size)]
+        # Because _jcc_recap_panel_open already verified the exact panel frame, 3-button bar, and active gold tab,
+        # allow short damage bars (e.g. 500-damage frontline tanks on row 8) down to 0.6% bar fill.
+        has_bar = float((((bb > 160) & (bg > 130) & (br < 95)) | ((br > 175) & (bg > 55) & (bg < 145) & (bb < 65)) | ((br > 200) & (bg > 200) & (bb > 200))).mean()) >= 0.006
+        slot_patch = img_rgb[y0:y0 + vis_h, x0:min(width, x0 + size)]
         has_icon = bool(slot_patch.size and float(slot_patch.std()) >= 24.0 and float(slot_patch.max()) >= 110)
         if has_bar and has_icon:
             boxes.append([x0, y0, size, size])

@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
+import faulthandler
 import hashlib
 import importlib.metadata
 import json
@@ -39,8 +40,17 @@ class DiagnosticLog:
         self.handler = RotatingFileHandler(self.directory / "global.jsonl", maxBytes=max_bytes,
                                           backupCount=backup_count, encoding="utf-8")
         self.handler.setFormatter(logging.Formatter("%(message)s"))
-        # Diagnostics must never interrupt the game assistant on a full disk.
-        self.handler.handleError = lambda record: setattr(self, "last_error", "日志写入失败，请检查磁盘空间及目录权限")
+        # Diagnostics must never interrupt the game assistant on a full disk or transient Windows file lock,
+        # and must recover its stream instead of going permanently silent after a failed rollover.
+        self.handler.handleError = self._handle_log_error
+
+    def _handle_log_error(self, record):
+        self.last_error = "日志写入失败，请检查磁盘空间及目录权限"
+        try:
+            if self.handler.stream is None or getattr(self.handler.stream, "closed", False):
+                self.handler.stream = self.handler._open()
+        except OSError:
+            pass
 
     def sanitize(self, value):
         if isinstance(value, dict):
@@ -75,6 +85,8 @@ class DiagnosticLog:
                    "operation": _operation.get(), "thread": threading.current_thread().name,
                    "event": event, "details": self.sanitize(details)}
             try:
+                if self.handler.stream is None or getattr(self.handler.stream, "closed", False):
+                    self.handler.stream = self.handler._open()
                 message = json.dumps(row, ensure_ascii=False, allow_nan=False)
                 self.handler.handle(logging.LogRecord("tft.events", logging.INFO, "", 0, message, (), None))
             except (OSError, ValueError, TypeError, RecursionError) as error:
@@ -217,6 +229,12 @@ class _LogStream:
 def configure(directory: Path):
     global _current
     _current = DiagnosticLog(directory)
+    try:
+        crash_fh = open(Path(directory) / "crash.log", "a", encoding="utf-8")
+        faulthandler.enable(file=crash_fh, all_threads=True)
+        _current._crash_fh = crash_fh
+    except OSError:
+        pass
     handler = RotatingFileHandler(Path(directory) / "app.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8")
     handler.setFormatter(_RedactedFormatter("%(asctime)s %(levelname)s [%(threadName)s] %(name)s: %(message)s"))
     handler.handleError = lambda row: setattr(_current, "last_error", "运行日志写入失败")

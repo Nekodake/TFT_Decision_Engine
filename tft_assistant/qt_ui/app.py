@@ -3,6 +3,7 @@ from collections import Counter
 from contextvars import copy_context
 import ctypes
 from ctypes import wintypes
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -859,8 +860,10 @@ class QtApp(QMainWindow):
             return
         self.jcc_sync_running = False
         if error or not snap:
+            self._jcc_auto_sync_cooldown_until = time.monotonic() + 900.0
             self.set_update_status(f"金铲铲榜单拉取失败：{error or '未知错误'}")
             return
+        self._jcc_auto_sync_cooldown_until = time.monotonic() + 3600.0
         self._jcc_snapshot = snap
         base = self._tft_catalog or self.catalog
         if self.game_client == "jcc" and base:
@@ -3746,8 +3749,34 @@ class QtApp(QMainWindow):
             "catalog": {k: v for k, v in self.catalog.pack.items() if k != "raw"} if self.catalog else None,
         }
 
+    def _jcc_snapshot_due(self, max_age_hours: float = 6.0) -> bool:
+        if time.monotonic() < float(getattr(self, "_jcc_auto_sync_cooldown_until", 0.0) or 0.0):
+            return False
+        snap = getattr(self, "_jcc_snapshot", None)
+        if not isinstance(snap, dict):
+            base = self._tft_catalog or self.catalog
+            if base is not None:
+                snap = load_local_jcc_snapshot(base.season)
+                self._jcc_snapshot = snap
+        if not isinstance(snap, dict):
+            return True
+        fetched_at = str(snap.get("fetched_at") or "").strip()
+        if not fetched_at:
+            return True
+        try:
+            dt = datetime.fromisoformat(fetched_at.replace("Z", "+00:00"))
+            age_h = (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0
+            return age_h >= max_age_hours
+        except (ValueError, TypeError):
+            return True
+
     def comp_update_tick(self):
         if self.closed or not self.ranking_catalog or self.comp_update_running:
+            return
+        if self.game_client == "jcc":
+            # JCC mode uses its own snapshot freshness (6h) so the TFT daily updater never loops every 60s.
+            if not self.jcc_sync_running and self._jcc_snapshot_due():
+                self.sync_jcc_rankings(manual=False)
             return
         self.set_update_status(self.comp_updater.describe(self.ranking_catalog))
         if self.comp_updater.due(self.ranking_catalog):

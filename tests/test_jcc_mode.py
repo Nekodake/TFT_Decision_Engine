@@ -1389,6 +1389,86 @@ class TestJccMode(unittest.TestCase):
         finally:
             ov.close_overlay()
 
+    def test_jcc_recap_panel_button_gate_and_no_60s_sync_loop(self):
+        from datetime import datetime, timezone
+        import numpy as np
+        from PIL import Image
+        from tft_assistant.qt_ui.app import QtApp
+        from tft_assistant.recap import portrait_rows
+
+        # 1) Plain dark/bright non-recap canvas (missing bottom 3-button bar & active gold left tab) MUST be rejected
+        w, h = 1920, 1080
+        dark_canvas = Image.fromarray(np.full((h, w, 3), 24, dtype=np.uint8))
+        boxes_dark, err_dark = portrait_rows(dark_canvas, client_mode="jcc")
+        self.assertEqual(boxes_dark, [])
+        self.assertIsNotNone(err_dark)
+
+        # Synthetic valid JCC recap frame: dark panel + 3 bottom mode icons + gold left switcher tab + 2 hero rows
+        arr = np.full((h, w, 3), 185, dtype=np.uint8)
+        bx0, bx1 = round(w - 0.186 * h), round(w - 0.029 * h)
+        # Panel body & header dark frame
+        arr[round(0.172 * h):round(0.621 * h), bx0:bx1] = (46, 44, 52)
+        # Bottom 3-button bar with 3 centered bright icons (Damage / Tanked / Shield+Heal)
+        by0, by1 = round(0.594 * h), round(0.621 * h)
+        arr[by0:by1, bx0:bx1] = (32, 30, 36)
+        bw = bx1 - bx0
+        bh = by1 - by0
+        for k in range(3):
+            cx = bx0 + int((k + 0.5) * bw / 3)
+            cy = by0 + bh // 2
+            arr[cy - 4:cy + 4, cx - 5:cx + 5] = (225, 225, 230)
+        # Dual switcher underneath: dark capsule with gold highlight on LEFT (combat recap) tab
+        ty0, ty1 = round(0.648 * h), round(0.680 * h)
+        tx_mid = round(w - 0.107 * h)
+        arr[ty0:ty1, bx0:bx1] = (34, 34, 42)
+        arr[ty0:ty0 + 4, bx0:tx_mid] = (210, 180, 95)
+        arr[ty1 - 4:ty1, bx0:tx_mid] = (210, 180, 95)
+        # 2 champion rows (icon texture + orange damage bar)
+        x0 = round(w - 0.1765 * h)
+        size = round(0.0385 * h)
+        for i in range(2):
+            y0 = round((0.207 + i * 0.0508) * h)
+            arr[y0:y0 + size, x0:x0 + size] = (50, 70, 90)
+            arr[y0 + 4:y0 + size // 2, x0 + 4:x0 + size - 4] = (220, 180, 140)
+            arr[y0 + int(size * 0.55):y0 + int(size * 0.85), x0 + size + 8:x0 + size + 50] = (230, 110, 35)
+
+        boxes_ok, err_ok = portrait_rows(Image.fromarray(arr), client_mode="jcc")
+        self.assertIsNone(err_ok)
+        self.assertEqual(len(boxes_ok), 2)
+
+        # Flip gold border to RIGHT tab (HP leaderboard) -> MUST reject immediately!
+        arr_hp = arr.copy()
+        arr_hp[ty0:ty1, bx0:bx1] = (34, 34, 42)
+        arr_hp[ty0:ty0 + 4, tx_mid:bx1] = (210, 180, 95)
+        arr_hp[ty1 - 4:ty1, tx_mid:bx1] = (210, 180, 95)
+        boxes_hp, err_hp = portrait_rows(Image.fromarray(arr_hp), client_mode="jcc")
+        self.assertEqual(boxes_hp, [])
+        self.assertIn("血量榜", err_hp or "")
+
+        # 2) comp_update_tick in JCC mode MUST NOT trigger repeated syncs when local JCC snapshot is fresh
+        sync_calls = []
+        dummy_app = type("DummyTickApp", (), {
+            "closed": False,
+            "ranking_catalog": self.base_catalog,
+            "comp_update_running": False,
+            "game_client": "jcc",
+            "jcc_sync_running": False,
+            "_jcc_auto_sync_cooldown_until": 0.0,
+            "_jcc_snapshot": {"fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds")},
+            "_tft_catalog": self.base_catalog,
+            "catalog": self.base_catalog,
+            "comp_updater": type("StubUpdater", (), {
+                "due": lambda _s, _c: True,
+                "describe": lambda _s, _c: "should not be called in jcc",
+            })(),
+            "set_update_status": lambda _s, _m: (_ for _ in ()).throw(AssertionError("should not overwrite JCC status")),
+            "sync_jcc_rankings": lambda _s, manual=False: sync_calls.append(manual),
+            "update_comp_rankings": lambda _s, manual=False: sync_calls.append(("tft", manual)),
+            "_jcc_snapshot_due": QtApp._jcc_snapshot_due,
+        })()
+        QtApp.comp_update_tick(dummy_app)
+        self.assertEqual(sync_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()
