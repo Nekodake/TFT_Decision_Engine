@@ -21,6 +21,51 @@ def reference_directory(catalog, root=DATA / "assets" / "champions"):
     return Path(root) / hashlib.sha256(signature.encode()).hexdigest()[:20]
 
 
+def jcc_reference_directory(catalog, root=DATA / "assets" / "jcc_champions"):
+    """Isolated cache directory for official Golden Spatula (Tencent jkzlk) hero portraits."""
+    signature = json.dumps(["jcc", catalog.season, sorted((catalog.entities.get("champions") or {}).keys())])
+    return Path(root) / hashlib.sha256(signature.encode()).hexdigest()[:20]
+
+
+def fetch_jcc_portraits(catalog, root=DATA / "assets" / "jcc_champions"):
+    """Download official Tencent jkzlk square hero portraits for JCC combat recap recognition."""
+    portraits_map = (getattr(catalog, "pack", None) or {}).get("jcc_hero_portraits") or {}
+    if not isinstance(portraits_map, dict) or not portraits_map:
+        return 0
+    folder = jcc_reference_directory(catalog, root)
+    folder.mkdir(parents=True, exist_ok=True)
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+    def fetch(pair):
+        identifier, url = pair
+        if not identifier or not isinstance(url, str) or not url.startswith(("https://", "http://")):
+            return False
+        path = folder / (hashlib.sha256(identifier.encode()).hexdigest()[:20] + ".png")
+        try:
+            if path.exists():
+                with Image.open(path) as image:
+                    image.verify()
+                return True
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=8) as response:
+                data = response.read(1_000_001)
+            if len(data) > 1_000_000:
+                return False
+            with Image.open(io.BytesIO(data)) as image:
+                if image.width > 1024 or image.height > 1024:
+                    return False
+                image.convert("RGB").save(path, "PNG")
+            return True
+        except (OSError, ValueError):
+            return False
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        available = sum(pool.map(fetch, portraits_map.items()))
+    debug.record("identity.jcc_references_fetched", season=catalog.season,
+                 available=available, total=len(portraits_map))
+    return available
+
+
 def fetch_portraits(catalog, root=DATA / "assets" / "champions"):
     """Public Riot images only; never sends a screenshot or credential."""
     folder = reference_directory(catalog, root)

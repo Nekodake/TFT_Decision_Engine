@@ -62,13 +62,30 @@ CARRY_PREFERRED_EMBLEMS: frozenset[str] = frozenset({
     "DA_IllBeats19",
 })
 
+# S19 emblems heavily inflated by Lv9 Smeech ("prints inactive trait emblems") / late-game 95 carousels:
+# maps emblem_id -> honest early/mid proactive commit baseline score (0..1) for JCC mode (where TFT Academy is absent).
+_JCC_SMEECH_EMBLEM_BIAS_BASELINE: dict[str, float] = {
+    "DA_Manager19_Emblem": 0.22,
+    "DA_Hitmaker19_Emblem": 0.20,
+    "DA_Hyperpop19_Emblem": 0.20,
+    "DA_Mosher19_Emblem": 0.44,
+    "DA_Classical19_Emblem": 0.28,
+    "DA_Arcanist19_Emblem": 0.28,
+}
+
 _PACK_CACHE: dict[tuple, dict] = {}
 
 
 def _cache_bucket(catalog) -> dict:
     if not catalog or not isinstance(getattr(catalog, "pack", None), dict):
         return {}
-    key = (id(catalog.pack), catalog.snapshot, catalog.patch, len(catalog.entities.get("items") or {}))
+    key = (
+        id(catalog.pack),
+        catalog.pack.get("client_mode", "tft"),
+        catalog.snapshot,
+        catalog.patch,
+        len(catalog.entities.get("items") or {}),
+    )
     bucket = _PACK_CACHE.get(key)
     if bucket is None:
         if len(_PACK_CACHE) >= 6:
@@ -150,12 +167,35 @@ def academy_item_tiers(catalog) -> dict[str, dict]:
 
 
 def metatft_item_stats(catalog) -> dict[str, dict]:
-    """Return Bayesian-smoothed MetaTFT placement statistics for all items in items_stats."""
+    """Return Bayesian-smoothed placement statistics for all items (JCC dataj.cc in JCC mode, else MetaTFT)."""
     bucket = _cache_bucket(catalog)
     if "metatft_items" in bucket:
         return bucket["metatft_items"]
-    raw_results = (((getattr(catalog, "pack", None) or {}).get("raw") or {}).get("items_stats") or {}).get("results") or []
+    pack = getattr(catalog, "pack", None) or {}
     out: dict[str, dict] = {}
+    if pack.get("client_mode") == "jcc" and isinstance(pack.get("jcc_items_stats"), dict) and pack["jcc_items_stats"]:
+        for iid, row in pack["jcc_items_stats"].items():
+            if not iid or not isinstance(row, dict):
+                continue
+            raw_avg = row.get("avg")
+            cnt = int(row.get("count") or 0)
+            if not isinstance(raw_avg, (int, float)) or cnt <= 0:
+                continue
+            raw_avg_f = float(raw_avg)
+            # JCC CN samples are typically 200~6,000 (vs MetaTFT 100k+), so use a lighter Bayesian prior (35).
+            bayes_avg = (raw_avg_f * cnt + 4.5 * 35.0) / (cnt + 35.0)
+            top4 = float(row.get("top4") or 0.0)
+            win = float(row.get("win") or 0.0)
+            out[str(iid)] = {
+                "avg": round(bayes_avg, 3),
+                "raw_avg": round(raw_avg_f, 3),
+                "top4": round(top4, 4),
+                "win": round(win, 4),
+                "count": cnt,
+            }
+        bucket["metatft_items"] = out
+        return out
+    raw_results = ((pack.get("raw") or {}).get("items_stats") or {}).get("results") or []
     for row in raw_results:
         if not isinstance(row, dict):
             continue
@@ -437,12 +477,13 @@ def mine_signature_holders(catalog, artifact_id: str, *, limit: int = 8) -> list
             if u:
                 comp_itemized[u] += 1
 
+    min_unit_cnt = 1_000 if (getattr(catalog, "pack", None) or {}).get("client_mode") == "jcc" else 40_000
     hits: list[tuple[float, str]] = []
     for uid, uinfo in units_raw.items():
         if not isinstance(uinfo, dict) or uid not in known_champs:
             continue
         cnt = int(uinfo.get("count") or 0)
-        if cnt < 40_000 and comp_itemized.get(uid, 0) < 2:
+        if cnt < min_unit_cnt and comp_itemized.get(uid, 0) < 2:
             continue
         items_list = [str(it.get("itemName") or "") for it in (uinfo.get("items") or []) if isinstance(it, dict)]
         top3 = set(items_list[:3])
@@ -566,7 +607,8 @@ def radiant_stats_table(catalog) -> dict[str, dict]:
         win = float(m["win"]) if m else 0.15
         count = int(m["count"]) if m else 0
         ac_tier = ac["tier"] if ac else None
-        meta_norm = _clip01((4.45 - avg) / 0.70)
+        is_jcc = bool((catalog.pack or {}).get("client_mode") == "jcc")
+        meta_norm = _clip01((4.52 - avg) / 0.58) if is_jcc else _clip01((4.45 - avg) / 0.70)
         ac_norm = ac["score"] if ac else meta_norm
         power = round(0.60 * meta_norm + 0.40 * ac_norm, 3)
         if power >= 0.72:
@@ -612,6 +654,8 @@ def craftable_stats_table(catalog) -> dict[str, dict]:
     if not catalog:
         return {}
     ac_all = academy_item_tiers(catalog)
+    m_all = metatft_item_stats(catalog)
+    is_jcc = bool((catalog.pack or {}).get("client_mode") == "jcc")
     recipes = (catalog.pack.get("recipes") or {})
     usage: Counter[str] = Counter()
     for c in (catalog.pack.get("comps") or ()):
@@ -627,24 +671,37 @@ def craftable_stats_table(catalog) -> dict[str, dict]:
             continue
         ent = (catalog.entities.get("items") or {}).get(iid) or {}
         ac = ac_all.get(iid)
+        m = m_all.get(iid)
         use_n = int(usage.get(iid, 0))
         if ac:
             tier = ac["tier"]
             power = ac["craftable_score"]
             sub_q = ac["sub_quality"]
         else:
-            if use_n >= 10:
+            if is_jcc and m:
+                avg_m = float(m["avg"])
+                usage_norm = _clip01(use_n / 8.0)
+                avg_norm = _clip01((4.50 - avg_m) / 0.70)
+                power = round(0.55 * usage_norm + 0.45 * avg_norm, 3)
+                if power >= 0.70 or use_n >= 8:
+                    tier, sub_q = "S", 0.95
+                elif power >= 0.45 or use_n >= 3:
+                    tier, sub_q = "A", 0.72
+                else:
+                    tier, sub_q = "B", 0.45
+            elif use_n >= 10:
                 tier, power, sub_q = "S", 0.90, 0.95
             elif use_n >= 4:
                 tier, power, sub_q = "A", 0.68, 0.72
             else:
                 tier, power, sub_q = "B", 0.38, 0.45
+        stat_suf = f" · 铲铲均名 {m['avg']:.2f}" if (is_jcc and m) else ""
         if tier == "S":
-            tip = f"版本 S 级顶级成装（{use_n}套主流阵核心），合成/锻造器优先级最高"
+            tip = f"版本 S 级顶级成装（{use_n}套主流阵核心{stat_suf}），合成/锻造器优先级最高"
         elif tier == "A":
-            tip = f"版本 A 级优质成装（{use_n}套主流阵使用），适配核心或稳血过渡好用"
+            tip = f"版本 A 级优质成装（{use_n}套主流阵使用{stat_suf}），适配核心或稳血过渡好用"
         else:
-            tip = f"版本 {tier} 级偏弱/特化成装（仅{use_n}套主流阵使用），非刚需或残血苟分不建议硬合"
+            tip = f"版本 {tier} 级偏弱/特化成装（仅{use_n}套主流阵使用{stat_suf}），非刚需或残血苟分不建议硬合"
         out[iid] = {
             "id": iid,
             "name": ent.get("name") or catalog.name(iid),
@@ -652,6 +709,10 @@ def craftable_stats_table(catalog) -> dict[str, dict]:
             "recipe": list(rec),
             "recipe_names": [catalog.name(p) for p in rec],
             "academy_tier": ac["tier"] if ac else None,
+            "avg": round(float(m["avg"]), 2) if m else None,
+            "top4": round(float(m["top4"]), 4) if m else None,
+            "win": round(float(m["win"]), 4) if m else None,
+            "count": int(m["count"]) if m else 0,
             "tier": tier,
             "power_score": round(power, 3),
             "sub_quality": round(sub_q, 3),
@@ -714,14 +775,34 @@ def emblem_stats_table(catalog) -> dict[str, dict]:
         count = int(m["count"]) if m else 0
         ac_tier = ac["tier"] if ac else None
 
+        is_jcc = bool((catalog.pack or {}).get("client_mode") == "jcc")
         meta_norm = _clip01((4.40 - avg) / 0.95)
         ac_norm = ac["score"] if ac else meta_norm
         # Detect Smeech-printer / late-game survivorship bias:
-        # When MetaTFT raw avg looks vastly stronger than TFT Academy expert tier (diff >= 0.30),
-        # shrink the inflated MetaTFT signal toward the expert baseline and flag transparently!
-        survivorship_biased = bool(ac is not None and (meta_norm - ac_norm) >= 0.30)
-        meta_adj = min(meta_norm, ac_norm + 0.20) if survivorship_biased else meta_norm
-        power = round(0.35 * meta_adj + 0.65 * ac_norm, 3)
+        # 1) TFT mode: MetaTFT raw avg vastly outstrips TFT Academy expert tier (diff >= 0.30).
+        # 2) JCC mode (no TFT Academy): apply native S19 Smeech-printer baseline check on known non-vertical /
+        #    Smeech-inflated emblems whose raw JCC avg looks artificially high (diff >= 0.25).
+        jcc_bias_ref = _JCC_SMEECH_EMBLEM_BIAS_BASELINE.get(iid) if (is_jcc and ac is None) else None
+        if ac is not None and (meta_norm - ac_norm) >= 0.30:
+            survivorship_biased = True
+            meta_adj = min(meta_norm, ac_norm + 0.20)
+            power = round(0.35 * meta_adj + 0.65 * ac_norm, 3)
+            bias_note = (
+                f"该纹章在 MetaTFT 原始均名偏高（{avg:.2f}），主要源于 9 级解锁「史密奇」产出未激活羁绊纹章或大后期白嫖，"
+                f"并非前期主动合成/定阵强度（专家评级 {ac_tier} 级），算法已自动纠偏。"
+            )
+        elif jcc_bias_ref is not None and count > 0 and (meta_norm - jcc_bias_ref) >= 0.25:
+            survivorship_biased = True
+            meta_adj = min(meta_norm, jcc_bias_ref + 0.18)
+            power = round(0.35 * meta_adj + 0.65 * jcc_bias_ref, 3)
+            bias_note = (
+                f"该纹章在金铲铲大数据中原始均名偏高（{avg:.2f}），主要源于 9 级解锁「史密奇」产出未激活羁绊纹章或 95 大后期白嫖，"
+                "并非前期主动合成/定阵强度，算法已自动纠偏。"
+            )
+        else:
+            survivorship_biased = False
+            power = round(0.35 * meta_norm + 0.65 * ac_norm, 3)
+            bias_note = None
 
         if power >= 0.80:
             tier = "S"
@@ -738,11 +819,6 @@ def emblem_stats_table(catalog) -> dict[str, dict]:
         clean_builds = [b for b in emp_b if not b.get("smeech_biased")]
         best_delta = clean_builds[0]["delta"] if clean_builds else (emp_b[0]["delta"] if emp_b else None)
         best_delta_biased = bool(not clean_builds and emp_b and emp_b[0].get("smeech_biased"))
-        bias_note = (
-            f"该纹章在 MetaTFT 原始均名偏高（{avg:.2f}），主要源于 9 级解锁「史密奇」产出未激活羁绊纹章或大后期白嫖，"
-            f"并非前期主动合成/定阵强度（专家评级 {ac_tier} 级），算法已自动纠偏。"
-            if survivorship_biased else None
-        )
 
         out[iid] = {
             "id": iid,

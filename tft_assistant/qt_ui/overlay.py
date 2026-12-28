@@ -2,7 +2,7 @@
 import re
 import time
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QFrame, QGridLayout, QHBoxLayout,
     QScrollArea, QVBoxLayout, QWidget,
@@ -10,7 +10,14 @@ from PySide6.QtWidgets import (
 from .localized import QLabel, QPushButton
 
 from .. import diagnostics as debug
-from ..overlay_model import DEFAULT_OVERLAY_PREFS, load_overlay_prefs, save_overlay_prefs
+from ..overlay_model import (
+    DEFAULT_OVERLAY_PREFS,
+    OVERLAY_SCALE_MAX,
+    OVERLAY_SCALE_MIN,
+    clamp_overlay_scale,
+    load_overlay_prefs,
+    save_overlay_prefs,
+)
 from .theme import (
     BG_HEX, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_DIM_HEX, GOLD_HEX, MUTED_HEX,
     SURFACE_HEX, SUCCESS_BG, SUCCESS_HEX, WARN_BG, WARN_HEX,
@@ -37,6 +44,95 @@ OVERLAY_FONT_SCALES = {
 _FONT_PX_RE = re.compile(r"(font-size\s*:\s*)(\d+(?:\.\d+)?)(px)", re.I)
 
 
+class _TrackSlideSwitch(QFrame):
+    """Compact horizontal sliding capsule toggle for 物 (AD/Zeri) | 法 (AP/TF) Sona track."""
+
+    def __init__(self, active_track: str, on_select, *, scale: float = 1.0, parent=None):
+        super().__init__(parent)
+        self._value = "ad" if active_track == "ad" else "ap"
+        self._on_select = on_select
+        self._drag_start_x = None
+        sc = max(0.75, min(1.80, float(scale or 1.0)))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(max(20, round(22 * sc)))
+        self.setFixedWidth(max(48, round(58 * sc)))
+        rad = max(9, round(11 * sc))
+        self.setToolTip(
+            "左右滑动或点击切换路线：\n"
+            "• 物 = 物理·泽丽轨（借合奏过渡泽丽95 → 10级琴女泽丽）\n"
+            "• 法 = 法系·卡牌轨（9级卡牌+史密奇 → 10级琴女卡牌）"
+        )
+        self.setStyleSheet(
+            f"_TrackSlideSwitch {{ background: rgba(14, 17, 24, 0.90); "
+            f"border: 1px solid rgba(229, 197, 122, 0.52); border-radius: {rad}px; }}"
+            "_TrackSlideSwitch:hover { border-color: rgba(244, 217, 152, 0.92); }"
+        )
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(0)
+        self._lbl_ad = QLabel("物")
+        self._lbl_ap = QLabel("法")
+        for lbl in (self._lbl_ad, self._lbl_ap):
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            lay.addWidget(lbl, 1)
+        self._refresh_visuals()
+
+    def _refresh_visuals(self):
+        ad_on = (self._value == "ad")
+        thumb_on = (
+            "background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #F3D998,stop:1 #C9A14A); "
+            "color: #16181F; border-radius: 8px; font-size: 10.5px; font-weight: 800; border: none;"
+        )
+        thumb_off = (
+            f"background: transparent; color: {MUTED_HEX}; "
+            "border-radius: 8px; font-size: 10px; font-weight: 600; border: none;"
+        )
+        self._lbl_ad.setStyleSheet(thumb_on if ad_on else thumb_off)
+        self._lbl_ap.setStyleSheet(thumb_on if not ad_on else thumb_off)
+
+    def _commit(self, nxt: str):
+        if nxt not in ("ad", "ap"):
+            return
+        if nxt != self._value:
+            self._value = nxt
+            self._refresh_visuals()
+            if self._on_select:
+                self._on_select(nxt)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_start_x = event.position().x()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_start_x is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            dx = event.position().x() - self._drag_start_x
+            if abs(dx) >= 8:
+                self._commit("ap" if dx > 0 else "ad")
+                self._drag_start_x = event.position().x()
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._drag_start_x is not None:
+            x = event.position().x()
+            dx = x - self._drag_start_x
+            self._drag_start_x = None
+            if abs(dx) >= 8:
+                self._commit("ap" if dx > 0 else "ad")
+            else:
+                clicked = "ad" if x < (self.width() / 2.0) else "ap"
+                # Clicking the inactive side switches to it; clicking the active side toggles for quick 1-click flip
+                self._commit(clicked if clicked != self._value else ("ap" if self._value == "ad" else "ad"))
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 def _font_scale_factor(mode: str | None) -> float:
     return OVERLAY_FONT_SCALES.get(str(mode or "normal").strip().lower(), 1.0)
 
@@ -45,7 +141,7 @@ def _apply_font_scale_recursive(root: QWidget | None, scale: float) -> None:
     """Scale inline QSS font-size (px) and QFont point sizes cleanly without compounding."""
     if root is None:
         return
-    factor = max(1.0, float(scale or 1.0))
+    factor = max(0.70, min(2.20, float(scale or 1.0)))
     widgets = [root, *root.findChildren(QWidget)]
     for w in widgets:
         qss = w.styleSheet() or ""
@@ -221,13 +317,89 @@ class _BoughtUnitChip(QFrame):
         super().mousePressEvent(event)
 
 
+class _OverlayResizeGrip(QWidget):
+    """Subtle bottom-right corner handle for free drag-resizing the overlay (double-click resets 100%)."""
+
+    def __init__(self, parent, *, on_press=None, on_move=None, on_release=None, on_double_click=None):
+        super().__init__(parent)
+        self._on_press = on_press
+        self._on_move = on_move
+        self._on_release = on_release
+        self._on_double_click = on_double_click
+        self._hovered = False
+        self._active = False
+        self.setFixedSize(18, 18)
+        self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setToolTip("按住拖拽自由缩放悬浮窗大小（75% ~ 160%）· 双击恢复 100%")
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        alpha = 240 if (self._hovered or self._active) else 155
+        pen = QPen(QColor(229, 197, 122, alpha))
+        pen.setWidthF(1.45)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.drawLine(6, 15, 15, 6)
+        p.drawLine(10, 15, 15, 10)
+        p.drawLine(14, 15, 15, 14)
+        p.end()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._active = True
+            self.update()
+            if self._on_press:
+                self._on_press(event.globalPosition().toPoint())
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._active and (event.buttons() & Qt.MouseButton.LeftButton):
+            if self._on_move:
+                self._on_move(event.globalPosition().toPoint())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._active:
+            self._active = False
+            self.update()
+            if self._on_release:
+                self._on_release(event.globalPosition().toPoint())
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._on_double_click:
+            self._on_double_click()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 class QtDetailPopup(QWidget):
     """Frosted-glass non-activating detail popup with 4x7 hex board, early transition & team code."""
 
     def __init__(self, icon_cache, *, on_enter=None, on_leave=None, on_toggle_pin=None,
                  on_lock_comp=None, on_pick_augment=None, on_exclude_comp=None,
                  on_copy_code=None, on_toggle_owned_item=None, opacity=0.94, compat_mode=False,
-                 font_scale="normal"):
+                 font_scale="normal", overlay_scale=1.0):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -262,6 +434,7 @@ class QtDetailPopup(QWidget):
         self._last_render_args = None
         self.font_scale_mode = str(font_scale or "normal").strip().lower()
         self._font_scale = _font_scale_factor(self.font_scale_mode)
+        self.overlay_scale = clamp_overlay_scale(overlay_scale)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -299,12 +472,26 @@ class QtDetailPopup(QWidget):
             self.setWindowOpacity(opacity)
         self._handle, self.excluded_from_capture = configure_overlay_win32(self)
 
+    def _effective_font_scale(self) -> float:
+        return round(self._font_scale * self.overlay_scale, 3)
+
+    def _portrait_px(self, base: int) -> int:
+        return max(24, min(58, round(base * self.overlay_scale)))
+
     def _popup_width(self) -> int:
-        return round(DETAIL_POPUP_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65))
+        return round(DETAIL_POPUP_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65) * self.overlay_scale)
 
     def set_font_scale(self, mode: str) -> None:
         self.font_scale_mode = str(mode or "normal").strip().lower()
         self._font_scale = _font_scale_factor(self.font_scale_mode)
+        self.setFixedWidth(self._popup_width())
+        self.current_key = None
+        if self.visible and self._last_render_args:
+            anchor, overlay_win, detail, catalog, pinned = self._last_render_args
+            self.show_for(anchor, overlay_win, detail, catalog, pinned=pinned)
+
+    def set_overlay_scale(self, scale: float) -> None:
+        self.overlay_scale = clamp_overlay_scale(scale)
         self.setFixedWidth(self._popup_width())
         self.current_key = None
         if self.visible and self._last_render_args:
@@ -814,7 +1001,7 @@ class QtDetailPopup(QWidget):
             for idx, unit in enumerate(units[:10]):
                 r, c = divmod(idx, 5)
                 grid.addWidget(
-                    ChampionPortrait(unit, self.icon_cache, size=34, is_star=unit["id"] in targets, show_name=True),
+                    ChampionPortrait(unit, self.icon_cache, size=self._portrait_px(34), is_star=unit["id"] in targets, show_name=True),
                     r, c, Qt.AlignmentFlag.AlignCenter,
                 )
             self.body_layout.addLayout(grid)
@@ -878,7 +1065,7 @@ class QtDetailPopup(QWidget):
         self.icon_cache.sync(catalog)
         self.pinned = pinned
         comp_tab = self._board_tab_override.get(detail.get("comp_id"))
-        render_key = (detail.get("key"), pinned, comp_tab, self.font_scale_mode)
+        render_key = (detail.get("key"), pinned, comp_tab, self.font_scale_mode, self.overlay_scale)
         needs_rebuild = (render_key != self.current_key)
         if needs_rebuild:
             self.setUpdatesEnabled(False)
@@ -890,8 +1077,9 @@ class QtDetailPopup(QWidget):
                     self._render_augment(detail)
                 else:
                     self._render_comp(detail)
-                if self._font_scale > 1.01:
-                    _apply_font_scale_recursive(self._content, self._font_scale)
+                eff_scale = self._effective_font_scale()
+                if abs(eff_scale - 1.0) >= 0.01:
+                    _apply_font_scale_recursive(self._content, eff_scale)
                 _show_layout_widgets(self.body_layout)
                 self._scroll.verticalScrollBar().setValue(0)
 
@@ -961,7 +1149,11 @@ class QtAdviceOverlay(QWidget):
                  on_toggle_owned_item=None, on_adjust_stage1_bought=None,
                  on_switch_auto_augment=None, on_dismiss_pending_aug=None,
                  on_add_augment=None, on_toggle_unit_star=None,
-                 on_pick_worth_wait_unit=None, compat_mode=None):
+                 on_pick_worth_wait_unit=None, on_set_sona_phase=None,
+                 on_open_s19_tab=None, on_scale_changed=None,
+                 on_capture_smeech_snapshot=None, on_edit_smeech_snapshot=None,
+                 on_clear_smeech_snapshot=None, on_toggle_smeech_unlocked=None,
+                 on_toggle_sona_track=None, on_set_sona_track=None, compat_mode=None):
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -1001,12 +1193,33 @@ class QtAdviceOverlay(QWidget):
         self.on_switch_auto_augment = on_switch_auto_augment
         self.on_dismiss_pending_aug = on_dismiss_pending_aug
         self.on_add_augment = on_add_augment
+        self.on_set_sona_phase = on_set_sona_phase
+        self.on_open_s19_tab = on_open_s19_tab
+        self.on_scale_changed = on_scale_changed
+        self.on_capture_smeech_snapshot = on_capture_smeech_snapshot
+        self.on_edit_smeech_snapshot = on_edit_smeech_snapshot
+        self.on_clear_smeech_snapshot = on_clear_smeech_snapshot
+        self.on_toggle_smeech_unlocked = on_toggle_smeech_unlocked
+        self.on_toggle_sona_track = on_toggle_sona_track
+        self.on_set_sona_track = on_set_sona_track
 
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
+        self.client_mode = "jcc" if str(self.prefs.get("game_client") or "tft").strip().lower() == "jcc" else "tft"
         self.hover_detail_enabled = bool(self.prefs.get("hover_detail_popup", True))
         self.font_scale_mode = str(self.prefs.get("overlay_font_scale") or "normal").strip().lower()
         self._font_scale = _font_scale_factor(self.font_scale_mode)
+        self.overlay_scale = clamp_overlay_scale(self.prefs.get("overlay_scale", 1.0))
+        self._resizing = False
+        self._resize_start_x = 0
+        self._resize_start_y = 0
+        self._resize_start_w = OVERLAY_RICH_WIDTH
+        self._resize_start_h = 300
+        self._resize_start_scale = self.overlay_scale
+        self._pending_resize_scale = None
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.timeout.connect(self._flush_resize_scale)
         self.detail_pinned = False
         self.visible = False
         self.text = None
@@ -1041,6 +1254,7 @@ class QtAdviceOverlay(QWidget):
             radius=0 if self.compat_mode else 14,
             alpha=255 if self.compat_mode else 246,
             border_alpha=180 if self.compat_mode else 145,
+            client_mode=self.client_mode,
         )
         outer.addWidget(self.shell)
 
@@ -1183,11 +1397,29 @@ class QtAdviceOverlay(QWidget):
             opacity=self.opacity,
             compat_mode=self.compat_mode,
             font_scale=self.font_scale_mode,
+            overlay_scale=self.overlay_scale,
         )
-        if self._font_scale > 1.01:
-            _apply_font_scale_recursive(self.header_widget, self._font_scale)
-            _apply_font_scale_recursive(self.compact_header, self._font_scale)
-            _apply_font_scale_recursive(self.plain_label, self._font_scale)
+        self._resize_grip = _OverlayResizeGrip(
+            self.shell,
+            on_press=self._on_resize_press,
+            on_move=self._on_resize_move,
+            on_release=self._on_resize_release,
+            on_double_click=self.reset_overlay_scale,
+        )
+        self._scale_badge = QLabel("", self.shell)
+        self._scale_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._scale_badge.setStyleSheet(
+            f"background: rgba(16, 22, 34, 238); color: {GOLD_BRIGHT_HEX}; "
+            "border: 1px solid rgba(229, 197, 122, 0.72); border-radius: 7px; "
+            "padding: 2px 7px; font-size: 11px; font-weight: 700;"
+        )
+        self._scale_badge.hide()
+
+        eff_init = self._effective_font_scale()
+        if abs(eff_init - 1.0) >= 0.01:
+            _apply_font_scale_recursive(self.header_widget, eff_init)
+            _apply_font_scale_recursive(self.compact_header, eff_init)
+            _apply_font_scale_recursive(self.plain_label, eff_init)
 
         raw_x = self.prefs.get("x")
         raw_y = self.prefs.get("y")
@@ -1208,35 +1440,154 @@ class QtAdviceOverlay(QWidget):
         debug.record("overlay.ready", backend="PySide6", excluded_from_capture=self.excluded_from_capture,
                      opacity=self.opacity, compat_mode=self.compat_mode)
 
+    def _effective_font_scale(self) -> float:
+        return round(self._font_scale * self.overlay_scale, 3)
+
+    def _portrait_px(self, base: int) -> int:
+        return max(24, min(58, round(base * self.overlay_scale)))
+
     def _rich_width(self) -> int:
-        return round(OVERLAY_RICH_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65))
+        return round(OVERLAY_RICH_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65) * self.overlay_scale)
 
     def _text_width(self) -> int:
-        return round(OVERLAY_TEXT_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65))
+        return round(OVERLAY_TEXT_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65) * self.overlay_scale)
 
     def _compact_width(self) -> int:
-        return round(COMPACT_ADVICE_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65))
+        return round(COMPACT_ADVICE_WIDTH * (1.0 + (self._font_scale - 1.0) * 0.65) * self.overlay_scale)
 
-    def set_font_scale(self, mode: str) -> None:
-        self.font_scale_mode = str(mode or "normal").strip().lower()
-        self._font_scale = _font_scale_factor(self.font_scale_mode)
-        self.prefs["overlay_font_scale"] = self.font_scale_mode
-        _apply_font_scale_recursive(self.header_widget, self._font_scale)
-        _apply_font_scale_recursive(self.compact_header, self._font_scale)
-        _apply_font_scale_recursive(self.plain_label, self._font_scale)
-        self.detail_popup.set_font_scale(self.font_scale_mode)
+    def _position_resize_grip(self):
+        grip = getattr(self, "_resize_grip", None)
+        if grip is None:
+            return
+        if self.collapsed and self._compact_comp_id is None:
+            grip.hide()
+            return
+        sw, sh = self.shell.width(), self.shell.height()
+        if sw >= 24 and sh >= 24:
+            grip.move(sw - grip.width() - 2, sh - grip.height() - 2)
+            grip.show()
+            grip.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._position_resize_grip()
+        if self._scale_badge.isVisible():
+            self._scale_badge.adjustSize()
+            self._scale_badge.move(
+                max(8, self.shell.width() - self._scale_badge.width() - 22),
+                max(8, self.shell.height() - self._scale_badge.height() - 6),
+            )
+            self._scale_badge.raise_()
+
+    def _on_resize_press(self, gpos: QPoint):
+        if not self.detail_pinned:
+            self._hide_popup_now()
+        else:
+            self._hover_timer.stop()
+        self._resizing = True
+        self._resize_start_x = gpos.x()
+        self._resize_start_y = gpos.y()
+        self._resize_start_w = max(180, self.width())
+        self._resize_start_h = max(120, self.height())
+        self._resize_start_scale = self.overlay_scale
+        self._pending_resize_scale = None
+        self._scale_badge.setText(f"{round(self.overlay_scale * 100)}%")
+        self._scale_badge.adjustSize()
+        self._scale_badge.move(
+            max(8, self.shell.width() - self._scale_badge.width() - 22),
+            max(8, self.shell.height() - self._scale_badge.height() - 6),
+        )
+        self._scale_badge.show()
+        self._scale_badge.raise_()
+
+    def _on_resize_move(self, gpos: QPoint):
+        if not self._resizing:
+            return
+        dx = gpos.x() - self._resize_start_x
+        dy = gpos.y() - self._resize_start_y
+        rx = (self._resize_start_w + dx) / float(self._resize_start_w)
+        ry = (self._resize_start_h + dy) / float(self._resize_start_h)
+        ratio = rx if abs(rx - 1.0) >= abs(ry - 1.0) else ry
+        new_scale = clamp_overlay_scale(self._resize_start_scale * ratio)
+        self._scale_badge.setText(f"{round(new_scale * 100)}%")
+        self._scale_badge.adjustSize()
+        self._scale_badge.move(
+            max(8, self.shell.width() - self._scale_badge.width() - 22),
+            max(8, self.shell.height() - self._scale_badge.height() - 6),
+        )
+        self._scale_badge.raise_()
+        if abs(new_scale - self.overlay_scale) < 0.01:
+            return
+        self._pending_resize_scale = new_scale
+        if not self._resize_timer.isActive():
+            self._resize_timer.start(40)
+
+    def _flush_resize_scale(self):
+        val = self._pending_resize_scale
+        self._pending_resize_scale = None
+        if val is not None:
+            self.set_overlay_scale(val, persist=False)
+
+    def _on_resize_release(self, _gpos: QPoint):
+        if not self._resizing:
+            return
+        self._resize_timer.stop()
+        self._flush_resize_scale()
+        self._resizing = False
+        self._scale_badge.hide()
+        self._save_prefs()
+        if self.on_scale_changed:
+            self.on_scale_changed(self.overlay_scale)
+        deferred = self._deferred_structured
+        self._deferred_structured = None
+        if deferred is not None:
+            self.update_structured(*deferred)
+
+    def reset_overlay_scale(self):
+        self.set_overlay_scale(1.0, persist=True)
+        if self.on_scale_changed:
+            self.on_scale_changed(1.0)
+
+    def _apply_scale_refresh(self):
+        eff = self._effective_font_scale()
+        _apply_font_scale_recursive(self.header_widget, eff)
+        _apply_font_scale_recursive(self.compact_header, eff)
+        _apply_font_scale_recursive(self.plain_label, eff)
+        self.detail_popup.font_scale_mode = self.font_scale_mode
+        self.detail_popup._font_scale = self._font_scale
+        self.detail_popup.set_overlay_scale(self.overlay_scale)
         if self._last_payload is not None and self.structured_mode:
-            self.structured_signature = object()
-            self.update_structured(self._last_payload, self.visible, self._catalog)
+            was_resizing = self._resizing
+            self._resizing = False
+            try:
+                self.structured_signature = object()
+                self.update_structured(self._last_payload, self.visible, self._catalog)
+            finally:
+                self._resizing = was_resizing
         else:
             self._apply_collapse_layout()
-        sr = _screen_rect_for(self)
+        sr = _compact_screen_rect_for(self) if self._compact_comp_id is not None else _screen_rect_for(self)
         clamped_x = max(sr.left(), min(self.x(), sr.right() - self.width() + 1))
         clamped_y = max(sr.top(), min(self.y(), sr.bottom() - self.height() + 1))
         if clamped_x != self.x() or clamped_y != self.y():
             self.move(clamped_x, clamped_y)
         if self.detail_popup.visible:
             self.detail_popup.reposition_for(self, pinned=self.detail_pinned)
+        self._position_resize_grip()
+
+    def set_font_scale(self, mode: str) -> None:
+        self.font_scale_mode = str(mode or "normal").strip().lower()
+        self._font_scale = _font_scale_factor(self.font_scale_mode)
+        self.prefs["overlay_font_scale"] = self.font_scale_mode
+        self._apply_scale_refresh()
+
+    def set_overlay_scale(self, scale: float, *, persist: bool = True) -> None:
+        val = clamp_overlay_scale(scale)
+        self.overlay_scale = val
+        self.prefs["overlay_scale"] = val
+        self._apply_scale_refresh()
+        if persist:
+            self._save_prefs()
 
     def _disarm_reset_confirm(self):
         self._reset_confirm_armed = False
@@ -1288,6 +1639,7 @@ class QtAdviceOverlay(QWidget):
         merged["opacity"] = self.opacity
         merged["collapsed"] = self.collapsed
         merged["overlay_font_scale"] = self.font_scale_mode
+        merged["overlay_scale"] = self.overlay_scale
         self.prefs = save_overlay_prefs(merged)
 
     def reset_position(self):
@@ -1307,6 +1659,19 @@ class QtAdviceOverlay(QWidget):
         self.prefs = save_overlay_prefs(merged)
         if self.detail_pinned and self.detail_popup.visible and self._active_detail:
             self.detail_popup.reposition_for(self, pinned=True)
+
+    def set_client_mode(self, mode: str):
+        norm = "jcc" if str(mode or "").strip().lower() == "jcc" else "tft"
+        self.client_mode = norm
+        self.shell.set_client_theme(norm)
+        if getattr(self, "detail_popup", None) is not None and getattr(self.detail_popup, "shell", None) is not None:
+            self.detail_popup.shell.set_client_theme(norm)
+        if getattr(self, "divider", None) is not None:
+            self.divider.setStyleSheet(
+                "background-color: rgba(116, 192, 252, 0.28);"
+                if norm == "jcc"
+                else "background-color: rgba(229, 197, 122, 0.20);"
+            )
 
     def set_opacity(self, opacity):
         self.opacity = round(min(1.0, max(0.65, float(opacity))), 2)
@@ -1574,7 +1939,7 @@ class QtAdviceOverlay(QWidget):
             if compact:
                 # A scrollable body keeps the restore control visible even with long hints.
                 sr = _compact_screen_rect_for(self)
-                body_w = COMPACT_ADVICE_WIDTH - 20
+                body_w = self._compact_width() - 20
                 self.structured_container.setMinimumWidth(0)
                 self.structured_container.setMaximumWidth(body_w)
                 self.structured_layout.invalidate()
@@ -1685,6 +2050,7 @@ class QtAdviceOverlay(QWidget):
             self._ensure_fixed_width(self._compact_width())
             self._fit_height(allow_shrink=True)
             QTimer.singleShot(0, lambda: self._fit_height(allow_shrink=False))
+            self._position_resize_grip()
             return
         self.compact_header.hide()
         self.compact_scroll.hide()
@@ -1701,6 +2067,7 @@ class QtAdviceOverlay(QWidget):
             self.setMinimumWidth(300)
             self.setMaximumWidth(480)
             self._fit_height(allow_shrink=True)
+            self._position_resize_grip()
         else:
             self.brand_label.setText("TDE" if brand_pixmap(18) else "◆ TDE")
             if self.divider.isHidden():
@@ -1722,6 +2089,7 @@ class QtAdviceOverlay(QWidget):
             self._fit_height(allow_shrink=True)
             # Only grow (never shrink upward) if async font metrics add a few pixels on next tick.
             QTimer.singleShot(0, lambda: self._fit_height(allow_shrink=False))
+            self._position_resize_grip()
         if self._restore_full_pos is not None:
             self.move(self._restore_full_pos)
             self._restore_full_pos = None
@@ -1915,7 +2283,7 @@ class QtAdviceOverlay(QWidget):
         body.setSpacing(5)
         targets = set(item.get("three_star_ids") or [])
         for unit in (item.get("key_units") or [])[:5]:
-            body.addWidget(ChampionPortrait(unit, self.icon_cache, size=36, is_star=unit["id"] in targets))
+            body.addWidget(ChampionPortrait(unit, self.icon_cache, size=self._portrait_px(36), is_star=unit["id"] in targets))
         body.addStretch(1)
 
         meta = QVBoxLayout()
@@ -1952,6 +2320,7 @@ class QtAdviceOverlay(QWidget):
         cl.setSpacing(6)
 
         compact = self._compact_comp_id is not None
+        sona_plan = payload.get("sona_plan")
         if not compact:
             top = QHBoxLayout()
             top.setSpacing(5)
@@ -1959,7 +2328,15 @@ class QtAdviceOverlay(QWidget):
             nm.setFont(qfont(10, True))
             nm.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
             top.addWidget(nm, 1)
-            if payload.get("pace_badge"):
+            if sona_plan and (self.on_set_sona_track or self.on_toggle_sona_track):
+                cur_tr = sona_plan.get("track") or "ap"
+                def _pick_track(nxt):
+                    if self.on_set_sona_track:
+                        self.on_set_sona_track(nxt)
+                    elif self.on_toggle_sona_track:
+                        self.on_toggle_sona_track()
+                top.addWidget(_TrackSlideSwitch(cur_tr, _pick_track, scale=self.overlay_scale * self._font_scale))
+            elif payload.get("pace_badge"):
                 top.addWidget(pill_badge(payload["pace_badge"]))
             if self.on_toggle_list:
                 top.addWidget(_mini_btn("看推荐", lambda: self.on_toggle_list(True)))
@@ -1967,36 +2344,281 @@ class QtAdviceOverlay(QWidget):
                 top.addWidget(_mini_btn("解锁", lambda: self._handle_lock_comp(None)))
             cl.addLayout(top)
 
-            roster = payload.get("roster") or []
-            has_board = bool(payload.get("has_board_evidence"))
-            in_combat = bool(payload.get("in_combat"))
-            if roster:
-                grid = QGridLayout()
-                grid.setHorizontalSpacing(5)
-                grid.setVerticalSpacing(5)
-                for idx, unit in enumerate(roster[:10]):
-                    r, c = divmod(idx, 5)
-                    in_shop = bool(unit.get("in_shop"))
-                    owned = bool(unit.get("owned"))
-                    # Only dim unowned roster portraits during preparation phase, never during combat.
-                    dim = has_board and (not in_combat) and not owned and not in_shop
-                    uid_cur = unit.get("id")
-                    is_three = bool(unit.get("is_three_star"))
-                    click_cb = (
-                        (lambda u=uid_cur, t=is_three: self.on_toggle_unit_star(u, t))
-                        if (self.on_toggle_unit_star and uid_cur) else None
-                    )
-                    grid.addWidget(
+            if sona_plan:
+                phase_row = QHBoxLayout()
+                phase_row.setSpacing(3)
+                active_pid = sona_plan.get("active_phase")
+                for ph in (sona_plan.get("phases") or []):
+                    pid = ph["id"]
+                    phase_row.addWidget(_mini_btn(
+                        ph["label"],
+                        lambda _=False, p=pid: self.on_set_sona_phase(p) if self.on_set_sona_phase else None,
+                        active=(pid == active_pid),
+                        tooltip="切换琴女阶段视图（再次点击当前阶段恢复自动跟随等级）",
+                    ))
+                phase_row.addStretch(1)
+                if self.on_open_s19_tab or self.on_open_s19_tools:
+                    phase_row.addWidget(_mini_btn(
+                        "合奏池",
+                        lambda: (self.on_open_s19_tab("collab") if self.on_open_s19_tab else self.on_open_s19_tools()),
+                        active=(not sona_plan.get("has_collab_pool")),
+                        tooltip="打开琴女合奏池反查：点选 2~3 张合奏卡唯一定位本局合奏池并同步商店高亮",
+                    ))
+                    phase_row.addWidget(_mini_btn(
+                        "史密奇",
+                        lambda: (self.on_open_s19_tab("smeech") if self.on_open_s19_tab else self.on_open_s19_tools()),
+                        active=False,
+                        tooltip="打开史密奇 9 非单人羁绊实时计算器",
+                    ))
+                cl.addLayout(phase_row)
+
+                pbanner = QFrame()
+                pbanner.setStyleSheet(
+                    "QFrame { background: rgba(229, 197, 122, 0.12); "
+                    "border: 1px solid rgba(229, 197, 122, 0.42); border-radius: 8px; }"
+                )
+                pbl = QVBoxLayout(pbanner)
+                pbl.setContentsMargins(8, 5, 8, 5)
+                pbl.setSpacing(2)
+                ph_lbl = QLabel(sona_plan.get("headline") or "")
+                ph_lbl.setWordWrap(True)
+                ph_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700; border: none; background: transparent;")
+                pbl.addWidget(ph_lbl)
+                if sona_plan.get("tip"):
+                    pt_lbl = QLabel(sona_plan["tip"])
+                    pt_lbl.setWordWrap(True)
+                    pt_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 10.5px; border: none; background: transparent;")
+                    pbl.addWidget(pt_lbl)
+                if active_pid in ("smeech", "lv9") and (
+                    self.on_capture_smeech_snapshot
+                    or self.on_edit_smeech_snapshot
+                    or self.on_toggle_smeech_unlocked
+                ):
+                    snap_row = QHBoxLayout()
+                    snap_row.setSpacing(4)
+                    snap_locked = bool(sona_plan.get("snapshot_locked"))
+                    sm_unlocked = bool(sona_plan.get("smeech_unlocked"))
+                    if active_pid == "smeech" and not sm_unlocked:
+                        if self.on_capture_smeech_snapshot:
+                            snap_lbl = (
+                                f"📸 重拍({sona_plan.get('snapshot_count', 0)}人)"
+                                if snap_locked else "📸 拍快照"
+                            )
+                            snap_row.addWidget(_mini_btn(
+                                snap_lbl,
+                                self.on_capture_smeech_snapshot,
+                                active=snap_locked,
+                                tooltip="冻结当前场上棋子为快照，彻底防止史密奇方案随战斗帧反复横跳",
+                            ))
+                        if self.on_edit_smeech_snapshot:
+                            snap_row.addWidget(_mini_btn(
+                                "✎ 改棋子",
+                                self.on_edit_smeech_snapshot,
+                                active=False,
+                                tooltip="打开置顶小浮窗，一键删掉已卖旧卡或微调棋子，实时锁定差哪 1~2 张卡",
+                            ))
+                        if snap_locked and self.on_clear_smeech_snapshot:
+                            snap_row.addWidget(_mini_btn(
+                                "× 解除",
+                                self.on_clear_smeech_snapshot,
+                                active=False,
+                                tooltip="解除快照锁定，恢复自动识别",
+                            ))
+                    snap_row.addStretch(1)
+                    if self.on_toggle_smeech_unlocked:
+                        snap_row.addWidget(_mini_btn(
+                            "✓ 已解史密奇" if sm_unlocked else "标记已解史密奇",
+                            self.on_toggle_smeech_unlocked,
+                            active=sm_unlocked,
+                            tooltip="解完史密奇后点击直接切入「9级拼5费 → 10级大成」视图（再点可撤销）",
+                        ))
+                    pbl.addLayout(snap_row)
+                cl.addWidget(pbanner)
+
+            smeech_rec_units = list((sona_plan or {}).get("smeech_recognized_units") or ())
+            smeech_sols = list((sona_plan or {}).get("smeech_solutions") or ())
+            use_smeech_two_row = bool(
+                sona_plan
+                and sona_plan.get("active_phase") == "smeech"
+                and not sona_plan.get("smeech_unlocked")
+                and smeech_rec_units
+            )
+            if use_smeech_two_row:
+                # Row 1: Currently recognized / snapshotted board units
+                rec_src = str(sona_plan.get("smeech_recognized_source") or "recap")
+                sm_cnt = int(sona_plan.get("smeech_count") or 0)
+                if rec_src == "snapshot":
+                    r1_title = f"📸 快照棋子（{len(smeech_rec_units)}人 · {sm_cnt}/9 非单人）"
+                elif rec_src == "recap":
+                    r1_title = f"识别到的场上棋子（{len(smeech_rec_units)}人 · {sm_cnt}/9 非单人）"
+                else:
+                    r1_title = f"当前盘面棋子（{len(smeech_rec_units)}人 · {sm_cnt}/9 非单人）"
+                r1_box = QFrame()
+                r1_box.setStyleSheet(
+                    "QFrame { background: rgba(255, 255, 255, 0.04); "
+                    "border: 1px solid rgba(229, 197, 122, 0.24); border-radius: 7px; }"
+                )
+                r1_lay = QVBoxLayout(r1_box)
+                r1_lay.setContentsMargins(6, 4, 6, 5)
+                r1_lay.setSpacing(3)
+                r1_lbl = QLabel(r1_title)
+                r1_lbl.setStyleSheet(
+                    f"color: {FG_SOFT_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                )
+                r1_lay.addWidget(r1_lbl)
+                r1_grid = QGridLayout()
+                r1_grid.setHorizontalSpacing(4)
+                r1_grid.setVerticalSpacing(3)
+                r1_cols = 5 if len(smeech_rec_units) <= 5 else 5
+                for idx, unit in enumerate(smeech_rec_units[:10]):
+                    rr, cc = divmod(idx, r1_cols)
+                    r1_grid.addWidget(
                         ChampionPortrait(
-                            unit, self.icon_cache, size=40,
-                            is_star=is_three,
+                            unit, self.icon_cache, size=self._portrait_px(32),
                             stars=int(unit.get("stars") or 0),
-                            owned=owned, in_shop=in_shop, dim=dim, show_name=True,
-                            on_click=click_cb,
+                            owned=True, in_shop=bool(unit.get("in_shop")), dim=False, show_name=True,
                         ),
-                        r, c, Qt.AlignmentFlag.AlignCenter,
+                        rr, cc, Qt.AlignmentFlag.AlignCenter,
                     )
-                cl.addLayout(grid)
+                r1_lay.addLayout(r1_grid)
+                cl.addWidget(r1_box)
+
+                # Row 2: Non-unique Smeech completion combos (only min_add and min_add + 1)
+                r2_box = QFrame()
+                r2_box.setStyleSheet(
+                    "QFrame { background: rgba(72, 199, 142, 0.07); "
+                    "border: 1px solid rgba(72, 199, 142, 0.34); border-radius: 7px; }"
+                )
+                r2_lay = QVBoxLayout(r2_box)
+                r2_lay.setContentsMargins(6, 4, 6, 5)
+                r2_lay.setSpacing(4)
+                min_add = sona_plan.get("smeech_min_add_count")
+                if sm_cnt >= 9:
+                    r2_title = "✓ 已凑齐 9/9 非单人羁绊，9级上场/备战即可直接解锁史密奇！"
+                    r2_lbl = QLabel(r2_title)
+                    r2_lbl.setWordWrap(True)
+                    r2_lbl.setStyleSheet(
+                        f"color: {SUCCESS_HEX}; font-size: 10.5px; font-weight: 700; border: none; background: transparent;"
+                    )
+                    r2_lay.addWidget(r2_lbl)
+                elif smeech_sols:
+                    tier_hint = (
+                        f"最少 {min_add} 张 · 仅列 {min_add}~{min_add + 1} 张组合"
+                        if isinstance(min_add, int) and min_add >= 1
+                        else "可补齐组合"
+                    )
+                    r2_lbl = QLabel(f"可补齐羁绊组合（{tier_hint}）")
+                    r2_lbl.setStyleSheet(
+                        f"color: {SUCCESS_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                    )
+                    r2_lay.addWidget(r2_lbl)
+                    for sol in smeech_sols[:5]:
+                        sol_row = QFrame()
+                        has_shop = int(sol.get("shop_hits") or 0) > 0
+                        is_min = bool(sol.get("is_min"))
+                        sol_bg = "rgba(72, 199, 142, 0.16)" if has_shop else "rgba(255, 255, 255, 0.04)"
+                        sol_bd = "rgba(72, 199, 142, 0.58)" if has_shop else (
+                            "rgba(229, 197, 122, 0.36)" if is_min else "rgba(255, 255, 255, 0.12)"
+                        )
+                        sol_row.setStyleSheet(
+                            f"QFrame {{ background: {sol_bg}; border: 1px solid {sol_bd}; border-radius: 6px; }}"
+                        )
+                        new_t_txt = "、".join(sol.get("new_traits") or ())
+                        sol_row.setToolTip(
+                            f"补亮羁绊：{new_t_txt or '9/9 非单人'} · 费用约 {sol.get('gold_cost', 0)} 金"
+                        )
+                        srl = QHBoxLayout(sol_row)
+                        srl.setContentsMargins(5, 3, 5, 3)
+                        srl.setSpacing(4)
+                        cnt_n = int(sol.get("add_count") or len(sol.get("add_units") or ()))
+                        badge_txt = f"最少{cnt_n}张" if is_min else f"+1·{cnt_n}张"
+                        badge_fg = GOLD_BRIGHT_HEX if is_min else "#9ED4FF"
+                        badge_bg = "rgba(229, 197, 122, 0.18)" if is_min else "rgba(92, 200, 255, 0.15)"
+                        blbl = QLabel(badge_txt)
+                        blbl.setStyleSheet(
+                            f"color: {badge_fg}; background: {badge_bg}; border: none; "
+                            "border-radius: 4px; padding: 1px 4px; font-size: 9.5px; font-weight: 700;"
+                        )
+                        srl.addWidget(blbl)
+                        drops = list(sol.get("drop_units") or ())
+                        if drops:
+                            drop_txt = "下" + "/".join(d.get("name", "") for d in drops) + "→"
+                            dlbl = QLabel(drop_txt)
+                            dlbl.setStyleSheet(
+                                "color: #FF9C9C; font-size: 9.5px; font-weight: 600; border: none; background: transparent;"
+                            )
+                            srl.addWidget(dlbl)
+                        adds = list(sol.get("add_units") or ())
+                        for a_idx, au in enumerate(adds):
+                            if a_idx > 0:
+                                pl_lbl = QLabel("+")
+                                pl_lbl.setStyleSheet(
+                                    f"color: {MUTED_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                                )
+                                srl.addWidget(pl_lbl)
+                            srl.addWidget(
+                                ChampionPortrait(
+                                    au, self.icon_cache, size=self._portrait_px(22),
+                                    owned=False, in_shop=bool(au.get("in_shop")), dim=False, show_name=False,
+                                )
+                            )
+                            un_lbl = QLabel(au.get("name") or "")
+                            un_fg = SUCCESS_HEX if au.get("in_shop") else FG_HEX
+                            un_lbl.setStyleSheet(
+                                f"color: {un_fg}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                            )
+                            srl.addWidget(un_lbl)
+                        srl.addStretch(1)
+                        nt_short = "/".join((sol.get("new_traits") or ())[:2])
+                        if nt_short:
+                            nt_lbl = QLabel("+" + nt_short)
+                            nt_lbl.setStyleSheet(
+                                f"color: {MUTED_HEX}; font-size: 9.5px; border: none; background: transparent;"
+                            )
+                            srl.addWidget(nt_lbl)
+                        r2_lay.addWidget(sol_row)
+                else:
+                    no_lbl = QLabel("当前人口下暂无免换大阵解法 · 点上方「✎ 改棋子」微调盘面或先拉9级")
+                    no_lbl.setWordWrap(True)
+                    no_lbl.setStyleSheet(
+                        f"color: {MUTED_HEX}; font-size: 10px; border: none; background: transparent;"
+                    )
+                    r2_lay.addWidget(no_lbl)
+                cl.addWidget(r2_box)
+            else:
+                if sona_plan and sona_plan.get("active_phase") != "lv10" and sona_plan.get("phase_roster"):
+                    roster = sona_plan["phase_roster"]
+                else:
+                    roster = payload.get("roster") or []
+                has_board = bool(payload.get("has_board_evidence"))
+                in_combat = bool(payload.get("in_combat"))
+                if roster:
+                    grid = QGridLayout()
+                    grid.setHorizontalSpacing(5)
+                    grid.setVerticalSpacing(5)
+                    for idx, unit in enumerate(roster[:10]):
+                        r, c = divmod(idx, 5)
+                        in_shop = bool(unit.get("in_shop"))
+                        owned = bool(unit.get("owned"))
+                        # Only dim unowned roster portraits during preparation phase, never during combat.
+                        dim = has_board and (not in_combat) and not owned and not in_shop
+                        uid_cur = unit.get("id")
+                        is_three = bool(unit.get("is_three_star"))
+                        click_cb = (
+                            (lambda u=uid_cur, t=is_three: self.on_toggle_unit_star(u, t))
+                            if (self.on_toggle_unit_star and uid_cur) else None
+                        )
+                        grid.addWidget(
+                            ChampionPortrait(
+                                unit, self.icon_cache, size=self._portrait_px(40),
+                                is_star=is_three,
+                                stars=int(unit.get("stars") or 0),
+                                owned=owned, in_shop=in_shop, dim=dim, show_name=True,
+                                on_click=click_cb,
+                            ),
+                            r, c, Qt.AlignmentFlag.AlignCenter,
+                        )
+                    cl.addLayout(grid)
 
             if payload.get("roster_progress_line"):
                 pr = QLabel(payload["roster_progress_line"])
@@ -2006,6 +2628,15 @@ class QtAdviceOverlay(QWidget):
                     "border-radius: 6px; padding: 3px 7px; font-size: 10.5px; font-weight: 600;"
                 )
                 cl.addWidget(pr)
+        elif sona_plan and sona_plan.get("headline"):
+            sp_c = QLabel(sona_plan["headline"])
+            sp_c.setWordWrap(True)
+            sp_c.setStyleSheet(
+                f"background: rgba(229, 197, 122, 0.14); color: {GOLD_BRIGHT_HEX}; "
+                "border: 1px solid rgba(229, 197, 122, 0.40); border-radius: 7px; "
+                "padding: 3px 7px; font-size: 10.5px; font-weight: 700;"
+            )
+            cl.addWidget(sp_c)
         if payload.get("unlock_line"):
             ul = QLabel("🔒 " + payload["unlock_line"])
             ul.setWordWrap(True)
@@ -2396,7 +3027,7 @@ class QtAdviceOverlay(QWidget):
         return payload.get("default_detail")
 
     def update_structured(self, payload, show, catalog=None):
-        if self._dragging:
+        if self._dragging or self._resizing:
             self._deferred_structured = (payload, show, catalog)
             return
         self._catalog = catalog
@@ -2602,14 +3233,40 @@ class QtAdviceOverlay(QWidget):
                     sh.setStyleSheet(f"background: {SUCCESS_BG}; color: {SUCCESS_HEX}; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 700;")
                     self.structured_layout.addWidget(sh)
                 self._add_owned_augments_row(payload)
-            if payload.get("footer") and not compact:
-                ft = QLabel(payload["footer"])
-                ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
-                self.structured_layout.addWidget(ft)
+            show_collab_shortcut = bool(
+                not compact
+                and (self.on_open_s19_tab or self.on_open_s19_tools)
+                and mode in ("comps", "locked")
+            )
+            if (payload.get("footer") or show_collab_shortcut) and not compact:
+                foot_row = QHBoxLayout()
+                # Leave right padding so the bottom-right resize grip never overlaps the collab shortcut button.
+                foot_row.setContentsMargins(0, 0, 14 if show_collab_shortcut else 0, 0)
+                foot_row.setSpacing(6)
+                if payload.get("footer"):
+                    ft = QLabel(payload["footer"])
+                    ft.setWordWrap(True)
+                    ft.setStyleSheet(f"color: {MUTED_HEX}; font-size: 10px;")
+                    foot_row.addWidget(ft, 1)
+                else:
+                    foot_row.addStretch(1)
+                if show_collab_shortcut:
+                    gid = payload.get("collab_group_id") or (payload.get("sona_plan") or {}).get("collab_group_id")
+                    has_collab = bool(payload.get("has_collab_pool") or (payload.get("sona_plan") or {}).get("has_collab_pool"))
+                    collab_lbl = f"🎵 合奏#{gid}" if gid else ("🎵 已选合奏" if has_collab else "🎵 选合奏")
+                    collab_btn = _mini_btn(
+                        collab_lbl,
+                        lambda: (self.on_open_s19_tab("collab") if self.on_open_s19_tab else self.on_open_s19_tools()),
+                        active=has_collab,
+                        tooltip="快捷打开琴女合奏棋子选择（不切出游戏即可定本局合奏池并一键锁琴女）",
+                    )
+                    foot_row.addWidget(collab_btn, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                self.structured_layout.addLayout(foot_row)
 
             # Deeply polish & activate the off-tree container BEFORE touching the visible overlay!
-            if self._font_scale > 1.01:
-                _apply_font_scale_recursive(new_container, self._font_scale)
+            eff_scale = self._effective_font_scale()
+            if abs(eff_scale - 1.0) >= 0.01:
+                _apply_font_scale_recursive(new_container, eff_scale)
             _show_layout_widgets(new_layout)
             new_layout.invalidate()
             new_layout.activate()

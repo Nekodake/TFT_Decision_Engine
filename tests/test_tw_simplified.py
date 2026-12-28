@@ -176,11 +176,10 @@ class TwSimplifiedCompatibilityTests(unittest.TestCase):
             refresh_all_qt_i18n()
             self.assertEqual(lbl.text(), "亚索 · 心之钢 · 设置窗口")
 
-            # QtApp header server_combo + QtSettingsDialog server_switch
+            # Language switcher lives cleanly inside QtSettingsDialog (no longer cluttering QtApp header)
             win = QtApp(start_hotkeys=False)
             self.addCleanup(win.close)
-            self.assertIsNotNone(win.server_combo)
-            self.assertEqual(win.server_combo.count(), 3)
+            self.assertFalse(hasattr(win, "server_combo"))
             with tempfile.TemporaryDirectory() as tmp:
                 p = Path(tmp) / "overlay.json"
                 saved = save_overlay_prefs({"x": 100, "y": 50, "language": "zh_MY"}, path=p)
@@ -195,8 +194,9 @@ class TwSimplifiedCompatibilityTests(unittest.TestCase):
             dlg = QtSettingsDialog(win, parent=win)
             self.addCleanup(dlg.close)
             self.assertEqual(set(dlg.server_switch._buttons.keys()), {"zh_CN", "zh_MY", "zh_TW"})
+            self.assertEqual(dlg.server_switch._buttons["zh_CN"].text(), "国服简中")
             self.assertEqual(dlg.server_switch._buttons["zh_MY"].text(), "台服简中")
-            self.assertEqual(win.server_combo.itemText(1), "台服简中")
+            self.assertEqual(dlg.server_switch._buttons["zh_TW"].text(), "台服繁中")
 
             # Switch via set_language_mode (avoid mutating real overlay.json by patching persist)
             real_set_lang = set_language
@@ -206,11 +206,10 @@ class TwSimplifiedCompatibilityTests(unittest.TestCase):
             ):
                 win.set_language_mode("zh_MY")
                 self.assertEqual(get_language(), "zh_MY")
-                self.assertEqual(win.server_combo.currentData(), "zh_MY")
                 self.assertEqual(dlg.server_switch.value(), "zh_MY")
-                self.assertEqual(win.server_combo.itemText(0), "国服简中")
-                self.assertEqual(win.server_combo.itemText(1), "台服简中")
-                self.assertEqual(win.server_combo.itemText(2), "台服繁中")
+                self.assertEqual(dlg.server_switch._buttons["zh_CN"].text(), "国服简中")
+                self.assertEqual(dlg.server_switch._buttons["zh_MY"].text(), "台服简中")
+                self.assertEqual(dlg.server_switch._buttons["zh_TW"].text(), "台服繁中")
                 self.assertIn("犽宿", win.status_label.text())
                 win.reset_overlay_prefs()
                 self.assertEqual(win.overlay_prefs["language"], "zh_MY")

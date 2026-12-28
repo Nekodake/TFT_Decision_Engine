@@ -3,6 +3,7 @@ from collections import Counter
 from contextvars import copy_context
 import ctypes
 from ctypes import wintypes
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -18,13 +19,15 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QCursor, QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout,
-    QMenu, QProgressBar, QSystemTrayIcon, QVBoxLayout, QWidget,
+    QMenu, QProgressBar, QSizePolicy, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 from .localized import QComboBox, QLabel, QMainWindow, QPushButton, refresh_all_qt_i18n
-from ..i18n import LANGUAGE_CHOICES, LANGUAGE_ORDER, get_language, set_language, ui_text
+from ..i18n import LANGUAGE_ORDER, get_language, set_language, ui_text
 
 from .. import APP_VERSION, RELEASES_URL, capture, check_latest_release, diagnostics as debug
-from ..augment_pillar import augment_icon_directory, fetch_augment_icons
+from ..augment_pillar import (
+    augment_icon_directory, fetch_augment_icons, match_pillar_icon_to_modal_choices,
+)
 from ..autostart import is_autostart_enabled, set_autostart_enabled, sync_autostart_entry
 from ..board_directions import BoardScanStabilizer, DirectionStabilizer, recommend_directions
 from ..board_scanner import FastBoardScanner
@@ -34,6 +37,10 @@ from ..custom_comps import clone_from_existing_comp, delete_custom_comp, upsert_
 from ..daily_update import DailyCompUpdater
 from ..data import DATA, DataStore, atomic_json
 from ..hotkeys import CaptureHotkey, load_hotkey_config
+from ..jcc_data import (
+    JCC_GUIDE_PROVIDER, JCC_PROVIDER, apply_jcc_snapshot, fetch_dataj_snapshot,
+    fetch_jcc_rankings_mirror, load_local_jcc_snapshot, save_local_jcc_snapshot,
+)
 from ..lookup import compare_augments, find_comp
 from ..match_timeline import MatchTimeline
 from ..model_api import ModelSettings
@@ -44,14 +51,14 @@ from ..overlay_model import (
 )
 from ..recap import RecapRecognizer
 from ..single_instance import SingleInstanceGuard, activate_existing_window
-from ..unit_identity import fetch_portraits, reference_directory
+from ..unit_identity import fetch_jcc_portraits, fetch_portraits, jcc_reference_directory, reference_directory
 from ..visual_attributes import ItemIcons, base_item_id, fetch_items, item_directory
 from .calibration_dialog import QtCalibrationDialog
 from .custom_comp_editor import QtCustomCompEditorDialog
 from .dialogs import (
     QtAugmentHelperDialog, QtChangelogDialog, QtCompDetailDialog, QtCompPoolDialog,
-    QtDiagnosticsDialog, QtQuickAddAugmentDialog, QtSettingsDialog, QtSponsorsDialog,
-    QtTimelineDialog, QtUpdateDialog, QtWelcomeGuideDialog,
+    QtDiagnosticsDialog, QtQuickAddAugmentDialog, QtSettingsDialog, QtSmeechSnapshotDialog,
+    QtSponsorsDialog, QtTimelineDialog, QtUpdateDialog, QtWelcomeGuideDialog,
 )
 from .overlay import QtAdviceOverlay
 from .quick_lookup import QUICK_LOOKUP_TITLE, QtQuickLookupOverlay, QtQuickLookupPanel
@@ -63,10 +70,10 @@ from .theme import (
     apply_overlay_capture_visibility, brand_pixmap,
     qfont, set_overlay_allow_capture, set_windows_app_id,
 )
-from .widgets import PillToggle
+from .widgets import PillToggle, SegmentedSwitch
 
 
-ASSISTANT_TITLES = ("云顶决策助手", "云顶即时建议", QUICK_LOOKUP_TITLE)
+ASSISTANT_TITLES = ("云铲决策助手", "云顶决策助手", "云顶即时建议", QUICK_LOOKUP_TITLE)
 
 
 def _parse_stage_tuple(stage):
@@ -109,6 +116,15 @@ def _is_suspected_scout_frame(prev_scan, new_scan):
     prev_traits = {t.get("id") for t in (prev_scan.get("traits") or ()) if t.get("id") and t.get("active")}
     new_traits = {t.get("id") for t in (new_scan.get("traits") or ()) if t.get("id") and t.get("active")}
     if len(prev_traits) >= 2 and len(new_traits) >= 2 and not (prev_traits & new_traits):
+        return True
+    # Viewing an opponent's board hides the bottom shop/level/gold bar; even 1 disjoint active trait
+    # (or 2+ sudden bench items) with no shop HUD is a clear scout frame.
+    no_shop_hud = (
+        new_scan.get("level") is None
+        and new_scan.get("gold") is None
+        and not any(new_scan.get("shop_units") or ())
+    )
+    if no_shop_hud and len(prev_traits) >= 2 and len(new_traits) >= 1 and not (prev_traits & new_traits):
         return True
     prev_eq = {base_item_id(x) for x in (prev_scan.get("equipped_items") or ()) if x and "Component_" not in x}
     new_eq = {base_item_id(x) for x in (new_scan.get("equipped_items") or ()) if x and "Component_" not in x}
@@ -175,7 +191,7 @@ class QtApp(QMainWindow):
 
     def __init__(self, resume=None, auto_capture=False, *, start_hotkeys=True):
         super().__init__()
-        self.setWindowTitle("云顶决策助手 · TDE")
+        self.setWindowTitle("云铲决策助手 · TDE")
         self.setWindowIcon(app_icon())
         self.resize(1280, 840)
         self.setMinimumSize(1060, 680)
@@ -194,7 +210,6 @@ class QtApp(QMainWindow):
         self.unlocked_champions = set()
         self.gwen_salvage_encounter = False
         self.excluded_comps = set()
-        self.comp_pool = load_comp_pool()
         self.timeline = MatchTimeline()
 
         prefs = load_overlay_prefs()
@@ -207,6 +222,11 @@ class QtApp(QMainWindow):
         self.overlay_compat_mode = bool(prefs.get("overlay_compat_mode", False))
         self.hover_detail_popup = bool(prefs.get("hover_detail_popup", True))
         self.overlay_font_scale = str(prefs.get("overlay_font_scale") or "normal").strip().lower()
+        self.overlay_scale = float(prefs.get("overlay_scale", 1.0))
+        self.game_client = "jcc" if str(prefs.get("game_client") or "tft").strip().lower() == "jcc" else "tft"
+        self.comp_pool = load_comp_pool(client_mode=self.game_client)
+        self._tft_catalog = None
+        self._jcc_snapshot = None
         self.minimize_to_tray = bool(prefs.get("minimize_to_tray", False))
         self.launch_at_startup = bool(prefs.get("launch_at_startup", False) or is_autostart_enabled())
         self.overlay_prefs["launch_at_startup"] = self.launch_at_startup
@@ -272,6 +292,8 @@ class QtApp(QMainWindow):
         self._prev_match_shop = None
         self._prev_match_upgrade_slots = [False] * 5
         self._match_counted_slots = {}
+        self._match_flickered_slots = set()
+        self._match_pending_vanish = {}
         self.manual_owned_items = Counter()
         self.manual_ignored_items = set()
         self._empty_scan_streak = 0
@@ -286,6 +308,8 @@ class QtApp(QMainWindow):
         self.comp_updater = DailyCompUpdater(self.store)
         self.comp_update_results = queue.Queue()
         self.comp_update_running = False
+        self.jcc_sync_results = queue.Queue()
+        self.jcc_sync_running = False
         self.asset_sync_results = queue.Queue()
         self.asset_sync_running = False
         self.release_check_results = queue.Queue()
@@ -295,9 +319,16 @@ class QtApp(QMainWindow):
         self.windows = []
         self.augment_dialog = None
         self.s19_tools_dialog = None
+        self._quick_aug_dlg = None
+        self._smeech_snap_dlg = None
         self.active_collab_units = []
         self.active_collab_group_id = None
         self.collab_shop_highlight = False
+        self.sona_phase_override = None
+        self.sona_track_override = None
+        self.smeech_highlight_units = []
+        self.smeech_snapshot_units = []
+        self.smeech_manual_unlocked = False
 
         try:
             strategy_config = json.loads((DATA / "config/strategy.json").read_text(encoding="utf-8"))
@@ -320,6 +351,7 @@ class QtApp(QMainWindow):
                 pass
 
         self._build_ui()
+        self._apply_client_theme(self.game_client)
         apply_dark_titlebar(self)
         self.refresh_windows()
 
@@ -342,6 +374,7 @@ class QtApp(QMainWindow):
             self._restore_active_match_state()
 
         self.overlay = self._create_overlay()
+        self.overlay.set_client_mode(self.game_client)
         self.shop_highlight = QtShopHighlightOverlay()
 
         self._drain_timer = QTimer(self)
@@ -379,6 +412,8 @@ class QtApp(QMainWindow):
 
     def _build_ui(self):
         central = QWidget(self)
+        central.setObjectName("MainCentral")
+        self.central_widget = central
         self.setCentralWidget(central)
         main_lay = QVBoxLayout(central)
         main_lay.setContentsMargins(0, 0, 0, 0)
@@ -386,33 +421,46 @@ class QtApp(QMainWindow):
 
         # Header Bar
         header_frame = QFrame()
+        header_frame.setObjectName("MainHeaderBar")
+        self.header_frame = header_frame
         header_frame.setStyleSheet(
-            f"QFrame {{ background-color: {SURFACE_HEX}; border-bottom: 1px solid rgba(229, 197, 122, 0.22); }}"
+            f"QFrame#MainHeaderBar {{ background-color: {SURFACE_HEX}; border-bottom: 1px solid rgba(229, 197, 122, 0.22); }}"
         )
         hl = QHBoxLayout(header_frame)
-        hl.setContentsMargins(18, 10, 18, 10)
-        hl.setSpacing(8)
+        hl.setContentsMargins(14, 9, 14, 9)
+        hl.setSpacing(6)
 
-        logo_pix = brand_pixmap(28)
+        logo_pix = brand_pixmap(26)
         if logo_pix:
             logo_lbl = QLabel()
             logo_lbl.setPixmap(logo_pix)
-            logo_lbl.setFixedSize(28, 28)
+            logo_lbl.setFixedSize(26, 26)
             hl.addWidget(logo_lbl)
 
-        brand = QLabel("云顶决策助手" if logo_pix else "◆  云顶决策助手")
-        brand.setFont(qfont(14, True))
-        brand.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        brand = QLabel("云铲决策助手" if logo_pix else "◆ 云铲决策助手")
+        brand.setFont(qfont(13, True))
+        brand.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; border: none; background: transparent;")
+        brand.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         hl.addWidget(brand)
 
-        self.version_log_btn = QPushButton(f"TDE v{APP_VERSION} · 更新日志")
+        self.version_log_btn = QPushButton(f"v{APP_VERSION}")
         self.version_log_btn.setProperty("variant", "ghost")
-        self.version_log_btn.setToolTip("查看各版本更新日志（本地内置，无需访问 GitHub）")
+        self.version_log_btn.setToolTip(f"TDE v{APP_VERSION} · 点击查看各版本更新日志（本地内置，无需访问 GitHub）")
         self.version_log_btn.setStyleSheet(
-            f"color: {MUTED_HEX}; font-size: 11px; padding: 3px 8px; border-radius: 7px;"
+            f"color: {MUTED_HEX}; font-size: 11px; padding: 3px 7px; border-radius: 7px;"
         )
+        self.version_log_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.version_log_btn.clicked.connect(lambda: self.open_changelog_dialog())
         hl.addWidget(self.version_log_btn)
+
+        self.client_switch = SegmentedSwitch({"tft": "云", "jcc": "铲"}, initial=self.game_client, verbatim=True)
+        self.client_switch.setToolTip("一键切换端游/手游数据源：云 = 云顶之弈 PC 端 / 铲 = 金铲铲之战 PC 端（dataj.cc + DataTFT）")
+        self.client_switch.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        for _k, _b in self.client_switch._buttons.items():
+            _b.setMinimumWidth(30)
+            _b.setStyleSheet("padding: 4px 10px; font-weight: 700;")
+        self.client_switch.changed.connect(self.set_game_client)
+        hl.addWidget(self.client_switch)
 
         self.update_badge_btn = QPushButton("")
         self.update_badge_btn.setProperty("variant", "gold")
@@ -422,63 +470,58 @@ class QtApp(QMainWindow):
         hl.addWidget(self.update_badge_btn)
         hl.addStretch(1)
 
-        self.overlay_toggle = PillToggle("小建议悬浮窗 (F7)")
+        self.overlay_toggle = PillToggle("悬浮窗")
+        self.overlay_toggle.setToolTip("显示 / 隐藏游戏内小建议悬浮窗（快捷键 F7）")
         self.overlay_toggle.setChecked(True)
         self.overlay_toggle.toggled.connect(self.overlay_toggled)
         hl.addWidget(self.overlay_toggle)
 
-        self.opacity_button = QPushButton(f"透明 {int(round(self.overlay_opacity * 100))}%")
+        self.opacity_button = QPushButton(f"透明{int(round(self.overlay_opacity * 100))}%")
         self.opacity_button.setProperty("variant", "ghost")
+        self.opacity_button.setToolTip("循环切换游戏内悬浮窗透明度")
+        self.opacity_button.setStyleSheet("padding: 4px 7px;")
         self.opacity_button.clicked.connect(self.cycle_overlay_opacity)
         hl.addWidget(self.opacity_button)
 
-        s19_btn = QPushButton("S19工具箱")
+        s19_btn = QPushButton("工具箱")
         s19_btn.setProperty("variant", "gold")
-        s19_btn.setToolTip("史密奇 9 羁绊 / 琴女合奏 / 32 解锁表 / 神器·光明·成装双源榜 / 纹章转阵模拟器")
+        s19_btn.setStyleSheet("padding: 4px 9px;")
+        s19_btn.setToolTip("S19 赛季机制工具箱：史密奇 9 羁绊 / 琴女合奏 / 32 解锁表 / 神器·光明·成装双源榜 / 纹章转阵")
         s19_btn.clicked.connect(lambda: self.show_s19_tools("artifacts"))
         hl.addWidget(s19_btn)
 
         self.pool_button = QPushButton("推荐池")
+        self.pool_button.setStyleSheet("padding: 4px 8px;")
         self.pool_button.setToolTip("自由调整盘面推荐池（只从你挑好的常用阵容中推荐）")
         self.pool_button.clicked.connect(self.show_comp_pool)
         hl.addWidget(self.pool_button)
 
-        custom_btn = QPushButton("自建阵容")
-        custom_btn.setToolTip("像金铲铲一样自由摆 4×7 蜂巢站位、配装并填写运营笔记")
+        custom_btn = QPushButton("自建")
+        custom_btn.setStyleSheet("padding: 4px 8px;")
+        custom_btn.setToolTip("自建阵容：像金铲铲一样自由摆 4×7 蜂巢站位、配装并填写运营笔记")
         custom_btn.clicked.connect(lambda: self.show_custom_comp_editor())
         hl.addWidget(custom_btn)
 
-        timeline_btn = QPushButton("本局复盘")
+        timeline_btn = QPushButton("复盘")
+        timeline_btn.setStyleSheet("padding: 4px 8px;")
+        timeline_btn.setToolTip("查看本局复盘时间线")
         timeline_btn.clicked.connect(self.show_timeline)
         hl.addWidget(timeline_btn)
 
-        aug_btn = QPushButton("海克斯自查")
+        aug_btn = QPushButton("海克斯")
+        aug_btn.setStyleSheet("padding: 4px 8px;")
+        aug_btn.setToolTip("海克斯自查与三选一对比工具")
         aug_btn.clicked.connect(self.show_augment_helper)
         hl.addWidget(aug_btn)
 
         set_btn = QPushButton("设置")
+        set_btn.setStyleSheet("padding: 4px 8px;")
         set_btn.clicked.connect(self.show_settings)
         hl.addWidget(set_btn)
 
-        self.server_combo = QComboBox()
-        self.server_combo._i18n_verbatim = True
-        self.server_combo.setMinimumWidth(100)
-        self.server_combo.setMaximumWidth(116)
-        self.server_combo.setCursor(Qt.CursorShape.PointingHandCursor)
-        for code, label in LANGUAGE_CHOICES.items():
-            self.server_combo.addItem(label, code)
-        cur_lang = get_language()
-        cur_idx = self.server_combo.findData(cur_lang)
-        if cur_idx >= 0:
-            self.server_combo.setCurrentIndex(cur_idx)
-        self.server_combo.setToolTip("切换区服与术语显示：国服简中 / 台服简中（如 亚索→犽宿）/ 台服繁中 · 即时生效")
-        self.server_combo.currentIndexChanged.connect(
-            lambda idx: self.set_language_mode(self.server_combo.itemData(idx))
-        )
-        hl.addWidget(self.server_combo)
-
         log_btn = QPushButton("日志")
         log_btn.setProperty("variant", "ghost")
+        log_btn.setStyleSheet("padding: 4px 7px;")
         log_btn.clicked.connect(self.show_diagnostics)
         hl.addWidget(log_btn)
         main_lay.addWidget(header_frame)
@@ -549,8 +592,10 @@ class QtApp(QMainWindow):
 
         # Footer Bar
         footer_frame = QFrame()
+        footer_frame.setObjectName("MainFooterBar")
+        self.footer_frame = footer_frame
         footer_frame.setStyleSheet(
-            f"QFrame {{ background-color: {SURFACE_HEX}; border-top: 1px solid rgba(229, 197, 122, 0.20); }}"
+            f"QFrame#MainFooterBar {{ background-color: {SURFACE_HEX}; border-top: 1px solid rgba(229, 197, 122, 0.20); }}"
         )
         fl = QHBoxLayout(footer_frame)
         fl.setContentsMargins(16, 7, 16, 7)
@@ -596,7 +641,8 @@ class QtApp(QMainWindow):
     def _apply_hotkey_labels(self):
         cap = self.hotkey_config.get("capture", "F8")
         ql = self.hotkey_config.get("quick_lookup", "F7")
-        self.overlay_toggle.setText(f"小建议悬浮窗 ({ql})")
+        self.overlay_toggle.setText("悬浮窗")
+        self.overlay_toggle.setToolTip(f"显示 / 隐藏游戏内小建议悬浮窗（快捷键 {ql}）")
         self.quick_lookup.set_hotkey_labels(cap)
         self.quick_lookup_overlay.panel.set_hotkey_labels(cap)
         self.set_status(f"按 {ql} 显/隐小建议悬浮窗 · 按 {cap} 扫描当前盘面")
@@ -638,7 +684,16 @@ class QtApp(QMainWindow):
             on_exclude_comp=self.toggle_exclude_comp,
             on_clear_excluded=self.clear_excluded_comps,
             on_copy_code=self.copy_team_code,
-            on_open_s19_tools=lambda: self.show_s19_tools("smeech"),
+            on_open_s19_tools=lambda: self.show_s19_tools("smeech", from_overlay=True),
+            on_open_s19_tab=lambda tab: self.show_s19_tools(tab, from_overlay=True),
+            on_set_sona_phase=self.set_sona_phase,
+            on_scale_changed=lambda s: self.set_overlay_scale(s, from_overlay=True),
+            on_capture_smeech_snapshot=self.capture_smeech_snapshot,
+            on_edit_smeech_snapshot=self.open_smeech_snapshot_editor,
+            on_clear_smeech_snapshot=self.clear_smeech_snapshot,
+            on_toggle_smeech_unlocked=self.toggle_smeech_manual_unlocked,
+            on_toggle_sona_track=self.toggle_sona_track,
+            on_set_sona_track=self.set_sona_track,
             on_exit_augment=self.exit_augment_view,
             on_reset_initial=self.reset_overlay_to_initial,
             on_refresh=lambda: self.scan_current_board(trigger="overlay"),
@@ -653,6 +708,15 @@ class QtApp(QMainWindow):
         )
 
     def set_catalog(self, catalog):
+        if catalog.pack.get("client_mode") != "jcc":
+            self._tft_catalog = catalog
+            if self.game_client == "jcc":
+                snap = self._jcc_snapshot or load_local_jcc_snapshot(catalog.season)
+                if snap is not None:
+                    self._jcc_snapshot = snap
+                    catalog = apply_jcc_snapshot(catalog, snap)
+                else:
+                    QTimer.singleShot(150, lambda: self.sync_jcc_rankings(manual=False))
         self.catalog = catalog
         self.ranking_catalog = catalog
         self.recap_recognizer = None
@@ -669,28 +733,166 @@ class QtApp(QMainWindow):
         # Do not auto-relock a previous match's saved target on fresh startup; keep every new session unlocked.
         self.saved_target = None
         self.state.catalog_snapshot = catalog.snapshot
-        debug.record("catalog.loaded", season=catalog.season, patch=catalog.patch, snapshot=catalog.snapshot)
+        client_mode = "jcc" if catalog.pack.get("client_mode") == "jcc" else "tft"
+        debug.record("catalog.loaded", season=catalog.season, patch=catalog.patch, snapshot=catalog.snapshot,
+                     client_mode=client_mode)
+        self.comp_pool = load_comp_pool(season=catalog.season, client_mode=client_mode)
+        self.last_direction_result = None
+        self.last_direction_sig = None
+        if hasattr(self, "direction_stabilizer"):
+            self.direction_stabilizer.reset()
         self.quick_lookup.replace_catalog(catalog)
         self.quick_lookup_overlay.replace_catalog(catalog)
-        self.comp_pool = load_comp_pool(season=catalog.season)
+        if self.s19_tools_dialog is not None:
+            self.s19_tools_dialog.replace_catalog(catalog)
         self._refresh_pool_button()
-        self.set_update_status(self.comp_updater.describe(catalog))
+        if catalog.pack.get("client_mode") == "jcc":
+            has_guides = bool((catalog.pack.get("academy") or {}).get("comps"))
+            src_lbl = f"{JCC_PROVIDER} + {JCC_GUIDE_PROVIDER}" if has_guides else JCC_PROVIDER
+            self.set_update_status(f"金铲铲端 S{catalog.season} ({catalog.patch}) · {src_lbl}")
+        else:
+            self.set_update_status(self.comp_updater.describe(catalog))
         self._ensure_visual_assets(catalog)
+
+    def _apply_client_theme(self, mode=None):
+        """Apply obsidian-gold theme for TFT PC and dark-black with soft pale-blue tint for JCC."""
+        eff = "jcc" if str(mode or self.game_client or "tft").strip().lower() == "jcc" else "tft"
+        if eff == "jcc":
+            jcc_bg = (
+                "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                "stop:0 #112338, stop:0.30 #0C1726, stop:1 #090E16)"
+            )
+            self.setStyleSheet(
+                f"QMainWindow, QWidget#MainCentral {{ background: {jcc_bg}; }}"
+            )
+            if getattr(self, "header_frame", None) is not None:
+                self.header_frame.setStyleSheet(
+                    "QFrame#MainHeaderBar { "
+                    "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                    "stop:0 #13273E, stop:0.5 #101E30, stop:1 #122235); "
+                    "border-bottom: 1px solid rgba(116, 192, 252, 0.36); }"
+                )
+            if getattr(self, "footer_frame", None) is not None:
+                self.footer_frame.setStyleSheet(
+                    "QFrame#MainFooterBar { "
+                    "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                    "stop:0 #101E30, stop:1 #0D1827); "
+                    "border-top: 1px solid rgba(116, 192, 252, 0.28); }"
+                )
+        else:
+            self.setStyleSheet(
+                f"QMainWindow, QWidget#MainCentral {{ background-color: {BG_HEX}; }}"
+            )
+            if getattr(self, "header_frame", None) is not None:
+                self.header_frame.setStyleSheet(
+                    f"QFrame#MainHeaderBar {{ background-color: {SURFACE_HEX}; "
+                    "border-bottom: 1px solid rgba(229, 197, 122, 0.22); }"
+                )
+            if getattr(self, "footer_frame", None) is not None:
+                self.footer_frame.setStyleSheet(
+                    f"QFrame#MainFooterBar {{ background-color: {SURFACE_HEX}; "
+                    "border-top: 1px solid rgba(229, 197, 122, 0.20); }"
+                )
+        if getattr(self, "overlay", None) is not None:
+            self.overlay.set_client_mode(eff)
+        if getattr(self, "quick_lookup_overlay", None) is not None:
+            self.quick_lookup_overlay.apply_client_theme(eff)
+        if getattr(self, "s19_tools_dialog", None) is not None:
+            self.s19_tools_dialog._apply_client_theme()
+
+    def set_game_client(self, mode):
+        mode = "jcc" if str(mode or "").strip().lower() == "jcc" else "tft"
+        self.game_client = mode
+        if hasattr(self, "client_switch") and self.client_switch.value() != mode:
+            self.client_switch.set_value(mode, emit=False)
+        self.overlay_prefs["game_client"] = mode
+        self._persist_overlay_flags()
+        self._apply_client_theme(mode)
+        base = self._tft_catalog or self.catalog
+        if not base:
+            return
+        if mode == "tft":
+            self.set_catalog(base)
+            self.refresh_windows()
+            self.set_status("已切换至云顶之弈端（MetaTFT + TFT Academy）。")
+            debug.record("client_mode.switched", mode="tft")
+            return
+        snap = self._jcc_snapshot or load_local_jcc_snapshot(base.season)
+        if snap is not None:
+            self._jcc_snapshot = snap
+            self.set_catalog(apply_jcc_snapshot(base, snap))
+            self.refresh_windows()
+            has_guides = bool(isinstance(snap.get("guides"), dict) and snap["guides"].get("comps"))
+            src_lbl = f"{JCC_PROVIDER} + {JCC_GUIDE_PROVIDER}" if has_guides else JCC_PROVIDER
+            self.set_status(
+                f"已切换至金铲铲端 · S{snap.get('season', base.season)} ({snap.get('patch', base.patch)}) · {src_lbl}。"
+            )
+            debug.record("client_mode.switched", mode="jcc", patch=snap.get("patch"))
+        else:
+            self.refresh_windows()
+            self.set_status("正在拉取国服金铲铲榜单数据…")
+            self.sync_jcc_rankings(manual=True)
+
+    def sync_jcc_rankings(self, manual=False):
+        base = self._tft_catalog or self.catalog
+        if not base or self.closed or self.jcc_sync_running:
+            return
+        self.jcc_sync_running = True
+        self.set_update_status("正在后台更新金铲铲国服双源榜单（dataj.cc + datatft.com）…")
+        season = base.season
+
+        def run():
+            try:
+                snap = fetch_jcc_rankings_mirror(season=season, timeout=6.0)
+                if snap is None:
+                    snap = fetch_dataj_snapshot(base)
+                save_local_jcc_snapshot(snap, season=season)
+                self.jcc_sync_results.put((snap, None))
+            except Exception as err:
+                self.jcc_sync_results.put((None, str(err)))
+
+        threading.Thread(target=run, name="jcc.rankings_sync", daemon=True).start()
+
+    def drain_jcc_sync(self):
+        try:
+            snap, error = self.jcc_sync_results.get_nowait()
+        except queue.Empty:
+            return
+        self.jcc_sync_running = False
+        if error or not snap:
+            self._jcc_auto_sync_cooldown_until = time.monotonic() + 900.0
+            self.set_update_status(f"金铲铲榜单拉取失败：{error or '未知错误'}")
+            return
+        self._jcc_auto_sync_cooldown_until = time.monotonic() + 3600.0
+        self._jcc_snapshot = snap
+        base = self._tft_catalog or self.catalog
+        if self.game_client == "jcc" and base:
+            self.set_catalog(apply_jcc_snapshot(base, snap))
+            self.set_status(
+                f"金铲铲榜单已更新 · S{snap.get('season', base.season)} ({snap.get('patch', base.patch)}) · {len(snap.get('comps') or [])} 套阵容。"
+            )
 
     def _ensure_visual_assets(self, catalog):
         """On fresh installs without cached icons, fetch Data Dragon portraits & item icons in background."""
         if not catalog or self.asset_sync_running or self.closed:
             return
         try:
+            is_jcc = catalog.pack.get("client_mode") == "jcc"
             p_dir = reference_directory(catalog)
+            jp_dir = jcc_reference_directory(catalog) if is_jcc else None
             i_dir = item_directory(catalog)
             a_dir = augment_icon_directory(catalog)
             need_portraits = not p_dir.is_dir() or len(list(p_dir.glob("*.png"))) < 20
+            need_jcc_portraits = bool(
+                is_jcc
+                and (catalog.pack.get("jcc_hero_portraits") or {})
+                and (jp_dir is None or not jp_dir.is_dir() or len(list(jp_dir.glob("*.png"))) < 20)
+            )
             need_items = not i_dir.is_dir() or len(list(i_dir.glob("*.png"))) < 20
             need_augments = not a_dir.is_dir() or len(list(a_dir.glob("*.png"))) < 50
         except Exception:
             return
-        if not need_portraits and not need_items and not need_augments:
+        if not need_portraits and not need_jcc_portraits and not need_items and not need_augments:
             return
         self.asset_sync_running = True
         self.set_status("正在后台缓存英雄头像、装备与海克斯图标，请稍候…")
@@ -700,6 +902,8 @@ class QtApp(QMainWindow):
             try:
                 if need_portraits:
                     fetch_portraits(catalog)
+                if need_jcc_portraits:
+                    fetch_jcc_portraits(catalog)
                 if need_items:
                     fetch_items(catalog)
                 if need_augments:
@@ -856,7 +1060,20 @@ class QtApp(QMainWindow):
         prefs["recording_mode"] = self.recording_mode
         prefs["hover_detail_popup"] = self.hover_detail_popup
         prefs["overlay_font_scale"] = self.overlay_font_scale
+        prefs["overlay_scale"] = self.overlay_scale
+        prefs["game_client"] = self.game_client
         self.overlay_prefs = save_overlay_prefs(prefs)
+
+    def set_overlay_scale(self, scale, *, from_overlay=False):
+        from ..overlay_model import clamp_overlay_scale
+        val = clamp_overlay_scale(scale)
+        self.overlay_scale = val
+        self.overlay_prefs["overlay_scale"] = val
+        self._persist_overlay_flags()
+        if not from_overlay and self.overlay is not None:
+            self.overlay.set_overlay_scale(val, persist=False)
+        self.set_status(f"悬浮窗大小已调整为 {round(val * 100)}%（可拖拽悬浮窗右下角自由缩放，双击恢复 100%）。")
+        debug.record("overlay.scale_changed", scale=val, from_overlay=bool(from_overlay))
 
     def set_overlay_font_scale(self, mode):
         val = str(mode or "normal").strip().lower()
@@ -1017,7 +1234,7 @@ class QtApp(QMainWindow):
 
     def _refresh_tray_i18n(self):
         if getattr(self, "_tray_icon", None) is not None:
-            self._tray_icon.setToolTip(ui_text(f"云顶决策助手 · TDE v{APP_VERSION}"))
+            self._tray_icon.setToolTip(ui_text(f"云铲决策助手 · TDE v{APP_VERSION}"))
         for act, raw_label in getattr(self, "_tray_action_raw", ()):
             act.setText(ui_text(raw_label))
 
@@ -1029,7 +1246,7 @@ class QtApp(QMainWindow):
         if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(app_icon(), self)
-        tray.setToolTip(ui_text(f"云顶决策助手 · TDE v{APP_VERSION}"))
+        tray.setToolTip(ui_text(f"云铲决策助手 · TDE v{APP_VERSION}"))
         menu = self._build_tray_menu()
         tray.setContextMenu(menu)
         tray.activated.connect(self._on_tray_activated)
@@ -1092,7 +1309,10 @@ class QtApp(QMainWindow):
 
     def copy_team_code(self, code, name=""):
         QApplication.clipboard().setText(code)
-        self.set_status(f"已复制「{name}」小队规划器阵容码（切回游戏 Ctrl+V 直接导入）。")
+        if str(code or "").startswith("【阵容码】"):
+            self.set_status(f"已复制「{name}」金铲铲原生阵容码（切回金铲铲直接粘贴导入）。")
+        else:
+            self.set_status(f"已复制「{name}」小队规划器阵容码（切回游戏 Ctrl+V 直接导入）。")
         debug.record("team_planner.copied", name=name, code=code)
 
     def set_target_comp(self, identifier):
@@ -1103,6 +1323,15 @@ class QtApp(QMainWindow):
             return
         self.state.target_comp = str(identifier) if comp else None
         self._last_shop_fingerprint = None
+        if comp and self.collab_shop_highlight:
+            from ..s19_mechanics import SONA_ID
+            is_sona_target = bool(
+                SONA_ID in (comp.get("units") or ())
+                or "琴女" in str(comp.get("name") or "")
+                or "娑娜" in str(comp.get("name") or "")
+            )
+            if not is_sona_target:
+                self.collab_shop_highlight = False
         if self.state.target_comp:
             self.excluded_comps.discard(self.state.target_comp)
         self.saved_target = {"id": str(identifier), "season": catalog.season, "patch": catalog.patch} if comp else None
@@ -1129,8 +1358,269 @@ class QtApp(QMainWindow):
         self.update_overlay()
 
     def set_overlay_lock_comp(self, comp_id):
+        if str(comp_id or "") != str(self.state.target_comp or ""):
+            self.sona_phase_override = None
+            self.sona_track_override = None
+            self.smeech_highlight_units = []
+            self.smeech_snapshot_units = []
+            self.smeech_manual_unlocked = False
         self.overlay_force_list = False
         self.set_target_comp(comp_id)
+
+    def _live_smeech_snapshot_info(self):
+        from ..s19_mechanics import SMEECH_ID, load_s19_mechanics
+        mech = load_s19_mechanics()
+        champs = mech.get("champions") or {}
+        live = self._get_live_board_for_tools() or {}
+        source = str(live.get("source") or "empty")
+        raw = [u for u in (live.get("units") or ()) if u in champs and u != SMEECH_ID]
+        # NEVER strip high-confidence Output Stats ("recap") units against left-rail traits,
+        # because Page-2 scrolled 1/2 traits are hidden on the left rail and would wrongly drop real board units!
+        if source != "recap":
+            scan = self.last_board_scan or {}
+            live_tids = {t.get("id") for t in (scan.get("traits") or ()) if isinstance(t, dict) and t.get("id")}
+            if live_tids and len(raw) > 1:
+                consistent = [
+                    u for u in raw
+                    if (set((champs[u].get("traits") or ())) & live_tids) or u in self.active_collab_units
+                ]
+                if consistent:
+                    raw = consistent
+        lv = live.get("level")
+        if isinstance(lv, int) and 4 <= lv <= 10:
+            raw = raw[:lv]
+        dedup = list(dict.fromkeys(raw))
+        if not dedup:
+            source = "empty"
+        return dedup, source
+
+    def _refresh_live_recap_now(self):
+        """Synchronously capture a fresh frame from the game window and refresh recap_units before snapshotting."""
+        try:
+            if not self.catalog or not hasattr(self, "window_picker"):
+                return
+            target = self.resolve_capture_target(self.window_picker.currentText())
+            if not target or not capture.is_foreground(target):
+                return
+            img = capture.capture(target, foreground_only=True)
+            if img is None:
+                return
+            if self.recap_recognizer is None:
+                self.recap_recognizer = RecapRecognizer(self.catalog)
+            res = self.recap_recognizer.read(img, side="self")
+            matched = [
+                {
+                    "id": r["id"],
+                    "name": r.get("name") or self.catalog.name(r["id"]),
+                    "score": r.get("score"),
+                    "stars": r.get("stars"),
+                    "stars_known": bool(r.get("stars_known")),
+                }
+                for r in (res.get("rows") or ())
+                if isinstance(r, dict) and r.get("status") == "matched" and r.get("id")
+            ]
+            if matched:
+                if not isinstance(self.last_board_scan, dict):
+                    self.last_board_scan = {}
+                self.last_board_scan["recap_units"] = matched
+        except Exception:
+            pass
+
+    def _live_smeech_snapshot_candidates(self):
+        units, _ = self._live_smeech_snapshot_info()
+        return units
+
+    def capture_smeech_snapshot(self):
+        # Grab a fresh frame right when the player clicks Snapshot instead of relying on a stale 5s-old cache!
+        self._refresh_live_recap_now()
+        units, source = self._live_smeech_snapshot_info()
+        if not units:
+            self.set_status("暂未识别到场上棋子（请先打开游戏右侧【输出统计】），已为你打开「改棋子」浮窗。")
+            self.open_smeech_snapshot_editor()
+            return
+        self.smeech_snapshot_units = list(units)
+        self.sona_phase_override = "smeech"
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        cat = self.ranking_catalog or self.catalog
+        names = "、".join(cat.name(u) for u in units[:9]) if cat else ""
+        lv_now = (self.last_board_scan or {}).get("level")
+        short_note = (
+            f"（当前 {lv_now} 级，输出统计一屏最多 8 人或新上场卡未结算，可点「✎改棋子」补齐）"
+            if isinstance(lv_now, int) and len(units) < lv_now
+            else ""
+        )
+        src_note = (
+            "来自实时【输出统计】"
+            if source == "recap"
+            else "按左侧羁绊推断，打开【输出统计】后重拍更准"
+        )
+        self.set_status(f"已拍下史密奇盘面快照（{len(units)}人·{src_note}：{names}）{short_note}")
+
+    def clear_smeech_snapshot(self):
+        self.smeech_snapshot_units = []
+        self.smeech_highlight_units = []
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        self.set_status("已解除史密奇盘面快照锁定，恢复自动跟随盘面。")
+
+    def apply_smeech_snapshot(self, units, highlight_units=None):
+        self.smeech_snapshot_units = list(dict.fromkeys(str(u) for u in (units or []) if u))
+        if highlight_units is not None:
+            self.smeech_highlight_units = list(dict.fromkeys(str(u) for u in highlight_units if u))
+        if self.smeech_snapshot_units and not self.smeech_manual_unlocked:
+            self.sona_phase_override = "smeech"
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        cat = self.ranking_catalog or self.catalog
+        hl_txt = ""
+        if self.smeech_highlight_units and cat:
+            hl_txt = " · 商店高亮补牌：" + " + ".join(cat.name(u) for u in self.smeech_highlight_units[:4])
+        self.set_status(f"已锁定史密奇盘面快照（{len(self.smeech_snapshot_units)}人）{hl_txt}。")
+
+    def set_sona_track(self, track):
+        if track not in ("ap", "ad"):
+            return
+        if self.sona_track_override == track:
+            return
+        self.sona_track_override = track
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        lbl = "物理·泽丽轨（借合奏过渡泽丽95）" if track == "ad" else "法系·卡牌轨（9级卡牌+史密奇）"
+        self.set_status(f"琴女路线已切换为「{lbl}」，站位、大成名单与商店高亮已同步更新。")
+
+    def toggle_sona_track(self):
+        from ..s19_mechanics import detect_sona_track
+        if self.sona_track_override in ("ap", "ad"):
+            cur = self.sona_track_override
+        else:
+            scan = self.last_board_scan or {}
+            comp_items = [
+                iid for iid in (
+                    list(scan.get("equipped_items") or [])
+                    + list(scan.get("bench_equipped_items") or [])
+                    + list(scan.get("inventory_items") or [])
+                )
+                if iid and "component" not in str(iid).casefold()
+            ]
+            cur = detect_sona_track(self.active_collab_units, completed_items=comp_items)
+        self.set_sona_track("ad" if cur == "ap" else "ap")
+
+    def toggle_smeech_manual_unlocked(self):
+        self.smeech_manual_unlocked = not self.smeech_manual_unlocked
+        if self.smeech_manual_unlocked:
+            self.smeech_snapshot_units = []
+            self.smeech_highlight_units = []
+            # Keep phase_override=None so Lv9 auto-shows ③9级 and leveling to Lv10 auto-advances to ④10级!
+            self.sona_phase_override = None
+            self.set_status("已标记史密奇解锁！9级自动显示过桥阵，升10级自动切换琴女大成。")
+        else:
+            self.sona_phase_override = None
+            self.set_status("已取消史密奇手动解锁标记。")
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+
+    def open_smeech_snapshot_editor(self):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog:
+            return
+        if self._smeech_snap_dlg is not None and self._smeech_snap_dlg.isVisible():
+            self._smeech_snap_dlg.raise_()
+            self._smeech_snap_dlg.activateWindow()
+            return
+        if self.smeech_snapshot_units:
+            init_units = list(self.smeech_snapshot_units)
+            init_source = "snapshot"
+        else:
+            init_units, init_source = self._live_smeech_snapshot_info()
+        dlg = QtSmeechSnapshotDialog(
+            catalog,
+            initial_units=init_units,
+            initial_source=init_source,
+            collab_units=self.active_collab_units,
+            get_live_units=self._live_smeech_snapshot_candidates,
+            get_live_info=self._live_smeech_snapshot_info,
+            on_apply=self.apply_smeech_snapshot,
+            on_clear=self.clear_smeech_snapshot,
+            floating=True,
+            parent=None,
+        )
+        self._smeech_snap_dlg = dlg
+        if self.overlay is not None and self.overlay.isVisible():
+            sr = (QApplication.screenAt(self.overlay.pos()) or QApplication.primaryScreen()).availableGeometry()
+            ox, oy, ow = self.overlay.x(), self.overlay.y(), self.overlay.width()
+            px = ox + ow + 10 if ox + ow + 10 + dlg.width() <= sr.right() else max(sr.left() + 8, ox - dlg.width() - 10)
+            py = max(sr.top() + 8, min(oy, sr.bottom() - dlg.height() - 8))
+            dlg.move(px, py)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+
+    def set_sona_phase(self, phase):
+        if phase and self.sona_phase_override == phase:
+            self.sona_phase_override = None
+            self.set_status("琴女阶段已切回自动跟随等级与解锁进度。")
+        else:
+            self.sona_phase_override = phase
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+
+    def set_smeech_highlight_units(self, units):
+        self.smeech_highlight_units = list(dict.fromkeys(str(u) for u in (units or []) if u))
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        if self.smeech_highlight_units:
+            cat = self.ranking_catalog or self.catalog
+            names = "、".join(cat.name(u) for u in self.smeech_highlight_units[:5]) if cat else ""
+            self.set_status(f"已同步史密奇解锁补牌到商店高亮：{names}。")
+
+    def _find_best_sona_comp_id(self):
+        catalog = self.ranking_catalog or self.catalog
+        if not catalog:
+            return None
+        from ..s19_mechanics import SONA_ID
+        pools = []
+        src = self.quick_lookup.source() if hasattr(self, "quick_lookup") else "metatft"
+        if src == "academy":
+            pools.append((catalog.pack.get("academy") or {}).get("comps") or [])
+            pools.append(catalog.pack.get("comps") or [])
+        else:
+            pools.append(catalog.pack.get("comps") or [])
+            pools.append((catalog.pack.get("academy") or {}).get("comps") or [])
+        for pool in pools:
+            best = None
+            for comp in pool:
+                if not isinstance(comp, dict) or not comp.get("id"):
+                    continue
+                units = comp.get("units") or []
+                nm = str(comp.get("name") or "")
+                has_sona = SONA_ID in units or "琴女" in nm or "娑娜" in nm
+                if not has_sona:
+                    continue
+                priority = 0 if ("琴女" in nm or "娑娜" in nm) else 1
+                avg = float(comp.get("avg") or 9.0)
+                score = (priority, avg)
+                if best is None or score < best[0]:
+                    best = (score, str(comp["id"]))
+            if best is not None:
+                return best[1]
+        return None
+
+    def activate_sona_collab_plan(self, units, group_id=None):
+        self.active_collab_units = list(units or [])
+        self.active_collab_group_id = group_id
+        self.collab_shop_highlight = bool(self.active_collab_units)
+        self.sona_phase_override = None
+        self._last_shop_fingerprint = None
+        sona_cid = self._find_best_sona_comp_id()
+        if sona_cid:
+            self.overlay_force_list = False
+            self.set_target_comp(sona_cid)
+            gid = f"#{group_id} " if group_id else ""
+            self.set_status(f"已锁定琴女阵容并同步 {gid}合奏池，悬浮窗已启用四阶段动态路线指引。")
+        else:
+            self.update_overlay()
+            self.set_status("已开启本局合奏池商店高亮。")
 
     def set_overlay_force_list(self, flag):
         self.overlay_force_list = bool(flag)
@@ -1173,27 +1663,64 @@ class QtApp(QMainWindow):
         if hasattr(self, "pool_tip_bar"):
             self.pool_tip_bar.hide()
 
+    def _current_client_mode(self):
+        cat = self.ranking_catalog or self.catalog
+        if cat is not None and isinstance(getattr(cat, "pack", None), dict):
+            if cat.pack.get("client_mode") == "jcc":
+                return "jcc"
+            if cat.pack.get("client_mode") == "tft":
+                return "tft"
+        return "jcc" if str(getattr(self, "game_client", "tft") or "").strip().lower() == "jcc" else "tft"
+
+    def _pool_counts_for_current_client(self):
+        cat = self.ranking_catalog or self.catalog
+        mode = self._current_client_mode()
+        raw_mt = list(self.comp_pool.get("metatft") or ())
+        raw_ac = list(self.comp_pool.get("academy") or ())
+        raw_cu = list(self.comp_pool.get("custom") or ())
+        if cat is not None and isinstance(getattr(cat, "pack", None), dict):
+            valid_mt = {str(c.get("id")) for c in (cat.pack.get("comps") or []) if c.get("id")}
+            valid_ac = {str(c.get("id")) for c in ((cat.pack.get("academy") or {}).get("comps") or []) if c.get("id")}
+            if valid_mt:
+                raw_mt = [cid for cid in raw_mt if str(cid) in valid_mt]
+            if valid_ac:
+                raw_ac = [cid for cid in raw_ac if str(cid) in valid_ac]
+        else:
+            is_jcc = mode == "jcc"
+            raw_mt = [cid for cid in raw_mt if str(cid).lower().startswith("jcc_") == is_jcc]
+            raw_ac = [cid for cid in raw_ac if str(cid).lower().startswith("jcc_") == is_jcc]
+        return len(raw_mt), len(raw_ac), len(raw_cu)
+
     def _refresh_pool_button(self):
         if not hasattr(self, "pool_button"):
             return
+        mode = self._current_client_mode()
+        client_lbl = "金铲铲" if mode == "jcc" else "云顶"
         enabled = bool(self.comp_pool.get("enabled"))
-        mt_cnt = len(self.comp_pool.get("metatft") or ())
-        ac_cnt = len(self.comp_pool.get("academy") or ())
-        cu_cnt = len(self.comp_pool.get("custom") or ())
+        mt_cnt, ac_cnt, cu_cnt = self._pool_counts_for_current_client()
         total = mt_cnt + ac_cnt + cu_cnt
         if enabled and total > 0:
-            self.pool_button.setText(f"推荐池 ({total})")
+            self.pool_button.setText(f"推荐池({total})")
             self.pool_button.setProperty("variant", "gold")
+            self.pool_button.setToolTip(
+                f"{client_lbl}端自定义推荐池生效中（共 {total} 套，与另一端独立保存）"
+            )
         else:
             self.pool_button.setText("推荐池")
             self.pool_button.setProperty("variant", "")
+            self.pool_button.setToolTip(
+                f"自由调整{client_lbl}端盘面推荐池（与另一端独立保存，只从挑好的常用阵容中推荐）"
+            )
         self.pool_button.style().unpolish(self.pool_button)
         self.pool_button.style().polish(self.pool_button)
         if hasattr(self, "pool_tip_bar"):
             self.pool_tip_bar.setVisible((not enabled) and (not getattr(self, "_pool_tip_dismissed", False)))
 
     def apply_comp_pool(self, pool):
-        self.comp_pool = save_comp_pool(pool)
+        mode = self._current_client_mode()
+        payload = dict(pool or {})
+        payload["client_mode"] = mode
+        self.comp_pool = save_comp_pool(payload)
         self.last_direction_result = None
         self.last_direction_sig = None
         self.direction_stabilizer.reset()
@@ -1202,13 +1729,15 @@ class QtApp(QMainWindow):
         self.quick_lookup_overlay.panel.render_list(keep_selection=True)
         self.update_overlay()
         if self.comp_pool.get("enabled"):
-            mt_n = len(self.comp_pool.get("metatft") or ())
-            ac_n = len(self.comp_pool.get("academy") or ())
-            cu_n = len(self.comp_pool.get("custom") or ())
-            self.set_status(f"自定义推荐池已生效（MetaTFT {mt_n} 套 · 专家榜 {ac_n} 套 · 自建 {cu_n} 套）。")
+            mt_n, ac_n, cu_n = self._pool_counts_for_current_client()
+            if mode == "jcc":
+                self.set_status(f"金铲铲自定义推荐池已生效（dataj 大数据 {mt_n} 套 · DataTFT 攻略 {ac_n} 套 · 自建 {cu_n} 套）。")
+            else:
+                self.set_status(f"云顶自定义推荐池已生效（MetaTFT {mt_n} 套 · 专家榜 {ac_n} 套 · 自建 {cu_n} 套）。")
         else:
-            self.set_status("已切换回全量推荐池（从全部榜单自动推荐）。")
-        debug.record("comp_pool.updated", enabled=self.comp_pool.get("enabled"),
+            client_lbl = "金铲铲" if mode == "jcc" else "云顶"
+            self.set_status(f"已切换回{client_lbl}全量推荐池（从全部榜单自动推荐）。")
+        debug.record("comp_pool.updated", client_mode=mode, enabled=self.comp_pool.get("enabled"),
                      metatft=len(self.comp_pool.get("metatft") or ()),
                      academy=len(self.comp_pool.get("academy") or ()),
                      custom=len(self.comp_pool.get("custom") or ()))
@@ -1282,7 +1811,8 @@ class QtApp(QMainWindow):
             cur_custom = list(self.comp_pool.get("custom") or ())
             if cid in cur_custom:
                 cur_custom = [x for x in cur_custom if x != cid]
-                self.comp_pool = save_comp_pool({**self.comp_pool, "custom": cur_custom})
+                mode = self._current_client_mode()
+                self.comp_pool = save_comp_pool({**self.comp_pool, "client_mode": mode, "custom": cur_custom})
                 self._refresh_pool_button()
             self._refresh_custom_views(switch_to_custom=False)
             self.set_status("已删除该自建阵容。")
@@ -1302,9 +1832,11 @@ class QtApp(QMainWindow):
         catalog = self.ranking_catalog or self.catalog
         comp = find_comp(catalog, cid) if catalog else None
         name = comp["name"] if comp else cid
+        mode = self._current_client_mode()
         updated = {
             "enabled": bool(self.comp_pool.get("enabled")),
             "season": catalog.season if catalog else self.comp_pool.get("season"),
+            "client_mode": mode,
             "metatft": list(self.comp_pool.get("metatft") or ()),
             "academy": list(self.comp_pool.get("academy") or ()),
             "custom": list(self.comp_pool.get("custom") or ()),
@@ -1324,7 +1856,7 @@ class QtApp(QMainWindow):
         self.overlay_opacity = round(min(1.0, max(0.65, float(opacity))), 2)
         if self.overlay:
             self.overlay.set_opacity(self.overlay_opacity)
-        self.opacity_button.setText(f"透明 {int(round(self.overlay_opacity * 100))}%")
+        self.opacity_button.setText(f"透明{int(round(self.overlay_opacity * 100))}%")
 
     def cycle_overlay_opacity(self):
         steps = (0.94, 0.85, 0.76, 1.0)
@@ -1335,17 +1867,44 @@ class QtApp(QMainWindow):
         self.set_status(f"已调整悬浮窗透明度为 {int(round(nxt * 100))}%（自动保存）。")
 
     def open_manual_augment_picker(self):
-        """Open a quick searchable picker to manually add a missing owned augment."""
+        """Open a non-modal always-on-top searchable picker beside the overlay so it never hides behind the game or freezes clicks."""
         catalog = self.ranking_catalog or self.catalog
         if not catalog or self.closed:
             return
+        if self._quick_aug_dlg is not None:
+            try:
+                self._quick_aug_dlg.close()
+                self._quick_aug_dlg.deleteLater()
+            except RuntimeError:
+                pass
+            self._quick_aug_dlg = None
         dlg = QtQuickAddAugmentDialog(
             catalog,
             owned_ids=self.owned_augments,
             on_pick=self.record_owned_augment,
-            parent=self,
+            floating=True,
+            parent=None,
         )
-        dlg.exec()
+        self._quick_aug_dlg = dlg
+        # Position cleanly beside the in-game overlay (clamped to screen) so the user sees it immediately in-game.
+        anchor = self.overlay if (self.overlay is not None and self.overlay.visible) else self
+        scr = QApplication.screenAt(anchor.frameGeometry().center()) or QApplication.primaryScreen()
+        if scr is not None:
+            sr = scr.availableGeometry()
+            ag = anchor.frameGeometry()
+            dw, dh = dlg.width(), dlg.height()
+            if ag.left() - dw - 12 >= sr.left():
+                px = ag.left() - dw - 12
+            elif ag.right() + dw + 12 <= sr.right():
+                px = ag.right() + 12
+            else:
+                px = max(sr.left() + 12, min(sr.right() - dw - 12, ag.center().x() - dw // 2))
+            py = max(sr.top() + 12, min(sr.bottom() - dh - 12, ag.top()))
+            dlg.move(px, py)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        dlg.search_input.setFocus()
 
     def record_owned_augment(self, aug_id, unlocks_comp_id=None):
         catalog = self.ranking_catalog or self.catalog
@@ -1480,6 +2039,8 @@ class QtApp(QMainWindow):
             self._prev_match_shop = list(cur)
             self._prev_match_upgrade_slots = [False] * 5
             self._match_counted_slots = {}
+            self._match_flickered_slots = set()
+            self._match_pending_vanish = {}
             return False
 
         # Brand-new shop roll appeared -> reset baseline
@@ -1488,6 +2049,8 @@ class QtApp(QMainWindow):
             self._prev_match_shop = list(cur)
             self._prev_match_upgrade_slots = [False] * 5
             self._match_counted_slots = {}
+            self._match_flickered_slots = set()
+            self._match_pending_vanish = {}
             return False
 
         # Fill in previously unreadable slots
@@ -1500,6 +2063,20 @@ class QtApp(QMainWindow):
             return False
 
         changed_stars = False
+        flickered = getattr(self, "_match_flickered_slots", None)
+        if flickered is None:
+            flickered = set()
+            self._match_flickered_slots = flickered
+        pending_vanish = getattr(self, "_match_pending_vanish", None)
+        if pending_vanish is None:
+            pending_vanish = {}
+            self._match_pending_vanish = pending_vanish
+
+        # Clear pending vanish if slot reappeared cleanly
+        for idx in list(pending_vanish):
+            if cur[idx] is not None:
+                pending_vanish.pop(idx, None)
+
         # Self-healing rollback if an OCR flicker falsely counted a slot that immediately reappeared
         for idx in list(self._match_counted_slots):
             uid, _, prev_inf = self._match_counted_slots[idx]
@@ -1514,12 +2091,19 @@ class QtApp(QMainWindow):
                 else:
                     self.inferred_unit_stars[uid] = prev_inf
                 del self._match_counted_slots[idx]
+                # Quarantine this slot on the current roll so repeated single-frame OCR flickers require 2 frames
+                flickered.add(idx)
                 changed_stars = True
 
         ext_copies = getattr(self, "external_unit_copies", None) or {}
         # Count newly bought (vanished) shop slots at most once per roll
         for idx, (a, b) in enumerate(zip(base, cur)):
             if a and b is None and idx not in self._match_counted_slots:
+                if idx in flickered:
+                    if pending_vanish.get(idx) != a:
+                        pending_vanish[idx] = a
+                        continue
+                    pending_vanish.pop(idx, None)
                 prev_inf = int(self.inferred_unit_stars.get(a, 0) or 0)
                 self._match_counted_slots[idx] = (a, False, prev_inf)
                 new_cnt = self.match_bought_counts.get(a, 0) + 1
@@ -1652,7 +2236,7 @@ class QtApp(QMainWindow):
         self.aug_reroll_busy = True
         generation = self.capture_generation
         cal = dict(self._effective_calibration())
-        context = contextvars.copy_context()
+        context = copy_context()
 
         def run():
             try:
@@ -1682,6 +2266,8 @@ class QtApp(QMainWindow):
                 prev_choices = list(self._active_aug_session.get("choices") or [])
                 if new_choices != prev_choices:
                     self._active_aug_session["choices"] = list(new_choices)
+                    if res.get("modal_augment_icons"):
+                        self._active_aug_session["modal_icons"] = list(res["modal_augment_icons"])
                     self._recent_modal_choices.update(c for c in new_choices if c)
                     if isinstance(self.last_board_scan, dict):
                         self.last_board_scan["augment_choices"] = list(new_choices)
@@ -1713,7 +2299,7 @@ class QtApp(QMainWindow):
             return
         self.armory_scan_busy = True
         generation = self.capture_generation
-        context = contextvars.copy_context()
+        context = copy_context()
 
         def run():
             try:
@@ -1786,10 +2372,15 @@ class QtApp(QMainWindow):
             if not user.GetCursorPos(ctypes.byref(pt)):
                 return
             async_state = int(user.GetAsyncKeyState(0x01))
-            # Check ONLY bit 0x8000 (currently pressed down right now) for card picks so earlier clicks
-            # never falsely lock onto a hovered card; bit 0x0001 is safe to use ONLY on the reroll button row.
-            lbtn_pressed = bool(async_state & 0x8000)
-            lbtn_edge = bool(async_state & 0x0001)
+            # Prime/flush stale edge bit once when an augment session begins so earlier pre-modal clicks
+            # never trigger a false pick, then catch BOTH held (0x8000) and fast 50ms edge clicks (0x0001)!
+            if not session.get("key_primed"):
+                session["key_primed"] = True
+                lbtn_pressed = False
+                lbtn_edge = False
+            else:
+                lbtn_pressed = bool(async_state & 0x8000)
+                lbtn_edge = bool(async_state & 0x0001)
             if self._cursor_inside_own_overlay(pt.x, pt.y):
                 return
             rect = wintypes.RECT()
@@ -1821,17 +2412,22 @@ class QtApp(QMainWindow):
                 QTimer.singleShot(1250, lambda ts=now: self._trigger_augment_reroll_fast_scan(ts))
             return
         # Exclude top/bottom HUD chrome outside the 3 augment card bodies.
-        if not (0.18 <= ry <= 0.72):
+        if not (0.20 <= ry <= 0.68):
             session["hover_slot"] = None
             session["hover_started_ts"] = 0.0
             return
+        from ..calibration import get_geometry
+        g_aug = get_geometry(getattr(self, "game_client", "tft"))
+        centers = g_aug.get("aug_centers") or (-0.312, 0.0, 0.312)
+        half_w = float(g_aug.get("aug_half_w") or 0.145) + 0.025
+        dx_h = (pt.x - (cx + cw / 2.0)) / float(max(ch, 1))
         slot = None
-        if 0.13 <= rx < 0.38:
-            slot = 0
-        elif 0.38 <= rx < 0.62:
-            slot = 1
-        elif 0.62 <= rx <= 0.87:
-            slot = 2
+        best_dist = 1e9
+        for s_idx, c_val in enumerate(centers[:3]):
+            dist = abs(dx_h - float(c_val))
+            if dist <= half_w and dist < best_dist:
+                best_dist = dist
+                slot = s_idx
         if slot is None:
             session["hover_slot"] = None
             session["hover_started_ts"] = 0.0
@@ -1841,6 +2437,13 @@ class QtApp(QMainWindow):
         if has_choice:
             session["last_hover_slot"] = slot
             session["last_hover_ts"] = now
+            hist = session.setdefault("dwell_history", [])
+            if hist and hist[-1]["slot"] == slot and (now - hist[-1]["end"]) <= 0.35:
+                hist[-1]["end"] = now
+            else:
+                hist.append({"slot": slot, "start": now, "end": now})
+                if len(hist) > 12:
+                    del hist[:-12]
             # Track stable dwell on a card (>= 0.16s) as an anti-cheat-resilient fallback when GetAsyncKeyState is blocked.
             if session.get("hover_slot") != slot:
                 session["hover_slot"] = slot
@@ -1848,8 +2451,8 @@ class QtApp(QMainWindow):
             elif (now - float(session.get("hover_started_ts") or now)) >= 0.16:
                 session["last_stable_slot"] = slot
                 session["last_stable_ts"] = now
-        if lbtn_pressed:
-            # Lock on the first real card-body click (even if OCR missed that slot's text)
+        if lbtn_pressed or lbtn_edge:
+            # Lock on the first real card-body click (including fast 50ms clicks captured via lbtn_edge)
             # so post-close chessboard clicks/hovers can NEVER overwrite the picked slot.
             session["clicked_slot"] = slot
             session["clicked_ts"] = now
@@ -1889,12 +2492,15 @@ class QtApp(QMainWindow):
         self.set_status("已清空本局已选海克斯记录。")
 
     def refresh_windows(self):
-        self.windows = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
+        mode = getattr(self, "game_client", "tft")
+        self.windows = [w for w in capture.windows(client_mode=mode) if not w.title.startswith(ASSISTANT_TITLES)]
         self.window_picker.clear()
         for w in self.windows:
             self.window_picker.addItem(f"{w.title.strip()} · {w.width}×{w.height}")
         fg = capture.foreground_handle()
-        candidates = [i for i, w in enumerate(self.windows) if capture.is_likely_game_window(w)]
+        candidates = [i for i, w in enumerate(self.windows) if capture.is_likely_game_window(w, client_mode=mode)]
+        if not candidates:
+            candidates = [i for i, w in enumerate(self.windows) if capture.is_likely_game_window(w)]
         if candidates:
             fg_hit = next((i for i in candidates if self.windows[i].handle == fg), None)
             self.window_picker.setCurrentIndex(fg_hit if fg_hit is not None else candidates[0])
@@ -1902,7 +2508,8 @@ class QtApp(QMainWindow):
             self.window_picker.setCurrentIndex(-1)
 
     def resolve_capture_target(self, selected):
-        available = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
+        mode = getattr(self, "game_client", "tft")
+        available = [w for w in capture.windows(client_mode=mode) if not w.title.startswith(ASSISTANT_TITLES)]
         target = capture.resolve_target(selected, available, capture.foreground_handle())
         if target:
             self.windows = available
@@ -1972,6 +2579,8 @@ class QtApp(QMainWindow):
         self._prev_match_shop = None
         self._prev_match_upgrade_slots = [False] * 5
         self._match_counted_slots.clear()
+        self._match_flickered_slots.clear()
+        self._match_pending_vanish.clear()
         self.manual_owned_items.clear()
         self.manual_ignored_items.clear()
         self._active_aug_session = None
@@ -2193,7 +2802,7 @@ class QtApp(QMainWindow):
         return None
 
     def _effective_calibration(self):
-        return load_calibration()
+        return load_calibration(client_mode=getattr(self, "game_client", "tft"))
 
     def _track_stage1_shop_purchases(self, stage, shop_units):
         """Infer bought 1-2 cost bench/board units in Stage 1 via flicker-proof shop-slot diffs.
@@ -2278,6 +2887,11 @@ class QtApp(QMainWindow):
         newly = [uid for uid in seen_now if uid not in self.unlocked_champions and isinstance((cmech.get(uid) or {}).get("unlock"), dict)]
         if newly:
             self.unlocked_champions.update(newly)
+            if "DA_Smeech19" in newly:
+                self.smeech_snapshot_units = []
+                self.smeech_highlight_units = []
+                if self.sona_phase_override == "smeech":
+                    self.sona_phase_override = None
             self._save_active_match_state()
             debug.record("match.champions_unlocked", unlocked=newly)
 
@@ -2285,12 +2899,6 @@ class QtApp(QMainWindow):
         """Switch UI presentation language live among zh_CN / zh_MY (TW Simplified) / zh_TW."""
         norm = set_language(lang, persist=True)
         self.overlay_prefs["language"] = norm
-        if hasattr(self, "server_combo") and self.server_combo is not None:
-            idx = self.server_combo.findData(norm)
-            if idx >= 0 and self.server_combo.currentIndex() != idx:
-                self.server_combo.blockSignals(True)
-                self.server_combo.setCurrentIndex(idx)
-                self.server_combo.blockSignals(False)
         refresh_all_qt_i18n()
         self._refresh_tray_i18n()
         # Force live re-render of overlay, detail popup, shop highlights, and quick lookup list
@@ -2369,6 +2977,22 @@ class QtApp(QMainWindow):
                 )
                 return
         self._pending_scout_ts = 0.0
+
+        # 2b) In Golden Spatula PC, dragging an item/unit or popping a loot orb temporarily fades out
+        # the entire left trait rail while Stage/Level/Shop remain visible. Preserve previous traits
+        # on that transient frame so recommendations never wipe or jump.
+        if (
+            self.game_client == "jcc"
+            and trigger == "auto"
+            and not (scan.get("traits") or ())
+            and not (scan.get("augment_choices") or ())
+            and isinstance(self.last_board_scan, dict)
+            and scan.get("stage")
+            and scan.get("stage") == self.last_board_scan.get("stage")
+            and sum(1 for t in (self.last_board_scan.get("traits") or ()) if t.get("active")) >= 2
+        ):
+            scan = dict(scan)
+            scan["traits"] = list(self.last_board_scan.get("traits") or ())
 
         prev_ref = dict(self.last_board_scan or {})
         if self._match_peak_stage is not None:
@@ -2449,6 +3073,8 @@ class QtApp(QMainWindow):
         if isinstance(lv_val, int) and (self._match_peak_level is None or lv_val > self._match_peak_level):
             self._match_peak_level = lv_val
         self.detected_layout = "pvp"
+        raw_modal_icons = list(scan.pop("modal_augment_icons", None) or [])
+        raw_pillar_patches = list(scan.pop("pillar_patches", None) or [])
         # Stabilize combat-VFX occlusions on live/auto scans while keeping augment & shop fresh
         stabilized = self.scan_stabilizer.stabilize(scan) if trigger in ("auto", "hotkey", "button", "overlay") else dict(scan)
         if stabilized.get("gwen_salvage_encounter") and not self.gwen_salvage_encounter:
@@ -2511,6 +3137,8 @@ class QtApp(QMainWindow):
                     pass
                 self._active_aug_session = {
                     "choices": choices, "stage": stage,
+                    "modal_icons": list(raw_modal_icons),
+                    "expected_pillar_slot": len(self.owned_augments),
                     "last_hover_slot": None, "last_hover_ts": 0.0,
                     "hover_slot": None, "hover_started_ts": 0.0,
                     "last_stable_slot": None, "last_stable_ts": 0.0,
@@ -2519,6 +3147,8 @@ class QtApp(QMainWindow):
                 }
             else:
                 self._active_aug_session["choices"] = choices
+                if raw_modal_icons:
+                    self._active_aug_session["modal_icons"] = list(raw_modal_icons)
             target = self._active_augment_target(catalog, scan=stabilized)
             comparison = compare_augments(
                 catalog, choices, stage, target,
@@ -2554,19 +3184,56 @@ class QtApp(QMainWindow):
             click_fresh = (c_slot is not None and (now_c - c_ts) <= 25.0)
             s_slot = sess.get("last_stable_slot")
             s_ts = float(sess.get("last_stable_ts") or 0.0)
+            # Guard against post-close center-of-board mouse drift overwriting an outer card pick (slot 0 / 2 -> slot 1):
+            # if the latest stable slot only started hovering within 0.65s of scan closure, prefer an earlier longer dwell.
+            dwell_hist = list(sess.get("dwell_history") or ())
+            if s_slot is not None and dwell_hist:
+                latest_entry = next((e for e in reversed(dwell_hist) if e.get("slot") == s_slot), None)
+                if latest_entry is not None and (now_c - float(latest_entry.get("start") or 0.0)) <= 0.65:
+                    latest_dur = float(latest_entry.get("end") or 0.0) - float(latest_entry.get("start") or 0.0)
+                    earlier = [
+                        e for e in dwell_hist
+                        if e is not latest_entry
+                        and e.get("slot") != s_slot
+                        and isinstance(e.get("slot"), int)
+                        and 0 <= e["slot"] < len(choices)
+                        and bool(choices[e["slot"]])
+                        and (now_c - float(e.get("end") or 0.0)) <= 2.5
+                        and (float(e.get("end") or 0.0) - float(e.get("start") or 0.0)) >= max(0.25, latest_dur + 0.10)
+                    ]
+                    if earlier:
+                        best_prev = max(earlier, key=lambda e: (float(e["end"]) - float(e["start"]), float(e["end"])))
+                        s_slot = best_prev["slot"]
+                        s_ts = float(best_prev["end"])
             stable_age = round(now_c - s_ts, 2) if s_slot is not None else None
-            hover_fresh = (s_slot is not None and (now_c - s_ts) <= 2.2)
+            hover_fresh = (s_slot is not None and (now_c - s_ts) <= 2.5)
 
             pillar_now = [a for a in (stabilized.get("pillar_augments") or ()) if a]
             pillar_hit = next(
                 ((idx, c) for idx, c in enumerate(choices) if c and c in pillar_now and c not in self.owned_augments),
                 None,
             )
+            sess_modal_icons = list(sess.get("modal_icons") or [])
+            exp_p_slot = sess.get("expected_pillar_slot")
+            if exp_p_slot is None:
+                exp_p_slot = len(self.owned_augments)
+            icon_hit = (
+                match_pillar_icon_to_modal_choices(
+                    raw_pillar_patches, sess_modal_icons, choices, expected_slot=exp_p_slot
+                )
+                if (raw_pillar_patches and sess_modal_icons and len(raw_pillar_patches) > exp_p_slot)
+                else None
+            )
 
             picked = None
             picked_slot = None
             via = None
-            if click_fresh and c_slot < len(choices) and choices[c_slot]:
+            if icon_hit is not None:
+                picked_slot, picked, ic_sim, ic_mar = icon_hit
+                via = "pillar_icon"
+                debug.record("augment.pillar_icon_matched", picked=picked, slot=picked_slot,
+                             sim=ic_sim, margin=ic_mar, stage=sess.get("stage"))
+            elif click_fresh and c_slot < len(choices) and choices[c_slot]:
                 picked, picked_slot, via = choices[c_slot], c_slot, "click"
             elif pillar_hit is not None:
                 picked_slot, picked = pillar_hit
@@ -2583,8 +3250,10 @@ class QtApp(QMainWindow):
                     self.state.augments = list(self.owned_augments)
                     self._save_active_match_state()
                     self._last_auto_aug_round = {
-                        "picked": picked, "choices": valid_choices, "stage": sess.get("stage"),
-                        "ts": now_c, "via": via,
+                        "picked": picked, "choices": valid_choices, "modal_choices": choices,
+                        "stage": sess.get("stage"), "ts": now_c, "via": via,
+                        "modal_icons": [] if via == "pillar_icon" else sess_modal_icons,
+                        "expected_pillar_slot": exp_p_slot,
                     }
                     debug.record("augment.auto_captured", picked=picked, slot=picked_slot,
                                  via=via, hover_age=stable_age, choices=choices)
@@ -2595,7 +3264,15 @@ class QtApp(QMainWindow):
                     debug.record("augment.session_closed_unconfirmed", clicked_slot=c_slot,
                                  stable_slot=s_slot, hover_age=stable_age, choices=choices)
                 if len(valid_choices) >= 2:
-                    self._pending_aug_pick = {"choices": valid_choices, "stage": sess.get("stage")}
+                    self._pending_aug_pick = {
+                        "choices": valid_choices, "modal_choices": choices,
+                        "stage": sess.get("stage"), "modal_icons": sess_modal_icons,
+                        "expected_pillar_slot": exp_p_slot,
+                    }
+
+        # Confirm or auto-correct the just-picked augment via exact 2D icon comparison on the left pedestal!
+        if raw_pillar_patches and not bool(stabilized.get("in_combat")):
+            self._confirm_aug_pick_from_pillar_icons(raw_pillar_patches, catalog)
 
         # Left augment pedestal 2D icon+color auto-sync (prep-only for new adds so away-board combat never captures opponent's pillar!)
         self._sync_pillar_augments(
@@ -2695,6 +3372,13 @@ class QtApp(QMainWindow):
             prefs=self.overlay_prefs,
             last_auto_aug_round=self._last_auto_aug_round,
             pending_aug_pick=self._pending_aug_pick,
+            collab_units=self.active_collab_units,
+            collab_group_id=self.active_collab_group_id,
+            sona_phase_override=self.sona_phase_override,
+            smeech_highlight_units=self.smeech_highlight_units,
+            smeech_snapshot_units=self.smeech_snapshot_units,
+            smeech_manual_unlocked=self.smeech_manual_unlocked,
+            sona_track_override=self.sona_track_override,
         )
 
     def update_overlay(self):
@@ -2733,15 +3417,32 @@ class QtApp(QMainWindow):
                                 "slot": idx,
                                 "id": uid,
                                 "name": f"♪{cat.name(uid)}" if cat else uid,
-                                "priority": True,
+                                "style": "collab",
+                                "tag": "♪ 合奏",
+                                "priority": False,
+                            })
+                if self.smeech_highlight_units and self.last_board_scan:
+                    cat = self.ranking_catalog or self.catalog
+                    existing_slots = {s.get("slot") for s in slots}
+                    sm_set = set(self.smeech_highlight_units)
+                    for idx, uid in enumerate((self.last_board_scan.get("shop_units") or [])[:5]):
+                        if uid and uid in sm_set and idx not in existing_slots:
+                            slots.append({
+                                "slot": idx,
+                                "id": uid,
+                                "name": f"🔓{cat.name(uid)}" if cat else uid,
+                                "style": "smeech",
+                                "tag": "🔓 史密奇",
+                                "priority": False,
                             })
                 self.shop_highlight.update_highlights(
                     win_obj.handle if win_obj else None,
                     slots,
-                    enabled=self.shop_highlight_enabled or self.collab_shop_highlight,
+                    enabled=self.shop_highlight_enabled or self.collab_shop_highlight or bool(self.smeech_highlight_units),
                     sound=self.shop_sound_enabled,
                     game_active=bool(active and self.overlay_enabled and not hiding_for_capture),
                     calibration=self._effective_calibration(),
+                    client_mode=getattr(self, "game_client", "tft"),
                 )
         else:
             cap = self.hotkey_config.get("capture", "F8")
@@ -2837,11 +3538,39 @@ class QtApp(QMainWindow):
 
     def _get_live_board_for_tools(self):
         scan = self.last_board_scan or {}
-        units = list(scan.get("owned_units") or [])
-        if not units:
-            units = list(scan.get("board_units") or [])
+        from ..overlay_model import _confirmed_unit_stars, _infer_board_ids
+        stars_now = _confirmed_unit_stars(scan)
+        recap_ids = [
+            (u.get("id") if isinstance(u, dict) else str(u or ""))
+            for u in (scan.get("recap_units") or ())
+        ]
+        recap_ids = [u for u in dict.fromkeys(recap_ids) if u]
+        if recap_ids:
+            return {
+                "units": recap_ids,
+                "unit_stars": stars_now,
+                "source": "recap",
+                "has_recap": True,
+                "level": scan.get("level"),
+                "stage": scan.get("stage"),
+            }
+        # Fallback: deduce board from left-rail traits + bought/unlocked evidence when Output Stats is closed
+        inferred = [u for u in _infer_board_ids(scan) if u]
+        if inferred:
+            return {
+                "units": list(dict.fromkeys(inferred)),
+                "unit_stars": stars_now,
+                "source": "inferred",
+                "has_recap": False,
+                "level": scan.get("level"),
+                "stage": scan.get("stage"),
+            }
+        legacy = list(scan.get("owned_units") or []) or list(scan.get("board_units") or [])
         return {
-            "units": units,
+            "units": list(dict.fromkeys(u for u in legacy if u)),
+            "unit_stars": stars_now,
+            "source": "legacy" if legacy else "empty",
+            "has_recap": False,
             "level": scan.get("level"),
             "stage": scan.get("stage"),
         }
@@ -2865,26 +3594,36 @@ class QtApp(QMainWindow):
         else:
             self.set_status("已关闭本局合奏牌商店高亮。")
 
-    def show_s19_tools(self, initial_tab="smeech"):
+    def show_s19_tools(self, initial_tab="smeech", *, from_overlay=False):
         catalog = self.ranking_catalog or self.catalog
         if not catalog:
             self.set_status("请先加载当前赛季资料。")
             return
+        stay_top = bool(from_overlay or (self.overlay is not None and self.overlay.visible and not self.isActiveWindow()))
         if self.s19_tools_dialog is None or not self.s19_tools_dialog.isVisible():
             self.s19_tools_dialog = QtS19ToolsDialog(
                 catalog,
                 get_live_board=self._get_live_board_for_tools,
                 get_collab_state=self._get_collab_state,
                 on_set_collab_highlight=self._set_collab_highlight,
+                on_activate_sona_plan=self.activate_sona_collab_plan,
+                on_set_smeech_highlight=self.set_smeech_highlight_units,
                 on_copy_code=self.copy_team_code,
                 get_target_comp=lambda: self.state.target_comp,
                 on_lock_comp=self.set_overlay_lock_comp,
                 initial_tab=initial_tab,
-                parent=self,
+                parent=None if stay_top else self,
             )
+            if stay_top:
+                self.s19_tools_dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
             self.s19_tools_dialog.show()
+            self.s19_tools_dialog.raise_()
+            self.s19_tools_dialog.activateWindow()
         else:
             self.s19_tools_dialog.tab_switch.set_value(initial_tab, emit=True)
+            if stay_top:
+                self.s19_tools_dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+                self.s19_tools_dialog.show()
             self.s19_tools_dialog.raise_()
             self.s19_tools_dialog.activateWindow()
 
@@ -3010,14 +3749,43 @@ class QtApp(QMainWindow):
             "catalog": {k: v for k, v in self.catalog.pack.items() if k != "raw"} if self.catalog else None,
         }
 
+    def _jcc_snapshot_due(self, max_age_hours: float = 6.0) -> bool:
+        if time.monotonic() < float(getattr(self, "_jcc_auto_sync_cooldown_until", 0.0) or 0.0):
+            return False
+        snap = getattr(self, "_jcc_snapshot", None)
+        if not isinstance(snap, dict):
+            base = self._tft_catalog or self.catalog
+            if base is not None:
+                snap = load_local_jcc_snapshot(base.season)
+                self._jcc_snapshot = snap
+        if not isinstance(snap, dict):
+            return True
+        fetched_at = str(snap.get("fetched_at") or "").strip()
+        if not fetched_at:
+            return True
+        try:
+            dt = datetime.fromisoformat(fetched_at.replace("Z", "+00:00"))
+            age_h = (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0
+            return age_h >= max_age_hours
+        except (ValueError, TypeError):
+            return True
+
     def comp_update_tick(self):
         if self.closed or not self.ranking_catalog or self.comp_update_running:
+            return
+        if self.game_client == "jcc":
+            # JCC mode uses its own snapshot freshness (6h) so the TFT daily updater never loops every 60s.
+            if not self.jcc_sync_running and self._jcc_snapshot_due():
+                self.sync_jcc_rankings(manual=False)
             return
         self.set_update_status(self.comp_updater.describe(self.ranking_catalog))
         if self.comp_updater.due(self.ranking_catalog):
             self.update_comp_rankings(manual=False)
 
     def update_comp_rankings(self, manual=False):
+        if self.game_client == "jcc":
+            self.sync_jcc_rankings(manual=manual)
+            return
         if not self.ranking_catalog or self.closed or self.comp_update_running:
             return
         catalog = self.ranking_catalog
@@ -3099,9 +3867,78 @@ class QtApp(QMainWindow):
         self.drain_aug_reroll_scan()
         self.drain_armory_scan()
         self.drain_comp_updates()
+        self.drain_jcc_sync()
         self.drain_asset_sync()
         self.drain_release_check()
         self.update_overlay()
+
+    def _confirm_aug_pick_from_pillar_icons(self, pillar_patches, catalog):
+        """Post-pick visual confirmation: match the newly appeared pedestal icon against the 3 cached modal card icons."""
+        if not pillar_patches or not catalog:
+            return
+        # Case A: Pending unconfirmed augment round -> auto-capture as soon as icon appears on pedestal
+        if isinstance(self._pending_aug_pick, dict):
+            pend = self._pending_aug_pick
+            m_icons = list(pend.get("modal_icons") or [])
+            p_choices = list(pend.get("modal_choices") or pend.get("choices") or [])
+            exp_slot = int(pend.get("expected_pillar_slot") if pend.get("expected_pillar_slot") is not None else len(self.owned_augments))
+            if m_icons and p_choices and len(pillar_patches) > exp_slot:
+                hit = match_pillar_icon_to_modal_choices(pillar_patches, m_icons, p_choices, expected_slot=exp_slot)
+                if hit is not None:
+                    slot_i, cid, sim, margin = hit
+                    self._pending_aug_pick = None
+                    if cid not in self.owned_augments:
+                        self.owned_augments.append(cid)
+                        if len(self.owned_augments) > 4:
+                            self.owned_augments = self.owned_augments[-4:]
+                        self.state.augments = list(self.owned_augments)
+                        self._save_active_match_state()
+                    self._last_auto_aug_round = {
+                        "picked": cid, "choices": p_choices, "stage": pend.get("stage"),
+                        "ts": time.monotonic(), "via": "pillar_icon", "modal_icons": [],
+                    }
+                    debug.record("augment.pillar_icon_confirmed", picked=cid, slot=slot_i, sim=sim, margin=margin)
+                    self.set_status(f"已通过海克斯柱子图标确认本轮所选强化符文：{catalog.name(cid)}。")
+                    return
+
+        # Case B: Recently auto-captured via hover/click -> verify against actual pedestal icon and auto-correct if mismatched!
+        if isinstance(self._last_auto_aug_round, dict):
+            rnd = self._last_auto_aug_round
+            if rnd.get("via") == "pillar_icon":
+                return
+            m_icons = list(rnd.get("modal_icons") or [])
+            r_choices = list(rnd.get("modal_choices") or rnd.get("choices") or [])
+            exp_slot = int(rnd.get("expected_pillar_slot") if rnd.get("expected_pillar_slot") is not None else max(0, len(self.owned_augments) - 1))
+            if not m_icons or not r_choices or len(pillar_patches) <= exp_slot:
+                return
+            if (time.monotonic() - float(rnd.get("ts") or 0.0)) > 90.0:
+                rnd["modal_icons"] = []
+                return
+            hit = match_pillar_icon_to_modal_choices(pillar_patches, m_icons, r_choices, expected_slot=exp_slot)
+            if hit is None:
+                return
+            slot_i, cid, sim, margin = hit
+            old_picked = rnd.get("picked")
+            if cid == old_picked:
+                rnd["via"] = "pillar_icon"
+                rnd["modal_icons"] = []
+                debug.record("augment.pillar_icon_verified", picked=cid, slot=slot_i, sim=sim, margin=margin)
+                return
+            if old_picked and old_picked in self.owned_augments and cid not in self.owned_augments:
+                idx = self.owned_augments.index(old_picked)
+                self.owned_augments[idx] = cid
+                self.state.augments = list(self.owned_augments)
+                self._save_active_match_state()
+                rnd["picked"] = cid
+                rnd["via"] = "pillar_icon"
+                rnd["modal_icons"] = []
+                debug.record(
+                    "augment.pillar_icon_corrected",
+                    old=old_picked, new=cid, slot=slot_i, sim=sim, margin=margin,
+                )
+                self.set_status(
+                    f"已根据海克斯柱子图标自动校正本轮强化符文：{catalog.name(old_picked)} → {catalog.name(cid)}。"
+                )
 
     def _sync_pillar_augments(self, pillar_augs, catalog, *, in_combat=False):
         """Confirm and merge left-pedestal 2D-matched augments into owned_augments.
@@ -3166,8 +4003,19 @@ class QtApp(QMainWindow):
                 debug.record("augment.pillar_replaced_hover", old=wrong_id, new=aid, owned=list(self.owned_augments))
                 changed = True
             else:
-                # Standard TFT has 3 augment slots; only allow a 4th via pillar if confirmed from a live modal choice.
-                max_slots = 4 if in_recent_modal else 3
+                # Standard TFT/JCC augment cap by exact stage round:
+                # 1-* -> 0, 2-1..3-1 -> 1, 3-2..4-1 -> 2, 4-2+ -> 3 (4 if from a live modal roll).
+                # Prevents full-library pillar fallback from injecting ghost augments at 3-1 or 4-1.
+                st_cur = str((getattr(self, "last_board_scan", None) or {}).get("stage") or "")
+                if st_cur.startswith("1-"):
+                    st_cap = 0
+                elif st_cur.startswith("2-") or st_cur == "3-1":
+                    st_cap = 1
+                elif st_cur.startswith("3-") or st_cur == "4-1":
+                    st_cap = 2
+                else:
+                    st_cap = 3
+                max_slots = 4 if in_recent_modal else st_cap
                 if (not in_combat or in_recent_modal) and len(self.owned_augments) < max_slots:
                     self.owned_augments.append(aid)
                     debug.record("augment.pillar_synced", added=aid, owned=list(self.owned_augments))
@@ -3217,10 +4065,13 @@ class QtApp(QMainWindow):
         if not win_obj or not capture.is_foreground(win_obj):
             return
 
-        cal = load_calibration()
+        cal = self._effective_calibration()
         shop_dy = cal["shop_dy"]
         # Capture lower card artwork + bottom name bar so buying/rolling even 1 card triggers an immediate diff.
-        rel_box = (0.18, max(0.0, 0.875 + shop_dy), 0.82, min(1.0, 0.998 + shop_dy))
+        if self.game_client == "jcc":
+            rel_box = (0.18, max(0.0, 0.850 + shop_dy), 0.86, min(1.0, 0.998 + shop_dy))
+        else:
+            rel_box = (0.18, max(0.0, 0.875 + shop_dy), 0.82, min(1.0, 0.998 + shop_dy))
         try:
             strip_img, client_size = capture.capture_subrect(win_obj, rel_box)
         except Exception:
@@ -3368,8 +4219,9 @@ class QtApp(QMainWindow):
                 # automatically reattach without forcing the player to open the main window dropdown.
                 fg = capture.foreground_handle()
                 if fg and fg != win_obj.handle:
-                    avail = [w for w in capture.windows() if not w.title.startswith(ASSISTANT_TITLES)]
-                    if any(w.handle == fg and capture.is_likely_game_window(w) for w in avail):
+                    mode = getattr(self, "game_client", "tft")
+                    avail = [w for w in capture.windows(client_mode=mode) if not w.title.startswith(ASSISTANT_TITLES)]
+                    if any(w.handle == fg and capture.is_likely_game_window(w, client_mode=mode) for w in avail):
                         need_refresh = True
             if need_refresh:
                 self._last_window_refresh = clock
@@ -3421,6 +4273,11 @@ class QtApp(QMainWindow):
         self.active_collab_units = []
         self.active_collab_group_id = None
         self.collab_shop_highlight = False
+        self.sona_phase_override = None
+        self.sona_track_override = None
+        self.smeech_highlight_units = []
+        self.smeech_snapshot_units = []
+        self.smeech_manual_unlocked = False
         self.detected_layout = "pvp"
         self.timeline.clear()
         self.overlay_force_list = False
@@ -3443,6 +4300,8 @@ class QtApp(QMainWindow):
         self._prev_match_shop = None
         self._prev_match_upgrade_slots = [False] * 5
         self._match_counted_slots.clear()
+        self._match_flickered_slots.clear()
+        self._match_pending_vanish.clear()
         self.manual_owned_items.clear()
         self.manual_ignored_items.clear()
         self._active_aug_session = None
@@ -3491,7 +4350,7 @@ class QtApp(QMainWindow):
                 if not self._tray_hint_shown:
                     self._tray_hint_shown = True
                     self._tray_icon.showMessage(
-                        "云顶决策助手 · TDE",
+                        "云铲决策助手 · TDE",
                         "已最小化到系统托盘继续后台运行，点击托盘图标可随时恢复，右键可彻底退出。",
                         QSystemTrayIcon.MessageIcon.Information,
                         2800,
@@ -3500,6 +4359,10 @@ class QtApp(QMainWindow):
                 return
 
         self.closed = True
+        try:
+            self._persist_overlay_flags()
+        except Exception:
+            pass
         self._drain_timer.stop()
         self._auto_timer.stop()
         self._shop_timer.stop()
@@ -3520,6 +4383,10 @@ class QtApp(QMainWindow):
             self.augment_dialog.close()
         if self.s19_tools_dialog:
             self.s19_tools_dialog.close()
+        if self._quick_aug_dlg:
+            self._quick_aug_dlg.close()
+        if self._smeech_snap_dlg:
+            self._smeech_snap_dlg.close()
         self.quick_lookup_overlay.deleteLater()
         debug.record("app.closing", state=self.state.to_dict())
         super().closeEvent(event)
@@ -3529,7 +4396,7 @@ class QtApp(QMainWindow):
 def main(resume=None, auto_capture=False, start_minimized=False):
     guard = SingleInstanceGuard()
     if not guard.acquire():
-        activate_existing_window("云顶决策助手")
+        activate_existing_window("云铲决策助手")
         recorder = debug.get_log()
         if recorder:
             debug.record("app.duplicate_instance_blocked")

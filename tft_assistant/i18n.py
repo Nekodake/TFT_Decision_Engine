@@ -167,6 +167,7 @@ def to_simplified(text: str) -> str:
 # Curated Taiwan TFT & software UI terminology + LCMapStringW disambiguation rules.
 _UI_TW_TERMS: dict[str, str] = {
     # Game / TFT core terminology
+    "云铲决策助手": "雲鏟決策助手",
     "云顶决策助手": "聯盟戰棋決策助手",
     "云顶之弈": "聯盟戰棋",
     "云顶": "戰棋",
@@ -339,6 +340,7 @@ def to_traditional(text: str) -> str:
 # Intentionally excludes general Mainland software UI terms (设置/窗口/鼠标/日志/数据)
 # so prose remains natural Simplified Chinese.
 _UI_TW_MY_TERMS: dict[str, str] = {
+    "云铲决策助手": "云铲决策助手",
     "云顶决策助手": "联盟战棋决策助手",
     "云顶之弈": "联盟战棋",
     "云顶": "战棋",

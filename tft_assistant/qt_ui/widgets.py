@@ -340,15 +340,22 @@ def bind_item_recipe_tooltip(widget, tooltip_html: str) -> None:
 
 
 class GlassSurface(QFrame):
-    """Scheme B frosted obsidian glass container with 14px corners and liquid-gold border."""
+    """Scheme B frosted obsidian glass container with 14px corners and TFT gold / JCC pale-blue border."""
 
-    def __init__(self, parent=None, radius=14, alpha=246, border_alpha=140, top_highlight=True):
+    def __init__(self, parent=None, radius=14, alpha=246, border_alpha=140, top_highlight=True, client_mode="tft"):
         super().__init__(parent)
         self._radius = radius
         self._alpha = alpha
         self._border_alpha = border_alpha
         self._top_highlight = top_highlight
+        self._client_mode = "jcc" if str(client_mode or "").strip().lower() == "jcc" else "tft"
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+    def set_client_theme(self, mode: str):
+        norm = "jcc" if str(mode or "").strip().lower() == "jcc" else "tft"
+        if norm != self._client_mode:
+            self._client_mode = norm
+            self.update()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -357,21 +364,36 @@ class GlassSurface(QFrame):
         path = QPainterPath()
         path.addRoundedRect(rect, self._radius, self._radius)
 
+        is_jcc = self._client_mode == "jcc"
         grad = QLinearGradient(0, 0, 0, self.height())
-        grad.setColorAt(0.0, QColor(24, 27, 36, min(255, self._alpha + 10)))
-        grad.setColorAt(1.0, QColor(14, 16, 22, self._alpha))
+        if is_jcc:
+            grad.setColorAt(0.0, QColor(19, 34, 54, min(255, self._alpha + 10)))
+            grad.setColorAt(1.0, QColor(11, 18, 28, self._alpha))
+        else:
+            grad.setColorAt(0.0, QColor(24, 27, 36, min(255, self._alpha + 10)))
+            grad.setColorAt(1.0, QColor(14, 16, 22, self._alpha))
         painter.fillPath(path, QBrush(grad))
 
         if self._top_highlight:
             hl = QLinearGradient(rect.left() + 18, 0, rect.right() - 18, 0)
-            hl.setColorAt(0.0, QColor(245, 220, 155, 0))
-            hl.setColorAt(0.5, QColor(245, 220, 155, 72))
-            hl.setColorAt(1.0, QColor(245, 220, 155, 0))
+            if is_jcc:
+                hl.setColorAt(0.0, QColor(126, 200, 255, 0))
+                hl.setColorAt(0.5, QColor(126, 200, 255, 108))
+                hl.setColorAt(1.0, QColor(126, 200, 255, 0))
+            else:
+                hl.setColorAt(0.0, QColor(245, 220, 155, 0))
+                hl.setColorAt(0.5, QColor(245, 220, 155, 72))
+                hl.setColorAt(1.0, QColor(245, 220, 155, 0))
             painter.setPen(QPen(QBrush(hl), 1.0))
             painter.drawLine(QPointF(rect.left() + self._radius, rect.top() + 0.8),
                              QPointF(rect.right() - self._radius, rect.top() + 0.8))
 
-        painter.setPen(QPen(QColor(229, 197, 122, self._border_alpha), 1.15))
+        border_col = (
+            QColor(116, 192, 252, self._border_alpha)
+            if is_jcc
+            else QColor(229, 197, 122, self._border_alpha)
+        )
+        painter.setPen(QPen(border_col, 1.15))
         painter.drawPath(path)
         painter.end()
 
@@ -555,6 +577,12 @@ class SegmentedSwitch(QFrame):
     def set_all_enabled(self, enabled):
         for btn in self._buttons.values():
             btn.setEnabled(enabled)
+
+    def set_labels(self, labels: dict):
+        for key, text in (labels or {}).items():
+            btn = self._buttons.get(key)
+            if btn is not None and btn.text() != str(text):
+                btn.setText(str(text))
 
     def _refresh(self):
         for key, btn in self._buttons.items():

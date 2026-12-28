@@ -32,7 +32,13 @@ from .widgets import (
 
 QUICK_LOOKUP_TITLE = "云顶高胜率快查"
 SOURCES = {"metatft": "MetaTFT 胜率榜", "academy": "TFT Academy 专家榜", "custom": "我的阵容"}
+JCC_SOURCES = {"metatft": "dataj 大数据", "academy": "DataTFT 攻略榜", "custom": "我的阵容"}
 GOALS = {"win": "吃鸡优先", "top4": "前四优先", "placement": "均衡排序"}
+
+
+def _is_guide_provider(provider: str | None) -> bool:
+    p = str(provider or "")
+    return p == "TFT Academy" or "攻略" in p
 
 
 def _clear_layout(layout):
@@ -51,7 +57,18 @@ def _metrics(entry):
     if entry["provider"] == CUSTOM_PROVIDER:
         return [("来源", "我的阵容"), ("节奏", entry["pace_badge"]),
                 ("棋子", f"{len(entry.get('units') or [])} 名"), ("配装", f"{len(entry.get('gear') or [])} 位")]
-    if entry["provider"] == "TFT Academy":
+    if _is_guide_provider(entry["provider"]):
+        stats = entry.get("stats") or {}
+        if type(stats.get("avg")) in (float, int):
+            t4 = f"{stats['top4']:.1%}" if type(stats.get("top4")) in (float, int) else "—"
+            wr = f"{stats['win']:.1%}" if type(stats.get("win")) in (float, int) else "—"
+            pr = f"{stats['pick_rate']:.2f}" if type(stats.get("pick_rate")) in (float, int) else "—"
+            return [
+                ("专家评级", entry["tier"] or "—"),
+                ("均名", f"{stats['avg']:.2f}"),
+                ("前四 / 吃鸡", f"{t4} / {wr}"),
+                ("登场率", pr),
+            ]
         difficulty = str(entry["difficulty"] or "")
         difficulty = {"EASY": "简单", "MEDIUM": "中等", "HARD": "困难"}.get(difficulty.upper(), difficulty)
         return [("专家评级", entry["tier"]), ("难度", difficulty or "未提供"),
@@ -323,6 +340,8 @@ class QtQuickLookupPanel(QWidget):
         previous = self.source()
         preferred = previous if (same_season and self.library and self.library.has_metatft) else "metatft"
         self.catalog = catalog
+        is_jcc = bool(catalog and catalog.pack.get("client_mode") == "jcc")
+        self.source_switch.set_labels(JCC_SOURCES if is_jcc else SOURCES)
         self.icon_cache.sync(catalog)
         self.library = CompLibrary(catalog, preferred) if catalog else None
         if catalog:
@@ -556,8 +575,16 @@ class QtQuickLookupPanel(QWidget):
         )
         use_board_rank = bool(self.direction_result and self.sort_by_board)
         if self.library and use_board_rank:
+            # Custom pool strictly scopes the top banner & live overlay recommendations,
+            # while the quick-lookup browse list ("吃鸡优先前15" / "全部") keeps full Top-15 coverage.
+            browse_result = (
+                recommend_directions(self.board_scan, self.catalog, source=self.source(),
+                                     goal=self.goal(), limit=5, owned_augments=owned_augs,
+                                     excluded_comps=excluded, allowed_comps=None)
+                if allowed else self.direction_result
+            )
             pool = self.library.entries(self.goal(), query, show_all, self.owned_components or None, limit=None)
-            by_id = self.direction_result["by_id"]
+            by_id = browse_result["by_id"]
             if show_all or query.strip():
                 g = self.goal()
                 def _row_tie(row_id):
@@ -577,7 +604,7 @@ class QtQuickLookupPanel(QWidget):
                     ),
                 )
             else:
-                dedup_order = {cid: idx for idx, cid in enumerate(self.direction_result.get("deduped_ids") or [])}
+                dedup_order = {cid: idx for idx, cid in enumerate(browse_result.get("deduped_ids") or [])}
                 ordered = sorted([r for r in pool if r["id"] in dedup_order], key=lambda r: dedup_order[r["id"]])[:15]
             self.visible_entries = [{**row, "board_match": by_id.get(row["id"])} for row in ordered]
         else:
@@ -680,11 +707,22 @@ class QtQuickLookupPanel(QWidget):
         mrow = QHBoxLayout()
         mrow.setSpacing(14)
         if academy:
-            m1 = QLabel(f"专家评级 {entry['tier']}   ·   难度 {metrics[1][1]}")
+            stats = entry.get("stats") or {}
+            if type(stats.get("avg")) in (float, int):
+                t4 = f"   ·   前四 {stats['top4']:.1%}" if type(stats.get("top4")) in (float, int) else ""
+                wr = f"   ·   吃鸡 {stats['win']:.1%}" if type(stats.get("win")) in (float, int) else ""
+                m1 = QLabel(f"评级 {entry['tier']}   ·   均名 {stats['avg']:.2f}{t4}{wr}")
+            else:
+                m1 = QLabel(f"专家评级 {entry['tier']}   ·   难度 {metrics[1][1]}")
             m1.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 12px; font-weight: 700;")
             mrow.addWidget(m1)
             mrow.addStretch(1)
-            m2 = QLabel(entry.get("chinese_subtitle") or "TFT Academy")
+            m2_text = (
+                f"登场 {stats['pick_rate']:.2f}"
+                if type(stats.get("pick_rate")) in (float, int)
+                else (entry.get("chinese_subtitle") or entry.get("provider") or "TFT Academy")
+            )
+            m2 = QLabel(m2_text)
             m2.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
             mrow.addWidget(m2)
         else:
@@ -761,7 +799,7 @@ class QtQuickLookupPanel(QWidget):
 
     def _render_detail(self, details, match, board_match=None):
         _clear_layout(self.detail_layout)
-        academy = details["provider"] == "TFT Academy"
+        academy = _is_guide_provider(details["provider"])
         custom_comp = details["provider"] == CUSTOM_PROVIDER
         ref = details["reference"]
 
@@ -834,10 +872,14 @@ class QtQuickLookupPanel(QWidget):
                 lambda _=False, cid=details["id"], s=self.source(): self.on_clone_to_custom(cid, s),
                 variant="ghost",
             ))
-        team_code = encode_team_code(details["units"], self.catalog.season, catalog=self.catalog) if self.catalog else None
+        native_code = str(details.get("game_code") or "").strip()
+        team_code = native_code or (encode_team_code(details["units"], self.catalog.season, catalog=self.catalog) if self.catalog else None)
         if team_code:
             copy_btn = _styled_btn("复制阵容码", None, variant="gold")
-            copy_btn.setToolTip("复制游戏内小队规划器代码（Ctrl+V 直接导入）")
+            copy_btn.setToolTip(
+                "复制金铲铲原生阵容码（游戏内直接粘贴导入）"
+                if native_code else "复制游戏内小队规划器代码（Ctrl+V 直接导入）"
+            )
             copy_btn.clicked.connect(lambda _=False, c=team_code, n=details["name"], b=copy_btn: self._copy_team_code(c, n, b))
             actions.addWidget(copy_btn)
         if self.on_exclude_comp:
@@ -1337,6 +1379,19 @@ class QtQuickLookupOverlay(QWidget):
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         esc.activated.connect(self.hide)
         apply_dark_titlebar(self)
+        self.apply_client_theme(
+            (getattr(catalog, "pack", None) or {}).get("client_mode", "tft")
+        )
+
+    def apply_client_theme(self, mode: str):
+        if str(mode or "").strip().lower() == "jcc":
+            self.setStyleSheet(
+                "QWidget#QuickLookupOverlay { "
+                "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                "stop:0 #112338, stop:0.30 #0C1726, stop:1 #090E16); }"
+            )
+        else:
+            self.setStyleSheet(f"QWidget#QuickLookupOverlay {{ background-color: {BG_HEX}; }}")
 
     def closeEvent(self, event):
         event.ignore()
@@ -1363,6 +1418,9 @@ class QtQuickLookupOverlay(QWidget):
 
     def replace_catalog(self, catalog):
         self.panel.replace_catalog(catalog)
+        self.apply_client_theme(
+            (getattr(catalog, "pack", None) or {}).get("client_mode", "tft")
+        )
 
     def apply_board_scan(self, scan):
         self.panel.apply_board_scan(scan)

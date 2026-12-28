@@ -196,10 +196,15 @@ class ItemIcons:
         margin = score - second_distinct
         item_name = self.catalog.name(identifier) or ""
         is_radiant = ("Radiant" in str(identifier) or "光明" in item_name)
+        is_emblem = ("Emblem" in str(identifier) or "纹章" in item_name or "转职" in item_name)
         if is_radiant:
             # Bright golden/pink Radiant icons can false-match glowing arena backgrounds at 0.76;
             # real Radiant icons carry sharp gold artwork and match cleanly above 0.86.
             accepted = score >= .86 and margin >= .08 and inner_std >= 24.0
+        elif is_emblem:
+            # High-contrast Emblem badges can false-match empty left-rail arena ornaments during Stage 1-1/1-2;
+            # real Emblem icons match cleanly above 0.83 with wide margin (e.g. 0.86+ / margin 0.30+).
+            accepted = score >= .83 and margin >= .10 and inner_std >= 24.0
         else:
             accepted = score >= .76 and margin >= .055
         return {"status": "matched" if accepted else "unconfirmed", "id": identifier if accepted else None,
@@ -211,20 +216,26 @@ def normalized_box(rect, image):
     return [float(round(float(value)/size*1000, 2)) for value, size in zip(rect, [image.width, image.height, image.width, image.height])]
 
 
-def scan_inventory(image, icons):
+def scan_inventory(image, icons, client_mode="tft"):
     width, height = image.size
-    top, bottom, right = round(height*.20), round(height*.82), round(height*.06)
-    region = np.asarray(image.crop((0, top, right, bottom)).convert("RGB"))
+    is_jcc = str(client_mode or "tft").strip().lower() == "jcc"
+    if is_jcc:
+        left, top, bottom, right = round(height * .014), round(height * .170), round(height * .675), round(height * .078)
+        min_s, max_s = height * .024, height * .052
+    else:
+        left, top, bottom, right = 0, round(height * .20), round(height * .82), round(height * .06)
+        min_s, max_s = height * .018, height * .05
+    region = np.asarray(image.crop((left, top, right, bottom)).convert("RGB"))
     contours, _ = cv2.findContours(cv2.Canny(cv2.cvtColor(region, cv2.COLOR_RGB2GRAY), 30, 100), cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     boxes = []
     for contour in contours:
         x, y, w, h = cv2.boundingRect(contour)
-        if height*.018 <= w <= height*.05 and height*.018 <= h <= height*.05 and .8 < w/h < 1.25:
-            boxes.append((x, y+top, x+w, y+top+h))
-    boxes.sort(key=lambda box: -(box[2]-box[0])*(box[3]-box[1]))
+        if min_s <= w <= max_s and min_s <= h <= max_s and .8 < w / h < 1.25:
+            boxes.append((x + left, y + top, x + left + w, y + top + h))
+    boxes.sort(key=lambda box: -(box[2] - box[0]) * (box[3] - box[1]))
     selected = []
     for box in boxes:
-        if any(abs((box[0]+box[2]-old[0]-old[2])/2) < height*.012 and abs((box[1]+box[3]-old[1]-old[3])/2) < height*.014 for old in selected):
+        if any(abs((box[0] + box[2] - old[0] - old[2]) / 2) < height * .012 and abs((box[1] + box[3] - old[1] - old[3]) / 2) < height * .014 for old in selected):
             continue
         selected.append(box)
     # Real left-rail item bench slots sit in a single vertical column; drop off-column arena floor squares.
@@ -235,8 +246,8 @@ def scan_inventory(image, icons):
     output = []
     for box in sorted(selected, key=lambda box: box[1]):
         x0, y0, x1, y1 = box
-        inset = max(2, round((x1-x0)*.2))
-        patch = region[y0-top+inset:y1-top-inset, x0+inset:x1-inset]
+        inset = max(2, round((x1 - x0) * .2))
+        patch = region[y0 - top + inset:y1 - top - inset, x0 - left + inset:x1 - left - inset]
         is_empty_slot = False
         if patch.size:
             p_mean = float(np.mean(patch))
@@ -253,8 +264,22 @@ def scan_inventory(image, icons):
             output.append({"status": "empty", "bbox": normalized_box(box, image)})
         else:
             output.append(icons.identify(image, normalized_box(box, image)))
-    return {"visible": len(selected) >= 3 or any(x["status"] == "matched" for x in output),
-            "complete": len(selected) == 10 and all(x["status"] in ("empty", "matched") for x in output),
+    # In JCC, left-rail items pack strictly from the top slot (~y=180..275/1000) downward.
+    # An isolated "Emblem" hit floating below y=300/1000 with zero matched items above it is arena background noise.
+    if is_jcc and output:
+        matched_rows = [row for row in output if row.get("status") == "matched"]
+        if len(matched_rows) == 1:
+            only = matched_rows[0]
+            only_id = str(only.get("id") or "")
+            only_name = str(only.get("name") or "")
+            only_y0 = float((only.get("bbox") or [0, 0, 0, 0])[1])
+            if only_y0 > 300.0 and ("Emblem" in only_id or "纹章" in only_name or "转职" in only_name):
+                only["status"] = "unconfirmed"
+                only["id"] = None
+                only["reason"] = "左侧装备栏顶部为空，忽略低位疑似纹章背景误报"
+    min_vis = 1 if is_jcc else 3
+    return {"visible": len(selected) >= min_vis or any(x["status"] == "matched" for x in output),
+            "complete": (len(selected) == 10 or is_jcc) and all(x["status"] in ("empty", "matched") for x in output),
             "items": [x["id"] for x in output if x["status"] == "matched"], "evidence": output}
 
 

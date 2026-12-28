@@ -14,7 +14,7 @@ from .models import now
 
 BASE = "https://tftacademy.com"
 COMPS_URL = BASE + "/tierlist/comps"
-TIER_SCORE = {"S": 1., "A": .8, "B": .55, "C": .2, "X": .55}
+TIER_SCORE = {"S": 1., "A": .8, "B": .55, "C": .2, "D": .1, "X": .55}
 
 
 def timestamp(value):
@@ -254,8 +254,8 @@ def normalize(catalog, guides, items, augments, patch, item_assets=None):
 
 
 def reference(catalog):
-    data = catalog.pack.get("academy", {})
-    return data if data.get("season") == catalog.season and same_patch(data.get("source_patch"), catalog.patch) and data.get("comps") else {}
+    data = catalog.pack.get("academy") or {}
+    return data if isinstance(data, dict) and data.get("season") == catalog.season and same_patch(data.get("source_patch"), catalog.patch) and data.get("comps") else {}
 
 
 def active_comps(catalog):
@@ -263,6 +263,13 @@ def active_comps(catalog):
 
 
 def augment_rating(catalog, identifier, stage=None):
+    if catalog.pack.get("client_mode") == "jcc":
+        jt = catalog.pack.get("jcc_augment_tiers") or {}
+        val = (jt.get(stage) or {}).get(identifier) or (jt.get("All") or {}).get(identifier)
+        if val:
+            return {**val, "stage": stage if identifier in (jt.get(stage) or {}) else "All"}
+        tier_jcc = (catalog.pack.get("tiers") or {}).get(identifier)
+        return {"tier": tier_jcc, "provider": "金铲铲大数据 (dataj.cc)", "stage": None} if tier_jcc else {}
     data = reference(catalog)
     if data:
         tiers = data.get("augment_tiers", {})
@@ -292,8 +299,20 @@ def augment_rating(catalog, identifier, stage=None):
 
 
 def stats_text(comp):
-    if comp.get("provider") == "TFT Academy":
-        return f"TFT Academy 专家评级 {comp['tier']} · {comp['source_patch']}；未提供该阵容的胜率与样本量。"
+    prov = str(comp.get("provider") or "")
+    if prov == "TFT Academy" or "攻略" in prov:
+        parts = [f"{prov or '专家攻略'} 评级 {comp.get('tier', '?')} · {comp.get('source_patch', '')}"]
+        if isinstance(comp.get("avg"), (int, float)):
+            parts.append(f"均名 {comp['avg']:.2f}")
+        if isinstance(comp.get("top4"), (int, float)):
+            parts.append(f"前四 {comp['top4']:.1%}")
+        if isinstance(comp.get("win"), (int, float)):
+            parts.append(f"吃鸡 {comp['win']:.1%}")
+        if isinstance(comp.get("pick_rate"), (int, float)):
+            parts.append(f"登场 {comp['pick_rate']:.2f}")
+        if len(parts) == 1:
+            parts.append("未提供该阵容的胜率与样本量")
+        return " · ".join(parts) + "。"
     return f"样本 {comp['count']:,}，平均名次 {comp['avg']:.2f}，前四率 {comp['top4']:.1%}，吃鸡率 {comp['win']:.1%}。"
 
 

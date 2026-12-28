@@ -1130,14 +1130,22 @@ def augment_search(catalog, query="", stage=None, target=None, limit=120, *,
 
 
 def hero_augment_unlock(catalog, augment_id):
-    """Return the X-tier conditional comp unlocked by this augment, if any."""
+    """Return the conditional Hero Augment comp unlocked by this augment, if any."""
     if not augment_id:
         return None
     for guide in reference(catalog).get("comps", []):
-        if guide.get("tier") == "X" and augment_id in guide.get("required_augments", []):
+        if augment_id in guide.get("required_augments", []) and (
+            guide.get("tier") == "X" or (catalog.pack or {}).get("client_mode") == "jcc"
+        ):
             primary = guide["builds"][0].get("unit") if guide.get("builds") else None
             return {"id": str(guide["id"]), "name": translate_academy_name(guide, catalog, primary),
-                    "unit": catalog.name(primary) if primary else "", "tier": "X"}
+                    "unit": catalog.name(primary) if primary else "", "tier": guide.get("tier") or "X"}
+    if (catalog.pack or {}).get("client_mode") == "jcc":
+        for comp in (catalog.pack or {}).get("comps") or []:
+            if augment_id in comp.get("required_augments", []):
+                primary = comp["builds"][0].get("unit") if comp.get("builds") else None
+                return {"id": str(comp["id"]), "name": comp.get("name") or "",
+                        "unit": catalog.name(primary) if primary else "", "tier": comp.get("tier") or "X"}
     return None
 
 
@@ -1363,10 +1371,22 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
             stage=stage, owned_augments=owned_augments, unlocks=unlocks, scan=scan,
             pool_profile=pool_profile,
         )
-        reasons = [
-            f"{rating['provider']} {rating['tier']}级（{rating.get('stage') or '通用'}）"
-            if rating else "本阶段暂无来源评级，保留为待比较选项"
-        ]
+        if rating:
+            r_stage = rating.get("stage") or "通用"
+            if isinstance(rating.get("avg"), (int, float)):
+                stat_parts = [f"均名 {rating['avg']:.2f}"]
+                if isinstance(rating.get("top4"), (int, float)):
+                    stat_parts.append(f"前四 {rating['top4'] * 100:.1f}%")
+                if isinstance(rating.get("win"), (int, float)):
+                    stat_parts.append(f"吃鸡 {rating['win'] * 100:.1f}%")
+                if isinstance(rating.get("count"), int) and rating["count"] > 0:
+                    stat_parts.append(f"{rating['count']:,}场")
+                base_reason = f"{rating['provider']} {rating['tier']}级（{r_stage} · {' · '.join(stat_parts)}）"
+            else:
+                base_reason = f"{rating['provider']} {rating['tier']}级（{r_stage}）"
+            reasons = [base_reason]
+        else:
+            reasons = ["本阶段暂无来源评级，保留为待比较选项"]
         reasons.extend(adj["reasons"])
         if unlocks and (not profile or str(unlocks.get("id")) == profile["id"]) and adj.get("fit_tag") != "不在推荐池":
             label = f"「{unlocks['unit']}」专属阵容" if unlocks["unit"] else unlocks["name"]
@@ -1387,7 +1407,11 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
                 reasons.append(rec_comps_line)
         if comp and not adj["reasons"]:
             reasons.append("与当前阵容偏中性百搭，可按基础评级与血量抉择")
-        score = round(tier_score + adj["delta"], 2) if tier_score is not None else None
+        # Fine tie-breaker from empirical JCC avg placement when available (capped at +-0.35 so tier stays primary).
+        avg_tie = 0.0
+        if isinstance((rating or {}).get("avg"), (int, float)):
+            avg_tie = max(-0.35, min(0.35, (4.50 - float(rating["avg"])) * 0.35))
+        score = round(tier_score + adj["delta"] + avg_tie, 2) if tier_score is not None else None
         rows.append({
             "slot": index + 1,
             "id": identifier,

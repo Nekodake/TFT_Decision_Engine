@@ -18,6 +18,9 @@ _LOW_KEY_STYLES = ("early", "holder")
 _HIGHLIGHT_STYLES = {
     "priority": (GOLD_BRIGHT_HEX, "★ 追三"),
     "pair": (GOLD_BRIGHT_HEX, "★ 对子"),
+    "collab": (GOLD_BRIGHT_HEX, "♪ 合奏"),
+    "smeech": (GOLD_BRIGHT_HEX, "🔓 史密奇"),
+    "smeech_key": ("#FF9E44", "🔓 史密奇留牌"),
     "econ": ("#F7B955", "经济"),
     "early": ("#5CC8FF", "打工"),
     "holder": ("#5CC8FF", "打工"),
@@ -202,7 +205,10 @@ class QtShopHighlightOverlay(QWidget):
         lh = max(1, round(h / dpr))
         return lx, ly, lw, lh, dpr
 
-    def update_highlights(self, window_handle, slots, *, enabled=True, sound=False, game_active=False, calibration=None):
+    def update_highlights(
+        self, window_handle, slots, *, enabled=True, sound=False,
+        game_active=False, calibration=None, client_mode="tft",
+    ):
         if not enabled or not game_active or not slots or not window_handle:
             if self.visible or self.isVisible():
                 self.hide()
@@ -224,7 +230,9 @@ class QtShopHighlightOverlay(QWidget):
             return
 
         cx, cy, cw, ch = rect
-        strip_x, strip_y, strip_w, strip_h = shop_strip_rect(cx, cy, cw, ch, calibration)
+        strip_x, strip_y, strip_w, strip_h = shop_strip_rect(
+            cx, cy, cw, ch, calibration, client_mode=client_mode
+        )
         if strip_w < 100 or strip_h < 40:
             return
 

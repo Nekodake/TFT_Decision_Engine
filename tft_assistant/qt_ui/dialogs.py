@@ -5,10 +5,10 @@ from pathlib import Path
 import threading
 import urllib.request
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout,
+    QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QListWidget, QListWidgetItem, QProgressBar, QScrollArea,
     QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -25,9 +25,13 @@ from ..i18n import LANGUAGE_CHOICES, get_language, tw_entity_aliases, ui_text
 from ..lookup import augment_search, comp_choices, compare_augments, component_plan, find_comp
 from ..overlay_model import resolve_positioning
 from .theme import (
-    BG_HEX, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX, MUTED_HEX,
+    BG_HEX, COST_COLORS, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX, MUTED_HEX,
     SUCCESS_HEX, WARN_HEX, apply_dark_titlebar, qfont,
 )
+
+
+def _cost_color(cost: int) -> str:
+    return COST_COLORS.get(int(cost or 1), "#8A92A3")
 from .widgets import (
     ChampionPortrait, ComponentTile, GlassCard, HexBoardWidget,
     PillToggle, QtIconCache, SegmentedSwitch, pill_badge,
@@ -60,8 +64,9 @@ class QtCompDetailDialog(QDialog):
         self.tiles = {}
 
         comp = find_comp(catalog, self.comp_id)
+        prov = str((comp or {}).get("provider") or "")
         lib_source = source if source in ("metatft", "academy") else (
-            "academy" if (comp and comp.get("provider") == "TFT Academy") else "metatft"
+            "academy" if (prov == "TFT Academy" or "攻略" in prov) else "metatft"
         )
         self.library = CompLibrary(catalog, lib_source)
         self.details = self.library.details(self.comp_id) if self.comp_id in self.library.comps else None
@@ -193,12 +198,20 @@ class QtCompDetailDialog(QDialog):
 class QtQuickAddAugmentDialog(QDialog):
     """Lightweight searchable picker to manually add a missing owned augment from the overlay."""
 
-    def __init__(self, catalog, *, owned_ids=None, on_pick=None, parent=None):
+    def __init__(self, catalog, *, owned_ids=None, on_pick=None, floating=False, parent=None):
         super().__init__(parent)
         self.catalog = catalog
         self.owned_ids = set(owned_ids or ())
         self.on_pick = on_pick
         self.selected_id = None
+        self._floating = bool(floating)
+        if self._floating:
+            self.setWindowFlags(
+                Qt.WindowType.Dialog
+                | Qt.WindowType.WindowStaysOnTopHint
+            )
+            self.setWindowModality(Qt.WindowModality.NonModal)
+            self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self.setWindowTitle("补录已选海克斯")
         self.resize(420, 480)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
@@ -215,6 +228,7 @@ class QtQuickAddAugmentDialog(QDialog):
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("例如：掷骰、摇钱树、DD街区、珠光莲花…")
         self.search_input.textChanged.connect(self._refresh)
+        self.search_input.returnPressed.connect(lambda: self._accept_item(self.list_widget.currentItem()))
         lay.addWidget(self.search_input)
 
         self.list_widget = QListWidget()
@@ -768,6 +782,34 @@ class QtSettingsDialog(QDialog):
         font_row.addWidget(font_hint, 1)
         ol.addLayout(font_row)
 
+        scale_row = QHBoxLayout()
+        scale_row.setSpacing(10)
+        scale_lbl = QLabel("悬浮窗自由缩放")
+        scale_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 12px; font-weight: 700;")
+        scale_row.addWidget(scale_lbl)
+        init_pct = max(75, min(160, round(float(getattr(app_ref, "overlay_scale", 1.0)) * 100)))
+        self.overlay_scale_slider = QSlider(Qt.Orientation.Horizontal)
+        self.overlay_scale_slider.setRange(75, 160)
+        self.overlay_scale_slider.setSingleStep(5)
+        self.overlay_scale_slider.setPageStep(10)
+        self.overlay_scale_slider.setValue(init_pct)
+        self.overlay_scale_slider.setFixedWidth(180)
+        scale_row.addWidget(self.overlay_scale_slider)
+        self.overlay_scale_val = QLabel(f"{init_pct}%")
+        self.overlay_scale_val.setFixedWidth(44)
+        self.overlay_scale_val.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 12px; font-weight: 700;")
+        scale_row.addWidget(self.overlay_scale_val)
+        reset_scale_btn = QPushButton("还原 100%")
+        reset_scale_btn.setProperty("variant", "mini")
+        reset_scale_btn.clicked.connect(lambda: self.overlay_scale_slider.setValue(100))
+        scale_row.addWidget(reset_scale_btn)
+        scale_hint = QLabel("也可直接拖拽游戏内悬浮窗右下角自由放大/缩小，双击右下角恢复 100%")
+        scale_hint.setWordWrap(True)
+        scale_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        scale_row.addWidget(scale_hint, 1)
+        self.overlay_scale_slider.valueChanged.connect(self._on_overlay_scale_slider)
+        ol.addLayout(scale_row)
+
         server_row = QHBoxLayout()
         server_row.setSpacing(10)
         server_lbl = QLabel("区服与术语显示")
@@ -1015,6 +1057,11 @@ class QtSettingsDialog(QDialog):
                 self.hover_detail_toggle.setChecked(hov_on)
                 self.hover_detail_toggle.blockSignals(False)
 
+    def _on_overlay_scale_slider(self, pct):
+        val = max(75, min(160, int(pct)))
+        self.overlay_scale_val.setText(f"{val}%")
+        self.app_ref.set_overlay_scale(val / 100.0)
+
     def _on_tab1_shop_toggle(self, key, checked):
         tog = getattr(self, "pref_toggles", {}).get(key)
         if tog is not None and tog.isChecked() != bool(checked):
@@ -1091,7 +1138,7 @@ class QtWelcomeGuideDialog(QDialog):
         self.app_ref = app_ref
         self.on_open_calibration = on_open_calibration
         self.on_open_pool = on_open_pool
-        self.setWindowTitle(f"欢迎使用云顶决策助手 · TDE v{APP_VERSION}")
+        self.setWindowTitle(f"欢迎使用云铲决策助手 · TDE v{APP_VERSION}")
         self.resize(590, 480)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
         apply_dark_titlebar(self)
@@ -1465,10 +1512,16 @@ class QtCompPoolDialog(QDialog):
         self.icon_cache = QtIconCache()
         self.icon_cache.sync(catalog)
 
+        self.is_jcc = bool(catalog and catalog.pack.get("client_mode") == "jcc")
+        self.client_mode = "jcc" if self.is_jcc else "tft"
         self.enabled = bool((pool_state or {}).get("enabled", False))
+        valid_mt = {str(c.get("id")) for c in ((catalog.pack.get("comps") or []) if catalog else []) if c.get("id")}
+        valid_ac = {str(c.get("id")) for c in (((catalog.pack.get("academy") or {}).get("comps") or []) if catalog else []) if c.get("id")}
+        raw_mt = [str(x) for x in ((pool_state or {}).get("metatft") or []) if x]
+        raw_ac = [str(x) for x in ((pool_state or {}).get("academy") or []) if x]
         self.selected = {
-            "metatft": set(str(x) for x in ((pool_state or {}).get("metatft") or []) if x),
-            "academy": set(str(x) for x in ((pool_state or {}).get("academy") or []) if x),
+            "metatft": {cid for cid in raw_mt if (cid in valid_mt if valid_mt else cid.lower().startswith("jcc_") == self.is_jcc)},
+            "academy": {cid for cid in raw_ac if (cid in valid_ac if valid_ac else cid.lower().startswith("jcc_") == self.is_jcc)},
             "custom": set(str(x) for x in ((pool_state or {}).get("custom") or []) if x),
         }
         self.libraries = {}
@@ -1485,7 +1538,9 @@ class QtCompPoolDialog(QDialog):
         self.only_selected = False
         self._row_widgets = {}
 
-        self.setWindowTitle("自定义推荐池 · TDE")
+        client_lbl = "金铲铲" if self.is_jcc else "云顶"
+        other_lbl = "云顶之弈" if self.is_jcc else "金铲铲之战"
+        self.setWindowTitle(f"{client_lbl}自定义推荐池 · TDE")
         self.resize(780, 660)
         self.setMinimumSize(640, 520)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
@@ -1498,7 +1553,7 @@ class QtCompPoolDialog(QDialog):
         # Header + master switch
         top = QHBoxLayout()
         top.setSpacing(10)
-        title = QLabel("自定义推荐池（自由调整盘面推荐范围）")
+        title = QLabel(f"{client_lbl}自定义推荐池（独立于{other_lbl}）")
         title.setFont(qfont(13, True))
         title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         top.addWidget(title)
@@ -1518,7 +1573,11 @@ class QtCompPoolDialog(QDialog):
         ctrl = QHBoxLayout()
         ctrl.setSpacing(8)
         self.source_switch = SegmentedSwitch(
-            {"metatft": "MetaTFT 统计", "academy": "TFT Academy 专家", "custom": "我的自建"},
+            (
+                {"metatft": "dataj 大数据", "academy": "DataTFT 攻略", "custom": "我的自建"}
+                if catalog and catalog.pack.get("client_mode") == "jcc"
+                else {"metatft": "MetaTFT 统计", "academy": "TFT Academy 专家", "custom": "我的自建"}
+            ),
             self.current_source,
         )
         self.source_switch.set_enabled_keys(list(self.libraries.keys()))
@@ -1877,7 +1936,10 @@ class QtCompPoolDialog(QDialog):
         cu_cnt = len(self.selected["custom"])
         cur_cnt = len(self.selected[self.current_source])
         total_active = (cur_cnt + cu_cnt) if self.current_source != "custom" else cu_cnt
-        counts_txt = f"MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套 · 我的自建 {cu_cnt} 套"
+        if self.is_jcc:
+            counts_txt = f"dataj 大数据 {mt_cnt} 套 · DataTFT 攻略 {ac_cnt} 套 · 我的自建 {cu_cnt} 套"
+        else:
+            counts_txt = f"MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套 · 我的自建 {cu_cnt} 套"
         if not self.enabled:
             self.summary_label.setText(f"当前模式：全量推荐池（已暂存 {counts_txt}，开启右上开关即生效）")
             self.summary_label.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px;")
@@ -1892,6 +1954,7 @@ class QtCompPoolDialog(QDialog):
         return {
             "enabled": bool(self.enabled),
             "season": self.catalog.season if self.catalog else None,
+            "client_mode": self.client_mode,
             "metatft": sorted(self.selected["metatft"]),
             "academy": sorted(self.selected["academy"]),
             "custom": sorted(self.selected["custom"]),
@@ -1945,6 +2008,8 @@ class QtChangelogDialog(QDialog):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        scroll.viewport().setStyleSheet("background: transparent;")
         host = QWidget()
         vlay = QVBoxLayout(host)
         vlay.setContentsMargins(0, 0, 6, 0)
@@ -2118,6 +2183,8 @@ class SponsorsPanel(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        scroll.viewport().setStyleSheet("background: transparent;")
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         host = QWidget()
         host.setObjectName("sponsorsScrollHost")
@@ -2639,3 +2706,449 @@ class QtUpdateDialog(QDialog):
             self._cancel_event.set()
         self._poll_timer.stop()
         super().closeEvent(event)
+
+
+class _SnapshotUnitTile(QPushButton):
+    """Compact portrait + name tile for picking champions inside QtSmeechSnapshotDialog."""
+
+    def __init__(self, champ_meta: dict, icon_cache: QtIconCache, *, checked: bool = False, tooltip: str = "", parent=None):
+        super().__init__(parent)
+        self.unit_id = champ_meta["id"]
+        self.cost = int(champ_meta.get("cost") or 1)
+        self.setCheckable(True)
+        self.setChecked(checked)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(68, 66)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(3, 4, 3, 3)
+        lay.setSpacing(2)
+        lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        img = QLabel()
+        img.setFixedSize(38, 38)
+        img.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        img.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        pix = icon_cache.get(self.unit_id, 38, radius=7)
+        if pix:
+            img.setPixmap(pix)
+        else:
+            img.setText(champ_meta.get("name", "")[:2])
+        img.setStyleSheet(f"border: 1.5px solid {_cost_color(self.cost)}; border-radius: 7px; background: #141720;")
+        lay.addWidget(img, 0, Qt.AlignmentFlag.AlignCenter)
+
+        name_lbl = QLabel(champ_meta.get("name", "")[:5])
+        name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        name_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        name_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 10px; background: transparent; border: none;")
+        lay.addWidget(name_lbl)
+
+        if tooltip:
+            self.setToolTip(tooltip)
+        self.apply_selected_style(checked)
+
+    def apply_selected_style(self, checked: bool):
+        if checked:
+            self.setStyleSheet(
+                f"_SnapshotUnitTile {{ background: rgba(229, 197, 122, 0.28); "
+                f"border: 1.5px solid {GOLD_BRIGHT_HEX}; border-radius: 9px; }}"
+            )
+        else:
+            self.setStyleSheet(
+                "_SnapshotUnitTile { background: rgba(24, 28, 40, 0.72); "
+                "border: 1px solid rgba(154, 163, 184, 0.22); border-radius: 9px; }"
+                f"_SnapshotUnitTile:hover {{ border-color: rgba(229, 197, 122, 0.72); background: rgba(34, 40, 56, 0.92); }}"
+            )
+
+
+class QtSmeechSnapshotDialog(QDialog):
+    """Lightweight non-modal always-on-top snapshot editor for locking & tuning Smeech 9-trait plans."""
+
+    def __init__(
+        self,
+        catalog,
+        *,
+        initial_units=None,
+        initial_source="empty",
+        collab_units=None,
+        get_live_units=None,
+        get_live_info=None,
+        on_apply=None,
+        on_clear=None,
+        floating=True,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.catalog = catalog
+        self.get_live_units = get_live_units
+        self.get_live_info = get_live_info
+        self.on_apply = on_apply
+        self.on_clear = on_clear
+        self.collab_units = list(collab_units or ())
+        self._capture_source = str(initial_source or ("snapshot" if initial_units else "empty"))
+        self._selected_cost: int = 4  # 1..5, or 0 for all
+        from ..s19_mechanics import SMEECH_ID, SONA_AP_CARRY_IDS, load_s19_mechanics
+        self.mechanics = load_s19_mechanics()
+        self._smeech_id = SMEECH_ID
+        self._ap_set = set(SONA_AP_CARRY_IDS)
+        champs = self.mechanics.get("champions") or {}
+        self.board_units: list[str] = list(dict.fromkeys(
+            u for u in (initial_units or ()) if u in champs and u != SMEECH_ID
+        ))
+        self.icon_cache = QtIconCache()
+        self.icon_cache.sync(catalog)
+        self._unit_btns: dict[str, _SnapshotUnitTile] = {}
+        self._cost_groups: list[tuple[int, QWidget, list[dict]]] = []
+
+        self.setWindowTitle("史密奇盘面快照 · 快捷改棋子")
+        self.resize(580, 660)
+        self.setMinimumSize(510, 540)
+        self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
+        if floating:
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+            self.setWindowModality(Qt.WindowModality.NonModal)
+        apply_dark_titlebar(self)
+
+        lay = QVBoxLayout(lay_parent := self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(6)
+        ttl = QLabel("📸 史密奇盘面快照（固定盘面 · 防反复横跳）")
+        ttl.setFont(qfont(11, True))
+        ttl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
+        hdr.addWidget(ttl, 1)
+        read_btn = QPushButton("读取当前盘面")
+        read_btn.setProperty("variant", "mini")
+        read_btn.setToolTip("从游戏右侧【输出统计】自动读取场上棋子")
+        read_btn.clicked.connect(self._reload_live_board)
+        hdr.addWidget(read_btn)
+        clr_btn = QPushButton("清空")
+        clr_btn.setProperty("variant", "mini")
+        clr_btn.clicked.connect(self._clear_units)
+        hdr.addWidget(clr_btn)
+        lay.addLayout(hdr)
+
+        # Output-stats guidance banner (always visible, dynamically reflects capture accuracy)
+        self.recap_hint_card = QFrame()
+        self.recap_hint_card.setStyleSheet(
+            "QFrame { background: rgba(229, 197, 122, 0.11); "
+            "border: 1px solid rgba(229, 197, 122, 0.36); border-radius: 8px; }"
+        )
+        rhl = QVBoxLayout(self.recap_hint_card)
+        rhl.setContentsMargins(10, 6, 10, 6)
+        rhl.setSpacing(2)
+        self.recap_hint_lbl = QLabel("")
+        self.recap_hint_lbl.setWordWrap(True)
+        self.recap_hint_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; border: none; background: transparent;")
+        rhl.addWidget(self.recap_hint_lbl)
+        lay.addWidget(self.recap_hint_card)
+
+        # Current snapshot strip (click any chip to remove)
+        self.board_card = GlassCard(radius=9, clickable=False)
+        bcl = QVBoxLayout(self.board_card)
+        bcl.setContentsMargins(10, 7, 10, 7)
+        bcl.setSpacing(5)
+        self.board_title = QLabel("")
+        self.board_title.setStyleSheet(f"color: {FG_SOFT_HEX}; font-size: 11px; font-weight: 700;")
+        bcl.addWidget(self.board_title)
+        self.board_grid = QGridLayout()
+        self.board_grid.setSpacing(5)
+        bcl.addLayout(self.board_grid)
+        lay.addWidget(self.board_card)
+
+        # Live solver preview card
+        self.preview_card = GlassCard(radius=9, clickable=False)
+        pcl = QVBoxLayout(self.preview_card)
+        pcl.setContentsMargins(10, 8, 10, 8)
+        pcl.setSpacing(5)
+        self.preview_layout = pcl
+        lay.addWidget(self.preview_card)
+
+        # Search + Cost Selector (1/2/3/4/5 cost dropdown + synced quick pills)
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(6)
+        self.cost_combo = QComboBox()
+        self.cost_combo.setFixedWidth(122)
+        self.cost_combo.setToolTip("按费用筛选棋子，避免全部堆在一起难找")
+        for c_val, c_lbl in ((1, "1 费弈子"), (2, "2 费弈子"), (3, "3 费弈子"), (4, "4 费弈子"), (5, "5 费弈子"), (0, "全部费用")):
+            self.cost_combo.addItem(c_lbl, c_val)
+        self.cost_combo.setCurrentIndex(3)  # Default 4 费弈子
+        self.cost_combo.currentIndexChanged.connect(self._on_cost_combo_changed)
+        filter_row.addWidget(self.cost_combo)
+
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("搜英雄或羁绊（搜索时自动查全费用，如：梅尔 / 永恩 / 佛耶戈 / 舞者）")
+        self.search_edit.textChanged.connect(self._apply_picker_filter)
+        filter_row.addWidget(self.search_edit, 1)
+        lay.addLayout(filter_row)
+
+        self.cost_tabs = SegmentedSwitch(
+            {"1": "1费", "2": "2费", "3": "3费", "4": "4费", "5": "5费", "0": "全部"},
+            initial="4",
+            verbatim=True,
+        )
+        self.cost_tabs.changed.connect(self._on_cost_tab_changed)
+        lay.addWidget(self.cost_tabs)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        scroll.viewport().setStyleSheet("background: transparent;")
+        host = QWidget()
+        host.setStyleSheet("background: transparent;")
+        self.picker_layout = QVBoxLayout(host)
+        self.picker_layout.setContentsMargins(0, 2, 4, 4)
+        self.picker_layout.setSpacing(6)
+        self._populate_picker()
+        scroll.setWidget(host)
+        lay.addWidget(scroll, 1)
+
+        # Bottom confirm bar
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        unlock_snap_btn = QPushButton("解除快照（恢复自动）")
+        unlock_snap_btn.setProperty("variant", "ghost")
+        unlock_snap_btn.clicked.connect(self._clear_and_close)
+        foot.addWidget(unlock_snap_btn)
+        foot.addStretch(1)
+        lock_btn = QPushButton("🔒 锁定此快照")
+        lock_btn.setProperty("variant", "primary")
+        lock_btn.clicked.connect(lambda: self._apply_and_close(None))
+        foot.addWidget(lock_btn)
+        close_btn = QPushButton("关闭")
+        close_btn.setProperty("variant", "ghost")
+        close_btn.clicked.connect(self.close)
+        foot.addWidget(close_btn)
+        lay.addLayout(foot)
+
+        self._apply_picker_filter()
+        self._refresh_all()
+
+    def _populate_picker(self):
+        champs = self.mechanics.get("champions") or {}
+        traits = self.mechanics.get("traits") or {}
+        by_cost: dict[int, list[dict]] = {}
+        for cid, c in champs.items():
+            cost = int(c.get("cost") or 1)
+            if cid == self._smeech_id or cost >= 7:
+                continue
+            by_cost.setdefault(cost, []).append(c)
+
+        self._unit_btns.clear()
+        self._cost_groups.clear()
+        for cost in sorted(by_cost.keys()):
+            grp = QWidget()
+            gl = QVBoxLayout(grp)
+            gl.setContentsMargins(0, 0, 0, 0)
+            gl.setSpacing(4)
+            items = sorted(by_cost[cost], key=lambda x: x["name"])
+            hlbl = QLabel(f"{cost} 费弈子（{len(items)}名 · 点头像加入/移出）")
+            hlbl.setStyleSheet(f"color: {_cost_color(cost)}; font-size: 11px; font-weight: 700;")
+            gl.addWidget(hlbl)
+            grid = QGridLayout()
+            grid.setSpacing(5)
+            for idx, c in enumerate(items):
+                uid = c["id"]
+                tnms = " / ".join(traits[t]["name"] for t in (c.get("traits") or ()) if t in traits)
+                tile = _SnapshotUnitTile(
+                    c,
+                    self.icon_cache,
+                    checked=(uid in self.board_units),
+                    tooltip=f"{c['name']} ({cost}费)\n羁绊：{tnms}",
+                )
+                tile.clicked.connect(lambda checked, u=uid: self._toggle_unit(u, checked))
+                self._unit_btns[uid] = tile
+                grid.addWidget(tile, idx // 7, idx % 7)
+            gl.addLayout(grid)
+            self.picker_layout.addWidget(grp)
+            self._cost_groups.append((cost, grp, items))
+        self.picker_layout.addStretch(1)
+
+    def _on_cost_combo_changed(self, _idx: int):
+        val = self.cost_combo.currentData()
+        if val is None:
+            return
+        self._selected_cost = int(val)
+        self.cost_tabs.set_value(str(self._selected_cost), emit=False)
+        self._apply_picker_filter()
+
+    def _on_cost_tab_changed(self, key: str):
+        self._selected_cost = int(key)
+        idx = self.cost_combo.findData(self._selected_cost)
+        if idx >= 0:
+            self.cost_combo.blockSignals(True)
+            self.cost_combo.setCurrentIndex(idx)
+            self.cost_combo.blockSignals(False)
+        self._apply_picker_filter()
+
+    def _apply_picker_filter(self, _text: str = ""):
+        q = (self.search_edit.text() or "").strip().lower()
+        traits = self.mechanics.get("traits") or {}
+        for cost, grp, items in self._cost_groups:
+            cost_ok = bool(q) or (self._selected_cost == 0) or (cost == self._selected_cost)
+            any_vis = False
+            for c in items:
+                tnms = " ".join(traits[t]["name"] for t in (c.get("traits") or ()) if t in traits)
+                hay = f"{c['name']} {c.get('en_name', '')} {tnms}".lower()
+                vis = cost_ok and ((not q) or (q in hay))
+                btn = self._unit_btns.get(c["id"])
+                if btn:
+                    btn.setVisible(vis)
+                if vis:
+                    any_vis = True
+            grp.setVisible(any_vis)
+
+    def _toggle_unit(self, uid: str, checked: bool):
+        if checked and uid not in self.board_units:
+            self.board_units.append(uid)
+        elif not checked and uid in self.board_units:
+            self.board_units.remove(uid)
+        self._refresh_all()
+
+    def _remove_unit(self, uid: str):
+        if uid in self.board_units:
+            self.board_units.remove(uid)
+        self._refresh_all()
+
+    def _clear_units(self):
+        self.board_units.clear()
+        self._refresh_all()
+
+    def _reload_live_board(self):
+        champs = self.mechanics.get("champions") or {}
+        live = []
+        src = "empty"
+        if self.get_live_info:
+            raw_units, src = self.get_live_info()
+            live = [u for u in (raw_units or ()) if u in champs and u != self._smeech_id]
+        elif self.get_live_units:
+            live = [u for u in (self.get_live_units() or ()) if u in champs and u != self._smeech_id]
+            src = "recap" if live else "empty"
+        self._capture_source = src if live else "empty"
+        if live:
+            self.board_units = list(dict.fromkeys(live))
+        self._refresh_all()
+
+    def _update_recap_hint(self):
+        n = len(self.board_units)
+        if self._capture_source == "recap" and n > 0:
+            self.recap_hint_lbl.setText(
+                f"✓ 已从游戏右侧【输出统计】自动读取 {n} 名场上棋子（如有刚卖旧卡，直接点上方头像移除即可）"
+            )
+            self.recap_hint_lbl.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; border: none; background: transparent;")
+        elif self._capture_source == "inferred" and n > 0:
+            self.recap_hint_lbl.setText(
+                f"💡 请打开游戏右侧【输出统计】面板再点「读取当前盘面」获取最准确阵容（当前仅按左侧羁绊推断出 {n} 人）"
+            )
+            self.recap_hint_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; border: none; background: transparent;")
+        elif self._capture_source == "snapshot" and n > 0:
+            self.recap_hint_lbl.setText(
+                "💡 提示：请打开游戏右侧【输出统计】面板，再点右上角「读取当前盘面」可一键刷新为最新最准确阵容"
+            )
+            self.recap_hint_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; border: none; background: transparent;")
+        else:
+            self.recap_hint_lbl.setText(
+                "💡 提示：请先打开游戏右侧【输出统计】面板以获取最准确的阵容，再点「读取当前盘面」（或在下方按费用点选头像）"
+            )
+            self.recap_hint_lbl.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px; border: none; background: transparent;")
+
+    def _refresh_all(self):
+        self._update_recap_hint()
+        champs = self.mechanics.get("champions") or {}
+        bset = set(self.board_units)
+        for uid, btn in self._unit_btns.items():
+            btn.blockSignals(True)
+            btn.setChecked(uid in bset)
+            btn.apply_selected_style(uid in bset)
+            btn.blockSignals(False)
+
+        _clear_layout(self.board_grid)
+        self.board_title.setText(
+            f"当前快照场上棋子（{len(self.board_units)} 人 · 点击已选头像即可移除，如误留旧卡）"
+        )
+        if not self.board_units:
+            empty = QLabel("暂未选中棋子：请先打开游戏右侧【输出统计】后点「读取当前盘面」，或在下方分费点选头像。")
+            empty.setWordWrap(True)
+            empty.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+            self.board_grid.addWidget(empty, 0, 0)
+        else:
+            for idx, uid in enumerate(self.board_units):
+                nm = champs.get(uid, {}).get("name") or (self.catalog.name(uid) if self.catalog else uid)
+                chip = QPushButton(f" {nm} ×")
+                pix = self.icon_cache.get(uid, 20, radius=4)
+                if pix:
+                    chip.setIcon(QIcon(pix))
+                    chip.setIconSize(QSize(20, 20))
+                chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                chip.setStyleSheet(
+                    f"QPushButton {{ background: rgba(72, 199, 142, 0.16); color: {SUCCESS_HEX}; "
+                    "border: 1px solid rgba(72, 199, 142, 0.45); border-radius: 7px; padding: 3px 7px; font-size: 11px; font-weight: 700; }"
+                    "QPushButton:hover { background: rgba(255, 92, 92, 0.24); color: #FFB3B3; border-color: rgba(255, 92, 92, 0.7); }"
+                )
+                chip.clicked.connect(lambda _=False, u=uid: self._remove_unit(u))
+                self.board_grid.addWidget(chip, idx // 4, idx % 4)
+
+        # Refresh live Smeech calculation preview
+        _clear_layout(self.preview_layout)
+        from ..s19_mechanics import solve_smeech_unlock
+        tank_traits = {"DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"}
+        protect_ids = [
+            u for u in self.board_units
+            if int((champs.get(u) or {}).get("cost") or 1) >= 3
+            and (u in self._ap_set or bool(set((champs.get(u) or {}).get("traits") or ()) & tank_traits))
+        ]
+        res = solve_smeech_unlock(
+            self.board_units,
+            level=9,
+            collab_units=self.collab_units or None,
+            max_solutions=2,
+            mechanics=self.mechanics,
+            protect_units=protect_ids,
+        )
+        base = res["base"]
+        cnt = base["smeech_count"]
+        ready = base["smeech_ready"]
+        st_lbl = QLabel(
+            f"{'✓ 已凑齐' if ready else '当前进度'}：{cnt} / 9 非单人羁绊"
+            + (
+                "（已激活：" + "、".join(t["name"] for t in base["non_unique_active"][:7]) + "）"
+                if base["non_unique_active"] else ""
+            )
+        )
+        st_lbl.setWordWrap(True)
+        st_lbl.setStyleSheet(f"color: {SUCCESS_HEX if ready else GOLD_BRIGHT_HEX}; font-size: 11.5px; font-weight: 700;")
+        self.preview_layout.addWidget(st_lbl)
+        if base["unique_active"]:
+            ul = QLabel("⚠ 单人羁绊不计入：" + "、".join(t["name"] for t in base["unique_active"]))
+            ul.setStyleSheet(f"color: {WARN_HEX}; font-size: 10.5px;")
+            self.preview_layout.addWidget(ul)
+        if ready:
+            ok_lbl = QLabel("✓ 上 9 级直接保持当前羁绊，下回合商店必刷史密奇！")
+            ok_lbl.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px;")
+            self.preview_layout.addWidget(ok_lbl)
+        else:
+            for idx, sol in enumerate(res.get("solutions") or [], 1):
+                srow = QHBoxLayout()
+                srow.setSpacing(6)
+                slbl = QLabel(f"方案{idx}：{sol['summary']}")
+                slbl.setWordWrap(True)
+                slbl.setStyleSheet(f"color: {FG_HEX}; font-size: 11px;")
+                srow.addWidget(slbl, 1)
+                pick_btn = QPushButton("🔒 锁定并高亮")
+                pick_btn.setProperty("variant", "gold")
+                pick_btn.clicked.connect(lambda _=False, adds=list(sol["add_units"]): self._apply_and_close(adds))
+                srow.addWidget(pick_btn)
+                self.preview_layout.addLayout(srow)
+
+    def _apply_and_close(self, highlight_units):
+        if self.on_apply:
+            self.on_apply(list(self.board_units), highlight_units)
+        self.close()
+
+    def _clear_and_close(self):
+        if self.on_clear:
+            self.on_clear()
+        self.close()
