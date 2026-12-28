@@ -128,9 +128,9 @@ class MatchHistoryCoreTests(unittest.TestCase):
 
     def test_restart_continuity_and_econ_trait_bleed_annotation(self):
         rec = MatchSessionRecorder(match_id="m-keep-1", client_mode="tft", season=19, patch="19.2")
-        hs_traits = [{"id": "DA_Heartsteel19", "name": "心之钢", "count": 3, "active": True}]
+        td_traits = [{"id": "DA_TrueDamage19", "name": "真实伤害", "count": 3, "active": True}]
         for st, hp in (("2-1", 100), ("3-2", 72), ("4-2", 34)):
-            sc = {"stage": st, "level": 6, "gold": 40, "hp": hp, "in_combat": False, "traits": hs_traits}
+            sc = {"stage": st, "level": 6, "gold": 40, "hp": hp, "in_combat": False, "traits": td_traits}
             rec.observe_scan(sc, sc)
             rec.observe_scan(sc, sc)
         self.assertTrue(rec.has_meaningful_data())
@@ -143,6 +143,17 @@ class MatchHistoryCoreTests(unittest.TestCase):
         self.assertIsNotNone(wb)
         self.assertEqual((wb["from_stage"], wb["to_stage"], wb["drop"]), ("3-2", "4-2", 38))
         self.assertTrue(wb["econ_trait_active"])
+
+        # S19 Heartsteel is a combat/Bias trait rather than a loss-streak econ trait
+        rec_hs = MatchSessionRecorder(match_id="m-hs-1", client_mode="tft", season=19, patch="19.2")
+        hs_traits = [{"id": "DA_Heartsteel19", "name": "心之钢", "count": 3, "active": True}]
+        for st, hp in (("2-1", 100), ("3-2", 72), ("4-2", 34)):
+            sc = {"stage": st, "level": 6, "gold": 40, "hp": hp, "in_combat": False, "traits": hs_traits}
+            rec_hs.observe_scan(sc, sc)
+            rec_hs.observe_scan(sc, sc)
+        wb_hs = rec_hs.compute_worst_bleed()
+        self.assertIsNotNone(wb_hs)
+        self.assertFalse(wb_hs["econ_trait_active"])
 
     def test_quality_floor_blocks_short_lobby_sessions(self):
         rec = MatchSessionRecorder(client_mode="tft")

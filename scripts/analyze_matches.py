@@ -36,7 +36,7 @@ def _print_report(client_label: str, s: dict) -> None:
             for c in s["top_comps"]
         ))
     if s["worst_bleed_stage"]:
-        print(f"高频大掉血波次(已排除心之钢/合奏): {s['worst_bleed_stage']}")
+        print(f"高频大掉血波次(已排除真实伤害/合奏): {s['worst_bleed_stage']}")
     print("\n--- 算法改进线索（透明计数） ---")
     print("吃分局否决首选海克斯:", clues["aug_override_top4"] or "暂无")
     print("掉分局胶着首选踩坑(<=1.2分差):", clues["aug_trap_bot4"] or "暂无")
