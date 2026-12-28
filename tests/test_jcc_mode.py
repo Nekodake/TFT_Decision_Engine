@@ -659,6 +659,40 @@ class TestJccMode(unittest.TestCase):
         src = inspect.getsource(qt_app_mod)
         self.assertNotIn("contextvars.copy_context", src)
 
+        # 5) Level 11 (4 Heavenscale) pacing advice reports 11级 instead of 10级
+        from tft_assistant.overlay_model import pacing_advice
+        p11 = pacing_advice("5-7", 11, 13, "速9", "Fast 9", hp=95)
+        self.assertIn("11级满人口决战", p11)
+
+        # 6) Shop-flicker quarantine stops repeated single-frame OCR glitches from oscillating star inference
+        from collections import Counter
+        from tft_assistant.qt_ui.app import QtApp
+        dummy = type("DummyShop", (), {
+            "_prev_match_shop": ["DA_Xayah19", "DA_Leona19", "DA_Vi19", "DA_Bard19", "DA_Jax19"],
+            "_prev_match_upgrade_slots": [False] * 5,
+            "_match_counted_slots": {},
+            "_match_flickered_slots": set(),
+            "_match_pending_vanish": {},
+            "match_bought_counts": Counter({"DA_Xayah19": 1}),
+            "external_unit_copies": {"DA_Xayah19": 1},
+            "inferred_unit_stars": {},
+        })()
+        # First single-frame vanish -> counts once, then immediate reappear rolls back & quarantines slot 0
+        self.assertTrue(QtApp._track_match_shop_purchases(dummy, [None, "DA_Leona19", "DA_Vi19", "DA_Bard19", "DA_Jax19"]))
+        self.assertEqual(dummy.inferred_unit_stars.get("DA_Xayah19"), 2)
+        self.assertTrue(QtApp._track_match_shop_purchases(dummy, ["DA_Xayah19", "DA_Leona19", "DA_Vi19", "DA_Bard19", "DA_Jax19"]))
+        self.assertNotIn("DA_Xayah19", dummy.inferred_unit_stars)
+        self.assertIn(0, dummy._match_flickered_slots)
+        # Subsequent single-frame flickers on quarantined slot 0 must NOT bounce star inference!
+        for _ in range(5):
+            self.assertFalse(QtApp._track_match_shop_purchases(dummy, [None, "DA_Leona19", "DA_Vi19", "DA_Bard19", "DA_Jax19"]))
+            self.assertNotIn("DA_Xayah19", dummy.inferred_unit_stars)
+            self.assertFalse(QtApp._track_match_shop_purchases(dummy, ["DA_Xayah19", "DA_Leona19", "DA_Vi19", "DA_Bard19", "DA_Jax19"]))
+        # Genuine purchase (2 consecutive None frames) still counts cleanly!
+        self.assertFalse(QtApp._track_match_shop_purchases(dummy, [None, "DA_Leona19", "DA_Vi19", "DA_Bard19", "DA_Jax19"]))
+        self.assertTrue(QtApp._track_match_shop_purchases(dummy, [None, "DA_Leona19", "DA_Vi19", "DA_Bard19", "DA_Jax19"]))
+        self.assertEqual(dummy.inferred_unit_stars.get("DA_Xayah19"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -388,6 +388,8 @@ def pacing_advice(stage, level, gold, pace_badge="", guide_title="", *, units=No
             return f"🩸 残血锁血(HP {hp}) · 放弃存息/强冲 9，当前人口梭哈 D 干保二星 + 散件应合尽合先苟分"
         return f"🩸 血量偏低(HP {hp}) · 减少贪经济，优先补核心二星与合即战力成装稳血"
 
+    if isinstance(level, int) and level >= 11:
+        return "11级满人口决战 · 别再存钱升级！把钱 D 干追全员二星四/五费并换下低费打工卡"
     if isinstance(level, int) and level >= 10:
         return "10级满人口决战 · 别再存钱升级！把钱 D 干追全员二星四/五费并换下低费打工卡"
 

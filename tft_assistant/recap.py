@@ -117,10 +117,17 @@ def _jcc_portrait_rows(image):
         return [], "统计区域尺寸不足"
     panel = img_rgb[py0:py1, px0:px1]
     r, g, b = panel[:, :, 0].astype(np.float32), panel[:, :, 1].astype(np.float32), panel[:, :, 2].astype(np.float32)
-    # Require the dark panel backdrop AND at least one cyan (magic) / orange (physical) / white (true) damage bar.
+    # Check damage bars strictly inside the inner bar column [w-0.132*h .. w-0.088*h] so orange player-avatar
+    # rings on the right HP leaderboard (at w-0.085*h..w-0.030*h) NEVER trigger false precheck runs.
+    bx0 = max(px0, round(width - 0.132 * height))
+    bx1 = max(bx0 + 8, min(px1, round(width - 0.088 * height)))
+    bar_panel = img_rgb[py0:py1, bx0:bx1]
+    br_p = bar_panel[:, :, 0].astype(np.float32)
+    bg_p = bar_panel[:, :, 1].astype(np.float32)
+    bb_p = bar_panel[:, :, 2].astype(np.float32)
     dark_frac = float(((r < 75) & (g < 80) & (b < 95)).mean())
-    bar_frac = float((((b > 165) & (g > 135) & (r < 95)) | ((r > 180) & (g > 60) & (g < 145) & (b < 65))).mean())
-    if dark_frac < 0.32 or bar_frac < 0.008:
+    bar_frac = float((((bb_p > 165) & (bg_p > 135) & (br_p < 95)) | ((br_p > 180) & (bg_p > 60) & (bg_p < 145) & (bb_p < 65))).mean())
+    if dark_frac < 0.32 or bar_frac < 0.015:
         return [], "尚未确认输出统计面板已展开"
 
     x0 = max(0, round(width - 0.1765 * height))

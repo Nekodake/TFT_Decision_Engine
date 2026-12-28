@@ -289,6 +289,8 @@ class QtApp(QMainWindow):
         self._prev_match_shop = None
         self._prev_match_upgrade_slots = [False] * 5
         self._match_counted_slots = {}
+        self._match_flickered_slots = set()
+        self._match_pending_vanish = {}
         self.manual_owned_items = Counter()
         self.manual_ignored_items = set()
         self._empty_scan_streak = 0
@@ -1903,6 +1905,8 @@ class QtApp(QMainWindow):
             self._prev_match_shop = list(cur)
             self._prev_match_upgrade_slots = [False] * 5
             self._match_counted_slots = {}
+            self._match_flickered_slots = set()
+            self._match_pending_vanish = {}
             return False
 
         # Brand-new shop roll appeared -> reset baseline
@@ -1911,6 +1915,8 @@ class QtApp(QMainWindow):
             self._prev_match_shop = list(cur)
             self._prev_match_upgrade_slots = [False] * 5
             self._match_counted_slots = {}
+            self._match_flickered_slots = set()
+            self._match_pending_vanish = {}
             return False
 
         # Fill in previously unreadable slots
@@ -1923,6 +1929,20 @@ class QtApp(QMainWindow):
             return False
 
         changed_stars = False
+        flickered = getattr(self, "_match_flickered_slots", None)
+        if flickered is None:
+            flickered = set()
+            self._match_flickered_slots = flickered
+        pending_vanish = getattr(self, "_match_pending_vanish", None)
+        if pending_vanish is None:
+            pending_vanish = {}
+            self._match_pending_vanish = pending_vanish
+
+        # Clear pending vanish if slot reappeared cleanly
+        for idx in list(pending_vanish):
+            if cur[idx] is not None:
+                pending_vanish.pop(idx, None)
+
         # Self-healing rollback if an OCR flicker falsely counted a slot that immediately reappeared
         for idx in list(self._match_counted_slots):
             uid, _, prev_inf = self._match_counted_slots[idx]
@@ -1937,12 +1957,19 @@ class QtApp(QMainWindow):
                 else:
                     self.inferred_unit_stars[uid] = prev_inf
                 del self._match_counted_slots[idx]
+                # Quarantine this slot on the current roll so repeated single-frame OCR flickers require 2 frames
+                flickered.add(idx)
                 changed_stars = True
 
         ext_copies = getattr(self, "external_unit_copies", None) or {}
         # Count newly bought (vanished) shop slots at most once per roll
         for idx, (a, b) in enumerate(zip(base, cur)):
             if a and b is None and idx not in self._match_counted_slots:
+                if idx in flickered:
+                    if pending_vanish.get(idx) != a:
+                        pending_vanish[idx] = a
+                        continue
+                    pending_vanish.pop(idx, None)
                 prev_inf = int(self.inferred_unit_stars.get(a, 0) or 0)
                 self._match_counted_slots[idx] = (a, False, prev_inf)
                 new_cnt = self.match_bought_counts.get(a, 0) + 1
@@ -2249,17 +2276,22 @@ class QtApp(QMainWindow):
                 QTimer.singleShot(1250, lambda ts=now: self._trigger_augment_reroll_fast_scan(ts))
             return
         # Exclude top/bottom HUD chrome outside the 3 augment card bodies.
-        if not (0.18 <= ry <= 0.72):
+        if not (0.20 <= ry <= 0.68):
             session["hover_slot"] = None
             session["hover_started_ts"] = 0.0
             return
+        from ..calibration import get_geometry
+        g_aug = get_geometry(getattr(self, "game_client", "tft"))
+        centers = g_aug.get("aug_centers") or (-0.312, 0.0, 0.312)
+        half_w = float(g_aug.get("aug_half_w") or 0.145) + 0.025
+        dx_h = (pt.x - (cx + cw / 2.0)) / float(max(ch, 1))
         slot = None
-        if 0.13 <= rx < 0.38:
-            slot = 0
-        elif 0.38 <= rx < 0.62:
-            slot = 1
-        elif 0.62 <= rx <= 0.87:
-            slot = 2
+        best_dist = 1e9
+        for s_idx, c_val in enumerate(centers[:3]):
+            dist = abs(dx_h - float(c_val))
+            if dist <= half_w and dist < best_dist:
+                best_dist = dist
+                slot = s_idx
         if slot is None:
             session["hover_slot"] = None
             session["hover_started_ts"] = 0.0
@@ -2269,6 +2301,13 @@ class QtApp(QMainWindow):
         if has_choice:
             session["last_hover_slot"] = slot
             session["last_hover_ts"] = now
+            hist = session.setdefault("dwell_history", [])
+            if hist and hist[-1]["slot"] == slot and (now - hist[-1]["end"]) <= 0.35:
+                hist[-1]["end"] = now
+            else:
+                hist.append({"slot": slot, "start": now, "end": now})
+                if len(hist) > 12:
+                    del hist[:-12]
             # Track stable dwell on a card (>= 0.16s) as an anti-cheat-resilient fallback when GetAsyncKeyState is blocked.
             if session.get("hover_slot") != slot:
                 session["hover_slot"] = slot
@@ -2404,6 +2443,8 @@ class QtApp(QMainWindow):
         self._prev_match_shop = None
         self._prev_match_upgrade_slots = [False] * 5
         self._match_counted_slots.clear()
+        self._match_flickered_slots.clear()
+        self._match_pending_vanish.clear()
         self.manual_owned_items.clear()
         self.manual_ignored_items.clear()
         self._active_aug_session = None
@@ -3002,8 +3043,29 @@ class QtApp(QMainWindow):
             click_fresh = (c_slot is not None and (now_c - c_ts) <= 25.0)
             s_slot = sess.get("last_stable_slot")
             s_ts = float(sess.get("last_stable_ts") or 0.0)
+            # Guard against post-close center-of-board mouse drift overwriting an outer card pick (slot 0 / 2 -> slot 1):
+            # if the latest stable slot only started hovering within 0.65s of scan closure, prefer an earlier longer dwell.
+            dwell_hist = list(sess.get("dwell_history") or ())
+            if s_slot is not None and dwell_hist:
+                latest_entry = next((e for e in reversed(dwell_hist) if e.get("slot") == s_slot), None)
+                if latest_entry is not None and (now_c - float(latest_entry.get("start") or 0.0)) <= 0.65:
+                    latest_dur = float(latest_entry.get("end") or 0.0) - float(latest_entry.get("start") or 0.0)
+                    earlier = [
+                        e for e in dwell_hist
+                        if e is not latest_entry
+                        and e.get("slot") != s_slot
+                        and isinstance(e.get("slot"), int)
+                        and 0 <= e["slot"] < len(choices)
+                        and bool(choices[e["slot"]])
+                        and (now_c - float(e.get("end") or 0.0)) <= 2.5
+                        and (float(e.get("end") or 0.0) - float(e.get("start") or 0.0)) >= max(0.25, latest_dur + 0.10)
+                    ]
+                    if earlier:
+                        best_prev = max(earlier, key=lambda e: (float(e["end"]) - float(e["start"]), float(e["end"])))
+                        s_slot = best_prev["slot"]
+                        s_ts = float(best_prev["end"])
             stable_age = round(now_c - s_ts, 2) if s_slot is not None else None
-            hover_fresh = (s_slot is not None and (now_c - s_ts) <= 2.2)
+            hover_fresh = (s_slot is not None and (now_c - s_ts) <= 2.5)
 
             pillar_now = [a for a in (stabilized.get("pillar_augments") or ()) if a]
             pillar_hit = next(
@@ -3962,6 +4024,8 @@ class QtApp(QMainWindow):
         self._prev_match_shop = None
         self._prev_match_upgrade_slots = [False] * 5
         self._match_counted_slots.clear()
+        self._match_flickered_slots.clear()
+        self._match_pending_vanish.clear()
         self.manual_owned_items.clear()
         self.manual_ignored_items.clear()
         self._active_aug_session = None
