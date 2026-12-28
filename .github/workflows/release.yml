@@ -39,7 +39,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Sync latest S19 data pack and offline icons (champions, items, augments)
+      - name: Prefetch offline icons for deterministic unit tests (champions, items, augments)
         shell: pwsh
         run: |
           $script = @'
@@ -48,24 +48,8 @@ jobs:
           from tft_assistant.visual_attributes import fetch_items
           from tft_assistant.augment_pillar import fetch_augment_icons
 
-          store = DataStore()
-          base_cat = store.load()
-          cat = base_cat
-          print(f"Loaded repo pack: S{cat.season} patch={cat.patch} ddragon={cat.version}")
-          try:
-              refreshed = store.refresh_comps(cat)
-              if len(((refreshed.pack.get("raw") or {}).get("items_stats") or {}).get("results") or []) > 0:
-                  cat = refreshed
-                  print(f"Refreshed live comps: S{cat.season} patch={cat.patch} ddragon={cat.version}")
-              else:
-                  print("Live refresh returned empty items_stats; keeping complete bundled repo pack.")
-                  cat = store._publish(base_cat.pack)
-          except Exception as err:
-              print(f"Live comps refresh skipped ({err}); keeping complete bundled repo pack.")
-
-          items_stats_cnt = len(((cat.pack.get("raw") or {}).get("items_stats") or {}).get("results") or [])
-          print(f"Pack stats ready: comps={len(cat.pack.get('comps') or [])}, items_stats={items_stats_cnt}, warnings={cat.pack.get('warnings')}")
-
+          cat = DataStore().load()
+          print(f"Loaded bundled repo pack: S{cat.season} patch={cat.patch} ddragon={cat.version}")
           c_cnt = fetch_portraits(cat, DATA / "assets" / "champions")
           i_cnt = fetch_items(cat, DATA / "assets" / "items")
           a_cnt = fetch_augment_icons(cat, DATA / "assets" / "augments")
@@ -82,6 +66,41 @@ jobs:
         shell: pwsh
         run: |
           python -m unittest tests.test_item_intelligence tests.test_artifacts tests.test_early_and_unlocks tests.test_updater tests.test_match_audit_fixes tests.test_tray_and_hotfixes tests.test_auto_reset_guard tests.test_tw_simplified tests.test_jcc_mode tests.test_hp_badge -v
+
+      - name: Sync latest live S19 data pack for release packaging
+        shell: pwsh
+        run: |
+          $script = @'
+          from tft_assistant.data import DATA, DataStore
+          from tft_assistant.unit_identity import fetch_jcc_portraits, fetch_portraits
+          from tft_assistant.visual_attributes import fetch_items
+          from tft_assistant.augment_pillar import fetch_augment_icons
+
+          store = DataStore()
+          base_cat = store.load()
+          cat = base_cat
+          try:
+              refreshed = store.refresh_comps(cat)
+              if len(((refreshed.pack.get("raw") or {}).get("items_stats") or {}).get("results") or []) > 0:
+                  cat = refreshed
+                  print(f"Refreshed live comps: S{cat.season} patch={cat.patch} ddragon={cat.version}")
+              else:
+                  print("Live refresh returned empty items_stats; keeping complete bundled repo pack.")
+                  cat = store._publish(base_cat.pack)
+          except Exception as err:
+              print(f"Live comps refresh skipped ({err}); keeping complete bundled repo pack.")
+
+          items_stats_cnt = len(((cat.pack.get("raw") or {}).get("items_stats") or {}).get("results") or [])
+          print(f"Pack stats ready: comps={len(cat.pack.get('comps') or [])}, items_stats={items_stats_cnt}, warnings={cat.pack.get('warnings')}")
+          fetch_portraits(cat, DATA / "assets" / "champions")
+          fetch_items(cat, DATA / "assets" / "items")
+          fetch_augment_icons(cat, DATA / "assets" / "augments")
+          try:
+              fetch_jcc_portraits(cat, DATA / "assets" / "jcc_champions")
+          except Exception:
+              pass
+          '@
+          python -c $script
 
       - name: Build TDE.exe, smoke-test, pack zip and update latest_release.json
         shell: pwsh
