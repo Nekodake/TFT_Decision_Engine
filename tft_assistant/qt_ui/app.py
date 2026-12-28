@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QMenu, QProgressBar, QSizePolicy, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 from .localized import QComboBox, QLabel, QMainWindow, QPushButton, refresh_all_qt_i18n
-from ..i18n import LANGUAGE_CHOICES, LANGUAGE_ORDER, get_language, set_language, ui_text
+from ..i18n import LANGUAGE_ORDER, get_language, set_language, ui_text
 
 from .. import APP_VERSION, RELEASES_URL, capture, check_latest_release, diagnostics as debug
 from ..augment_pillar import (
@@ -517,23 +517,6 @@ class QtApp(QMainWindow):
         set_btn.setStyleSheet("padding: 4px 8px;")
         set_btn.clicked.connect(self.show_settings)
         hl.addWidget(set_btn)
-
-        self.server_combo = QComboBox()
-        self.server_combo._i18n_verbatim = True
-        self.server_combo.setMinimumWidth(88)
-        self.server_combo.setMaximumWidth(98)
-        self.server_combo.setCursor(Qt.CursorShape.PointingHandCursor)
-        for code, label in LANGUAGE_CHOICES.items():
-            self.server_combo.addItem(label, code)
-        cur_lang = get_language()
-        cur_idx = self.server_combo.findData(cur_lang)
-        if cur_idx >= 0:
-            self.server_combo.setCurrentIndex(cur_idx)
-        self.server_combo.setToolTip("切换区服与术语显示：国服简中 / 台服简中（如 亚索→犽宿）/ 台服繁中 · 即时生效")
-        self.server_combo.currentIndexChanged.connect(
-            lambda idx: self.set_language_mode(self.server_combo.itemData(idx))
-        )
-        hl.addWidget(self.server_combo)
 
         log_btn = QPushButton("日志")
         log_btn.setProperty("variant", "ghost")
@@ -2823,12 +2806,6 @@ class QtApp(QMainWindow):
         """Switch UI presentation language live among zh_CN / zh_MY (TW Simplified) / zh_TW."""
         norm = set_language(lang, persist=True)
         self.overlay_prefs["language"] = norm
-        if hasattr(self, "server_combo") and self.server_combo is not None:
-            idx = self.server_combo.findData(norm)
-            if idx >= 0 and self.server_combo.currentIndex() != idx:
-                self.server_combo.blockSignals(True)
-                self.server_combo.setCurrentIndex(idx)
-                self.server_combo.blockSignals(False)
         refresh_all_qt_i18n()
         self._refresh_tray_i18n()
         # Force live re-render of overlay, detail popup, shop highlights, and quick lookup list
