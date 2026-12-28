@@ -20,6 +20,7 @@ _HIGHLIGHT_STYLES = {
     "pair": (GOLD_BRIGHT_HEX, "★ 对子"),
     "collab": (GOLD_BRIGHT_HEX, "♪ 合奏"),
     "smeech": (GOLD_BRIGHT_HEX, "🔓 史密奇"),
+    "smeech_key": ("#FF9E44", "🔓 史密奇留牌"),
     "econ": ("#F7B955", "经济"),
     "early": ("#5CC8FF", "打工"),
     "holder": ("#5CC8FF", "打工"),

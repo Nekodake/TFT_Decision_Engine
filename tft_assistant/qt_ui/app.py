@@ -2755,6 +2755,11 @@ class QtApp(QMainWindow):
         newly = [uid for uid in seen_now if uid not in self.unlocked_champions and isinstance((cmech.get(uid) or {}).get("unlock"), dict)]
         if newly:
             self.unlocked_champions.update(newly)
+            if "DA_Smeech19" in newly:
+                self.smeech_snapshot_units = []
+                self.smeech_highlight_units = []
+                if self.sona_phase_override == "smeech":
+                    self.sona_phase_override = None
             self._save_active_match_state()
             debug.record("match.champions_unlocked", unlocked=newly)
 

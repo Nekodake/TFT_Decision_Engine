@@ -11,20 +11,25 @@ from .data import DATA, atomic_json
 from .hotkeys import CAPTURE_HOTKEY, QUICK_LOOKUP_HOTKEY
 from .lookup import compare_augments, find_comp, positioning
 from .s19_mechanics import (
+    ANNIE_ID,
+    MEL_ID,
     RAKAN_ID,
     SMEECH_ID,
     SONA_AP_CARRY_IDS,
     SONA_ID,
+    SWAIN_ID,
     TF_ID,
     VIEGO_ID,
     ZERI_ID,
     build_collab_transition_plans,
     build_comp_tactical_tips,
+    build_smeech_95_template,
     detect_sona_track,
     evaluate_board_traits,
     evaluate_collab_group,
     infer_board_units_from_traits,
     load_s19_mechanics,
+    score_shop_units_for_smeech_traits,
     solve_smeech_unlock,
 )
 from .team_planner import encode_team_code
@@ -3191,7 +3196,7 @@ def _match_shop_equiv(uid: str, target_set: set[str]) -> str | None:
     return None
 
 
-def _shop_highlight_slots(scan, roster_ids, three_star_ids, catalog, *, early_ids=None, prefs=None):
+def _shop_highlight_slots(scan, roster_ids, three_star_ids, catalog, *, early_ids=None, special_tags=None, prefs=None):
     cfg = {**DEFAULT_OVERLAY_PREFS, **(prefs or {})}
     allow_priority = bool(cfg.get("shop_hl_priority", True))
     allow_core = bool(cfg.get("shop_hl_core", True))
@@ -3200,6 +3205,7 @@ def _shop_highlight_slots(scan, roster_ids, three_star_ids, catalog, *, early_id
     roster_set = set(roster_ids or ())
     star_set = set(three_star_ids or ())
     early_set = set(early_ids or ()) - roster_set
+    special_map = dict(special_tags or {})
     unit_stars = _confirmed_unit_stars(scan)
     slots = []
     for idx, uid in enumerate(shop[:5]):
@@ -3223,6 +3229,19 @@ def _shop_highlight_slots(scan, roster_ids, three_star_ids, catalog, *, early_id
                 "name": catalog.name(matched_roster),
                 "priority": is_prio,
                 "style": "priority" if is_prio else "core",
+            })
+        elif (allow_core or allow_early) and uid in special_map:
+            sp_style, sp_tag = special_map[uid]
+            # Smeech unlock helpers only need a single 1-star copy; skip if already confirmed on board.
+            if sp_style in ("smeech", "smeech_key") and cur_stars >= 1:
+                continue
+            slots.append({
+                "slot": idx,
+                "id": uid,
+                "name": catalog.name(uid),
+                "priority": sp_style == "smeech_key",
+                "style": sp_style,
+                "tag": sp_tag,
             })
         elif allow_early:
             matched_early = _match_shop_equiv(uid, early_set)
@@ -3858,6 +3877,65 @@ def _apply_sona_track_to_positioning(mini_board, details, catalog, sona_track="a
     }
 
 
+def _apply_rakan_viego_positioning(mini_board, details, catalog, *, rakan_unlocked=False, sona_track="ap"):
+    """Switch 95 Smeech+Vi+Jax endgame board to the 2-Choreographer Rakan+Viego layout once Rakan is unlocked."""
+    if not rakan_unlocked or not mini_board or not isinstance(mini_board, dict):
+        return mini_board
+    cells = [dict(c) for c in (mini_board.get("cells") or ())]
+    if not cells:
+        return mini_board
+    present = {c.get("id") for c in cells if isinstance(c, dict) and c.get("id")}
+    if not ({SMEECH_ID, "DA_Vi19", "DA_Jax19"} <= present) or RAKAN_ID in present:
+        return mini_board
+
+    known = (catalog.entities.get("champions") or {}) if catalog else {}
+    rakan_info = known.get(RAKAN_ID) or {}
+    viego_info = known.get(VIEGO_ID) or {}
+    rakan_name = catalog.name(RAKAN_ID) if catalog else "洛"
+    viego_name = catalog.name(VIEGO_ID) if catalog else "佛耶戈"
+
+    # Choreographer 2-piece layout: Mundo solo frontline (0, 3); Rakan clones on Row 2 sides;
+    # Row 3 holds Viego + Galio + Nunu + Leona + Smeech + Rakan (all back-two-row units gain Choreographer damage amp).
+    layout_rc = {
+        "DA_DrMundo19": (0, 3),
+        VIEGO_ID: (2, 0),
+        "DA_Galio19": (2, 1),
+        "DA_Nunu19": (2, 2),
+        "DA_Leona19": (2, 3),
+        SMEECH_ID: (2, 4),
+        RAKAN_ID: (2, 5),
+        "DA_Bard19": (3, 0),
+        ZERI_ID: (3, 4),
+        TF_ID: (3, 5),
+        SONA_ID: (3, 6),
+    }
+
+    updated = []
+    for c in cells:
+        uid = c.get("id")
+        if uid == "DA_Jax19":
+            c = {**c, "id": VIEGO_ID, "name": viego_name, "cost": int(viego_info.get("cost") or 3)}
+        elif uid == "DA_Vi19":
+            c = {**c, "id": RAKAN_ID, "name": rakan_name, "cost": int(rakan_info.get("cost") or 7)}
+        new_uid = c.get("id")
+        if new_uid in layout_rc:
+            r, col = layout_rc[new_uid]
+            c = {**c, "row": r, "col": col, "board_index": r * 7 + col}
+        updated.append(c)
+
+    if _is_sona_comp_record(details):
+        tr_tag = "法·卡牌轨" if sona_track == "ap" else "物·泽丽轨"
+        src_lbl = f"琴女17（{tr_tag} · 洛+佛耶戈上限变阵）· 蒙多单顶、洛双分身放第2排两侧，后两排吃2编舞师增伤"
+    else:
+        src_lbl = "洛+佛耶戈上限变阵（2编舞师）· 蒙多单顶、洛双分身放第2排两侧，后两排全吃增伤"
+
+    return {
+        **mini_board,
+        "cells": updated,
+        "source_label": src_lbl,
+    }
+
+
 def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_target, slams=None, *, owned_augments=None, collab_units=None, sona_track="ap"):
     units = _apply_sona_track_to_units(
         list((details or entry or {}).get("units") or []),
@@ -3982,10 +4060,18 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
             clean = first_tip.strip().replace("\n", " ")
             guide_summary = f"{details.get('guide_title', '玩法')}：{clean[:72]}" + ("…" if len(clean) > 72 else "")
 
-    mini_board = _apply_sona_track_to_positioning(
-        resolve_positioning(details, catalog),
+    unlocked_now = _unlocked_unit_ids_from_scan(scan)
+    rakan_unlocked = RAKAN_ID in unlocked_now
+    mini_board = _apply_rakan_viego_positioning(
+        _apply_sona_track_to_positioning(
+            resolve_positioning(details, catalog),
+            details or entry,
+            catalog,
+            sona_track=sona_track,
+        ),
         details or entry,
         catalog,
+        rakan_unlocked=rakan_unlocked,
         sona_track=sona_track,
     )
     early_board = resolve_early_board(details, catalog, collab_units=collab_units, sona_track=sona_track)
@@ -4003,7 +4089,6 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
         early_board=early_board, pace_badge=pace_badge, guide_title=guide_title,
     )
     default_board_tab = recommended_board_tab(scan, default_early, early_board)
-    unlocked_now = _unlocked_unit_ids_from_scan(scan)
     eff_tank_id = next((g["unit"]["id"] for r, g in role_gear if r == "主坦" and g.get("unit")), None)
     unlock_hints = build_comp_unlock_hints(
         units, catalog, early_board=early_board, stage=(scan or {}).get("stage"),
@@ -4043,6 +4128,7 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
                 gear_hints.get("reforge_line"),
                 tuple(collab_units or ()),
                 sona_track,
+                rakan_unlocked,
                 tuple(s["id"] for s in (slams or []))),
         "name": (details or entry or cand or {}).get("name", ""),
         "pace_badge": pace_badge,
@@ -4177,6 +4263,14 @@ def build_sona_and_smeech_plan(
     roster_ids = [u["id"] for u in (units or ()) if isinstance(u, dict) and u.get("id")]
     is_sona = (SONA_ID in roster_ids) or ("琴女" in str(details.get("name") or ""))
     needs_smeech = (SMEECH_ID in roster_ids) or is_sona
+    is_95_smeech = is_sona or (
+        SMEECH_ID in roster_ids
+        and (
+            ZERI_ID in roster_ids
+            or ("DA_Vi19" in roster_ids and "DA_Jax19" in roster_ids)
+            or ("泽丽" in str(details.get("name") or "") and "95" in str(details.get("name") or ""))
+        )
+    )
     if not is_sona and not needs_smeech:
         return None, None
 
@@ -4248,7 +4342,49 @@ def build_sona_and_smeech_plan(
 
     # Compute live or snapshot-locked Smeech 9-non-unique-trait solution when Smeech is still locked
     smeech_live = None
+    template_95 = None
+    trait_gain = None
+    smeech_shop_tags: dict[str, tuple[str, str]] = {}
     if needs_smeech and not smeech_unlocked:
+        trait_gain = score_shop_units_for_smeech_traits(
+            scan.get("traits"),
+            scan.get("shop_units"),
+            owned_ids=owned_set,
+            collab_units=collab_list or None,
+            mechanics=mech,
+        )
+        if is_95_smeech:
+            template_95 = build_smeech_95_template(owned_set, mechanics=mech)
+            # Mark Annie & Mel early on Sona / Zeri95 so players never roll past these 2 key unlock units.
+            hold_stage_ready = (
+                stage_num is None
+                or stage_num >= 3
+                or (cur_lv is not None and cur_lv >= 6)
+            )
+            if hold_stage_ready:
+                for key_uid in (ANNIE_ID, MEL_ID):
+                    if key_uid not in owned_set:
+                        smeech_shop_tags[key_uid] = ("smeech_key", "🔓 史密奇留牌")
+                if (
+                    template_95["mode"] == "A"
+                    and SWAIN_ID not in owned_set
+                    and (cur_lv is None or cur_lv >= 7 or (stage_num is not None and stage_num >= 4))
+                ):
+                    smeech_shop_tags[SWAIN_ID] = ("smeech_key", "🔓 史密奇留牌")
+
+        # Live +2/+3 trait shop scorer (zero snapshot needed when 7/9 or 8/9, or on any non-95 Smeech comp).
+        live_scorer_ready = (
+            (cur_lv is None or cur_lv >= 8)
+            or (stage_num is not None and stage_num >= 4)
+        )
+        if live_scorer_ready and trait_gain:
+            act_now = int(trait_gain.get("active_count") or 0)
+            for uid, gain_info in (trait_gain.get("shop_gains") or {}).items():
+                delta = int(gain_info.get("delta") or 0)
+                if delta >= 2 or (delta >= 1 and act_now >= 8):
+                    base_style = "smeech_key" if uid in smeech_shop_tags else "smeech"
+                    smeech_shop_tags[uid] = (base_style, f"🔓 +{delta}羁绊")
+
         if snapshot_locked:
             solver_board = list(snapshot_list)
         else:
@@ -4309,14 +4445,30 @@ def build_sona_and_smeech_plan(
         drop_names = [catalog.name(u) for u in drop_ids]
         uniq_note = (f"（不计单人：{'/'.join(uniq_list[:2])}）" if uniq_list else "")
         snap_prefix = f"📸快照({len(solver_board)}人) " if snapshot_locked else ""
+        near_list = list((trait_gain or {}).get("near_traits") or ())
         if live_cnt >= 9:
             summary = f"{snap_prefix}史密奇 {live_cnt}/9 非单人 · 已达标，9级备战/上场即解锁！"
+        elif snapshot_locked and add_names:
+            drop_part = (f"下{'/'.join(drop_names)}，" if drop_names else "空位直补 ")
+            cost_s = f"（{best_sol['gold_cost']}金）" if isinstance(best_sol, dict) and best_sol.get("gold_cost") else ""
+            summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · {drop_part}{' + '.join(add_names)}{cost_s} 即凑 9/9"
+        elif live_cnt in (7, 8):
+            near_part = (f"（差1张亮：{'、'.join(near_list[:3])}）" if near_list else "")
+            summary = f"史密奇 {live_cnt}/9 非单人{near_part} · 商店见「🔓 +2羁绊」直接拿即可凑 9/9"
+        elif is_95_smeech and template_95:
+            if template_95["mode"] == "B":
+                summary = f"史密奇 {live_cnt}/9 非单人 · 95七人 + 梅尔 + 安妮无缝凑 9/9（解完卖梅尔+安妮）"
+            else:
+                summary = (
+                    f"史密奇 {live_cnt}/9 非单人 · 商店已标安妮+梅尔；"
+                    "缺蒙多/努努时额外注意斯维因（更重要）、心之钢和主宰"
+                )
         elif add_names:
             drop_part = (f"下{'/'.join(drop_names)}，" if drop_names else "空位直补 ")
             cost_s = f"（{best_sol['gold_cost']}金）" if isinstance(best_sol, dict) and best_sol.get("gold_cost") else ""
             summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · {drop_part}{' + '.join(add_names)}{cost_s} 即凑 9/9"
         else:
-            summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · 点「📸拍快照 / ✎改棋子」锁定盘面精确算补牌"
+            summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · 商店见「🔓 +2羁绊」直接拿，或点快照精确算补牌"
         smeech_live = {
             "count": live_cnt,
             "target": 9,
@@ -4327,15 +4479,23 @@ def build_sona_and_smeech_plan(
             "drop_units": drop_ids,
             "summary": summary,
             "unique_ignored": uniq_list[:3],
-            "show_on_card": bool(is_sona or (cur_lv is not None and cur_lv >= 9)),
+            "near_traits": near_list[:4],
+            "template_95": template_95,
+            "shop_tags": smeech_shop_tags,
+            "show_on_card": bool(
+                is_sona
+                or (is_95_smeech and ((cur_lv is not None and cur_lv >= 7) or (stage_num is not None and stage_num >= 4)))
+                or (cur_lv is not None and cur_lv >= 8)
+            ),
         }
 
     if not is_sona:
         return None, smeech_live
 
-    # Auto-select active Sona phase from live level & unlock progress unless user clicked a phase pill
+    # Auto-select active Sona phase from live level & unlock progress unless user clicked a phase pill.
+    # Auto-advance past stale manual "smeech" override once Smeech is unlocked.
     valid_phases = ("collab", "smeech", "lv9", "lv10")
-    if phase_override in valid_phases:
+    if phase_override in valid_phases and not (phase_override == "smeech" and smeech_unlocked):
         active_phase = phase_override
     elif cur_lv is not None and cur_lv >= 10:
         active_phase = "lv10"
@@ -4417,23 +4577,54 @@ def build_sona_and_smeech_plan(
         else:
             cnt = (smeech_live or {}).get("count", 0)
             add_ids = list((smeech_live or {}).get("add_units") or [])
+            near_list = list((smeech_live or {}).get("near_traits") or ())
             unit_stars_now = _confirmed_unit_stars(scan)
             two_star_ap = [
                 catalog.name(u) for u in SONA_AP_CARRY_IDS
                 if unit_stars_now.get(u, 0) >= 2 and (u in owned_set or u in collab_list)
             ]
-            if lv8_plan and (cur_lv is None or cur_lv <= 8):
+            if cnt in (7, 8):
+                # Case 1: Only 1~2 non-unique traits away — live shop +2/+3 highlights solve it directly!
+                near_txt = f"（差1张亮：{'、'.join(near_list[:4])}）" if near_list else ""
+                phase_headline = f"② 史密奇直解期（当前 {cnt}/9 非单人）"
+                phase_tip = (
+                    f"只差 {9 - cnt} 个非单人{near_txt} · 商店见到「🔓 +2羁绊」直接拿即可解锁；"
+                    "也可留安妮+梅尔走95无缝模板"
+                )
+                show_ids = list(dict.fromkeys([*add_ids, *((smeech_live or {}).get("snapshot_units") or [])]))[:9]
+                if not show_ids and template_95:
+                    show_ids = list(template_95["units"])[:9]
+                phase_roster = [_unit_tile(u, is_star=False) for u in show_ids]
+                phase_shop_ids = list(dict.fromkeys(add_ids))
+            elif template_95 and cur_lv is not None and cur_lv >= 9:
+                # Case 2 at Lv9 (<= 6/9 non-unique traits): present seamless 95 Template A or B
+                phase_headline = f"② {template_95['label']}（当前 {cnt}/9 非单人）"
+                phase_tip = template_95["tip"]
+                show_ids = list(template_95["units"])[:9]
+                phase_roster = [_unit_tile(u, is_star=False) for u in show_ids]
+                phase_shop_ids = list(dict.fromkeys(show_ids))
+            elif lv8_plan and (cur_lv is None or cur_lv <= 8):
                 phase_headline = f"② 8级稳血 & 史密奇备战（当前 {cnt}/9 非单人）"
+                hold_note = (
+                    "；商店已标安妮/梅尔可顺手留1张"
+                    + ("，缺蒙多/努努时额外注意斯维因（更重要）、心之钢和主宰" if template_95 and template_95["mode"] == "A" else "")
+                )
                 if two_star_ap:
                     phase_tip = (
-                        f"可先用2星{two_star_ap[0]}带法装稳血存钱拉9，双羁绊悠米/2星阿狸·梅尔再接班；"
-                        "点「📸拍快照/✎改棋子」可固定补牌"
+                        f"可先用2星{two_star_ap[0]}带法装稳血存钱拉9，双羁绊悠米/2星阿狸·梅尔再接班"
+                        f"{hold_note}"
                     )
                 else:
-                    phase_tip = f"{lv8_plan['tip']}（点「📸拍快照/✎改棋子」固定盘面）"
+                    phase_tip = f"{lv8_plan['tip']}{hold_note}"
                 show_ids = list(dict.fromkeys([*lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))[:9]
                 phase_roster = [_unit_tile(u, is_star=False) for u in show_ids]
                 phase_shop_ids = list(dict.fromkeys([*add_ids, *lv8_plan["units"], *lv8_plan.get("lv9_add_units", ())]))
+            elif template_95:
+                phase_headline = f"② {template_95['label']}（当前 {cnt}/9 非单人）"
+                phase_tip = template_95["tip"]
+                show_ids = list(template_95["units"])[:9]
+                phase_roster = [_unit_tile(u, is_star=False) for u in show_ids]
+                phase_shop_ids = list(dict.fromkeys(show_ids))
             else:
                 phase_headline = f"② 史密奇9羁绊备战（当前 {cnt}/9 非单人）"
                 phase_tip = ((smeech_live or {}).get("summary") or "缺羁绊可顺手挂巴德+贾克斯") + " · 点「📸拍快照」固定方案"
@@ -4831,9 +5022,10 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             for uid in (smeech_highlight_units or ()):
                 if uid and uid not in early_shop_ids:
                     early_shop_ids.append(uid)
+            smeech_special_tags = dict((smeech_live or {}).get("shop_tags") or {})
             shop_slots = _shop_highlight_slots(
                 scan, [u["id"] for u in units], extra_priority_ids, catalog,
-                early_ids=early_shop_ids, prefs=cfg,
+                early_ids=early_shop_ids, special_tags=smeech_special_tags, prefs=cfg,
             )
             needed_in_shop = {s["id"] for s in shop_slots}
             roster_status = []
@@ -4849,7 +5041,14 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             shop_hit_labels = []
             seen_hit = set()
             for sl in shop_slots:
-                lbl_name = sl["name"] + ("(打工)" if sl.get("style") == "early" else "")
+                st_cur = sl.get("style")
+                if st_cur in ("smeech", "smeech_key"):
+                    clean_tag = str(sl.get("tag") or "史密奇").replace("🔓 ", "").strip()
+                    lbl_name = f"{sl['name']}({clean_tag})"
+                elif st_cur == "early":
+                    lbl_name = sl["name"] + "(打工)"
+                else:
+                    lbl_name = sl["name"]
                 if lbl_name not in seen_hit:
                     seen_hit.add(lbl_name)
                     shop_hit_labels.append(lbl_name)
@@ -4974,7 +5173,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             eff_pacing = pacing if show_pacing else None
             eff_tempo = (detail.get("tempo_plan") or {}).get("compact") if show_pacing else None
             sig = ("locked", tid, hud_badge, in_combat, tuple((u["id"], u["owned"], u["in_shop"], u.get("stars", 0)) for u in roster_status),
-                   tuple((s["slot"], s["id"], s.get("style")) for s in shop_slots),
+                   tuple((s["slot"], s["id"], s.get("style"), s.get("tag") or "") for s in shop_slots),
                    unlock_line, idle_item_line,
                    craft_line, craft_caution_line, tempo_slam_line, carousel_line, reforge_line, missing_gear_line, roster_progress_line,
                    locked_emblem_line, locked_artifact_line, unlocked_sig,

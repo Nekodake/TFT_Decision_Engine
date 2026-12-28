@@ -12,6 +12,25 @@ DEFAULT_MECHANICS_PATH = DATA / "config" / "s19_mechanics.json"
 BUNDLED_MECHANICS_PATH = ASSETS / "s19_mechanics.json"
 SMEECH_ID = "DA_Smeech19"
 SONA_ID = "DA_Sona19"
+MEL_ID = "DA_Mel19"
+ANNIE_ID = "DA_Annie19"
+SWAIN_ID = "DA_Swain19"
+SMEECH_95_CORE7_IDS = (
+    "DA_DrMundo19",
+    "DA_Nunu19",
+    "DA_Leona19",
+    "DA_Vi19",
+    "DA_Galio19",
+    "DA_Bard19",
+    "DA_Jax19",
+)
+SMEECH_95_BASE5_IDS = (
+    "DA_Leona19",
+    "DA_Vi19",
+    "DA_Galio19",
+    "DA_Bard19",
+    "DA_Jax19",
+)
 COLLAB_TRAIT_ID = "DA_Collab19"
 KDA_TRAIT_ID = "DA_KDA19"
 STAR_COUNTED_TRAIT_IDS = frozenset({KDA_TRAIT_ID})
@@ -382,6 +401,142 @@ def solve_smeech_unlock(
         "base": base_eval,
         "solutions": diverse,
         "note": note,
+    }
+
+
+def score_shop_units_for_smeech_traits(
+    live_traits: list[dict[str, Any]] | None,
+    shop_units: list[str | None] | None,
+    *,
+    owned_ids: set[str] | list[str] | None = None,
+    collab_units: list[str] | None = None,
+    mechanics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Score current shop cards by how many NEW non-unique traits they activate immediately on the live board.
+
+    Reads the left-rail trait list (both active and inactive 1/2, 2/3 rows) directly so players do not need
+    to snapshot their board when only 1~2 traits away from 9/9 Smeech unlock.
+    """
+    mech = mechanics or load_s19_mechanics()
+    traits_meta: dict[str, Any] = mech.get("traits") or {}
+    champs_meta: dict[str, Any] = mech.get("champions") or {}
+    owned_set = {u for u in (owned_ids or ()) if u}
+    collab_set = {u for u in (collab_units or ()) if u in champs_meta}
+    collab_set.add(SONA_ID)
+
+    active_nu_ids: set[str] = set()
+    near_nu_ids: set[str] = set()
+    near_display_names: list[str] = []
+    seen_near: set[str] = set()
+
+    for tr in (live_traits or ()):
+        if not isinstance(tr, dict):
+            continue
+        tid = tr.get("id")
+        if not tid or tid not in traits_meta:
+            continue
+        tmeta = traits_meta[tid]
+        if tmeta.get("is_unique") or not tmeta.get("counts_for_smeech"):
+            continue
+        min_u = int(tmeta.get("min_units") or 0)
+        cnt = int(tr.get("count") or 0)
+        is_act = bool(tr.get("active")) or (min_u > 0 and cnt >= min_u)
+        if is_act:
+            active_nu_ids.add(tid)
+        elif min_u > 0 and cnt == min_u - 1:
+            near_nu_ids.add(tid)
+            if tid not in seen_near:
+                seen_near.add(tid)
+                near_display_names.append(str(tmeta.get("name") or tr.get("name") or tid))
+
+    # Any 1-unit non-unique trait (Heartsteel, R&B) activates +1 non-unique trait immediately if not active yet.
+    for tid, tmeta in traits_meta.items():
+        if tmeta.get("is_unique") or not tmeta.get("counts_for_smeech"):
+            continue
+        if int(tmeta.get("min_units") or 0) == 1 and tid not in active_nu_ids:
+            near_nu_ids.add(tid)
+
+    shop_gains: dict[str, dict[str, Any]] = {}
+    for uid in (shop_units or ()):
+        if not uid or uid == SMEECH_ID or uid in owned_set or uid in shop_gains:
+            continue
+        cinfo = champs_meta.get(uid)
+        if not cinfo:
+            continue
+        if int(cinfo.get("cost") or 1) >= 7 or cinfo.get("unlock"):
+            continue
+        gained_names: list[str] = []
+        for tid in _resolve_unit_traits(uid, champs_meta, collab_set):
+            if tid in active_nu_ids or tid not in near_nu_ids:
+                continue
+            tname = str((traits_meta.get(tid) or {}).get("name") or tid)
+            if tname not in gained_names:
+                gained_names.append(tname)
+        if gained_names:
+            shop_gains[uid] = {
+                "delta": len(gained_names),
+                "traits": gained_names,
+            }
+
+    return {
+        "active_count": len(active_nu_ids),
+        "near_traits": near_display_names,
+        "shop_gains": shop_gains,
+    }
+
+
+def build_smeech_95_template(
+    owned_ids: set[str] | list[str] | None = None,
+    *,
+    mechanics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return the seamless 95 Smeech unlock template (Mode B with Mundo+Nunu, Mode A without 5-costs)."""
+    mech = mechanics or load_s19_mechanics()
+    champs_meta: dict[str, Any] = mech.get("champions") or {}
+    owned_set = {u for u in (owned_ids or ()) if u}
+
+    has_mundo_nunu = ("DA_DrMundo19" in owned_set) and ("DA_Nunu19" in owned_set)
+    if has_mundo_nunu:
+        units = list(SMEECH_95_CORE7_IDS) + [MEL_ID, ANNIE_ID]
+        return {
+            "mode": "B",
+            "label": "95无缝解锁模板（有蒙多+努努）",
+            "units": units,
+            "key_hold_ids": [MEL_ID, ANNIE_ID],
+            "tip": "95七人骨架 + 梅尔 + 安妮正好凑齐 9/9 非单人；解完史密奇直接卖梅尔+安妮，上史密奇和主C无缝成型",
+        }
+
+    fixed_a = set(SMEECH_95_BASE5_IDS) | {SWAIN_ID, MEL_ID}
+    # Prefer any Heartsteel / Juggernaut unit already owned; otherwise default to K'Sante (3-cost) + Annie (2-cost).
+    hs_pick = next(
+        (
+            u for u in owned_set
+            if u not in fixed_a
+            and "DA_Heartsteel19" in ((champs_meta.get(u) or {}).get("traits") or ())
+            and not (champs_meta.get(u) or {}).get("unlock")
+        ),
+        "DA_KSante19",
+    )
+    jugg_pick = next(
+        (
+            u for u in owned_set
+            if u not in fixed_a
+            and u != hs_pick
+            and "DA_Juggernaut19" in ((champs_meta.get(u) or {}).get("traits") or ())
+            and not (champs_meta.get(u) or {}).get("unlock")
+        ),
+        ANNIE_ID,
+    )
+    units = list(SMEECH_95_BASE5_IDS) + [SWAIN_ID, MEL_ID, hs_pick, jugg_pick]
+    return {
+        "mode": "A",
+        "label": "95无五费解锁模板（缺蒙多/努努）",
+        "units": units,
+        "key_hold_ids": [MEL_ID, ANNIE_ID, SWAIN_ID],
+        "tip": (
+            "蕾欧娜/蔚/加里奥/巴德/贾克斯 + 梅尔打底，额外注意斯维因（更重要）、心之钢和主宰即可凑齐 9/9；"
+            "若已来蒙多+努努，配梅尔+安妮可直接无缝解"
+        ),
     }
 
 

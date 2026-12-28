@@ -230,7 +230,7 @@ class TestJccMode(unittest.TestCase):
             "level": 4,
             "traits": [
                 {"id": "DA_IonicSpark19", "name": "离子火花", "count": 2, "active": True},
-                {"id": "DA_Mage19", "name": "法师", "count": 2, "active": True},
+                {"id": "DA_Arcanist19", "name": "法师", "count": 2, "active": True},
             ],
             "inventory_items": ["DA_Item_NeedlesslyLargeRod", "DA_Item_TearOfTheGoddess"],
             "equipped_items": [],
@@ -255,7 +255,7 @@ class TestJccMode(unittest.TestCase):
             "level": 7,
             "traits": [
                 {"id": "DA_Collab19", "name": "合奏", "count": 3, "active": True},
-                {"id": "DA_Mage19", "name": "法师", "count": 2, "active": True},
+                {"id": "DA_Arcanist19", "name": "法师", "count": 2, "active": True},
                 {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
             ],
             "inventory_items": ["DA_Item_TearOfTheGoddess", "DA_Item_NeedlesslyLargeRod"],
@@ -331,7 +331,7 @@ class TestJccMode(unittest.TestCase):
             "traits": [
                 {"id": "DA_Collab19", "name": "合奏", "count": 3, "active": True},
                 {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
-                {"id": "DA_Mage19", "name": "法师", "count": 2, "active": True},
+                {"id": "DA_Arcanist19", "name": "法师", "count": 2, "active": True},
             ],
             "shop_units": [],
             "inventory_items": [],
@@ -736,6 +736,175 @@ class TestJccMode(unittest.TestCase):
         QtApp._confirm_aug_pick_from_pillar_icons(dummy_aug_app, [pillar_0], jcc_cat)
         self.assertEqual(dummy_aug_app.owned_augments, ["DA_LevelUp"])
         self.assertEqual(dummy_aug_app._last_auto_aug_round["via"], "pillar_icon")
+
+    def test_smeech_zero_panic_assistant_and_rakan_positioning(self):
+        from tft_assistant.overlay_model import build_overlay_payload
+        from tft_assistant.qt_ui.app import QtApp
+        from tft_assistant.s19_mechanics import (
+            ANNIE_ID,
+            MEL_ID,
+            RAKAN_ID,
+            SMEECH_ID,
+            SWAIN_ID,
+            VIEGO_ID,
+            build_smeech_95_template,
+            evaluate_board_traits,
+            score_shop_units_for_smeech_traits,
+        )
+
+        # 1) Live trait-rail shop scorer accurately detects +2/+3 trait cards (incl. 1-unit R&B / Heartsteel).
+        live_traits = [
+            {"id": "DA_Frontman19", "name": "主唱", "count": 2, "active": True},
+            {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
+            {"id": "DA_Jazz19", "name": "爵士乐", "count": 2, "active": True},
+            {"id": "DA_EDM19", "name": "电子舞曲", "count": 2, "active": True},
+            {"id": "DA_Manager19", "name": "经纪人", "count": 2, "active": True},
+            {"id": "DA_Swiftstriker19", "name": "迅击鼓手", "count": 2, "active": True},
+            {"id": "DA_Arcanist19", "name": "法师", "count": 1, "active": False},
+            {"id": "DA_Juggernaut19", "name": "主宰", "count": 1, "active": False},
+            {"id": "DA_DrMundo19_UniqueTrait", "name": "唱片大亨", "count": 1, "active": True},
+        ]
+        scored = score_shop_units_for_smeech_traits(
+            live_traits,
+            [MEL_ID, ANNIE_ID, "DA_KSante19", "DA_Bard19"],
+            owned_ids={"DA_Bard19"},
+        )
+        self.assertEqual(scored["active_count"], 6)
+        self.assertIn("法师", scored["near_traits"])
+        self.assertIn("主宰", scored["near_traits"])
+        # Mel adds R&B (1-unit non-unique) + Mage (1/2 -> 2/2) = +2 traits!
+        self.assertEqual(scored["shop_gains"][MEL_ID]["delta"], 2)
+        # Annie adds Mage (1/2 -> 2/2) + Juggernaut (1/2 -> 2/2) = +2 traits!
+        self.assertEqual(scored["shop_gains"][ANNIE_ID]["delta"], 2)
+        # Owned Bard is excluded from shop gains.
+        self.assertNotIn("DA_Bard19", scored["shop_gains"])
+
+        # 2) Seamless 95 Templates A & B mathematically reach exact 9/9 non-unique traits!
+        tpl_b = build_smeech_95_template({"DA_DrMundo19", "DA_Nunu19", "DA_Leona19"})
+        self.assertEqual(tpl_b["mode"], "B")
+        self.assertEqual(len(tpl_b["units"]), 9)
+        self.assertIn(MEL_ID, tpl_b["units"])
+        self.assertIn(ANNIE_ID, tpl_b["units"])
+        self.assertGreaterEqual(evaluate_board_traits(tpl_b["units"])["smeech_count"], 9)
+
+        tpl_a = build_smeech_95_template({"DA_Leona19", "DA_Vi19"})
+        self.assertEqual(tpl_a["mode"], "A")
+        self.assertEqual(len(tpl_a["units"]), 9)
+        self.assertIn(SWAIN_ID, tpl_a["units"])
+        self.assertIn(MEL_ID, tpl_a["units"])
+        self.assertIn("斯维因（更重要）", tpl_a["tip"])
+        self.assertIn("心之钢", tpl_a["tip"])
+        self.assertIn("主宰", tpl_a["tip"])
+        self.assertGreaterEqual(evaluate_board_traits(tpl_a["units"])["smeech_count"], 9)
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+
+        # 3) Locking 琴女17 OR 泽丽95 highlights Annie & Mel as 🔓 史密奇留牌; Template A mentions Swain/Heartsteel/Juggernaut.
+        for comp_id in ("jcc_150", "jcc_141"):
+            scan_hold = {
+                "stage": "4-2",
+                "level": 8,
+                "gold": 40,
+                "traits": [
+                    {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
+                    {"id": "DA_Frontman19", "name": "主唱", "count": 2, "active": True},
+                    {"id": "DA_EDM19", "name": "电子舞曲", "count": 2, "active": True},
+                    {"id": "DA_Jazz19", "name": "爵士乐", "count": 2, "active": True},
+                    {"id": "DA_Swiftstriker19", "name": "迅击鼓手", "count": 2, "active": True},
+                ],
+                "recap_units": [
+                    {"id": "DA_Leona19", "stars": 2, "stars_known": True},
+                    {"id": "DA_Vi19", "stars": 1, "stars_known": True},
+                    {"id": "DA_Galio19", "stars": 2, "stars_known": True},
+                    {"id": "DA_Bard19", "stars": 2, "stars_known": True},
+                    {"id": "DA_Jax19", "stars": 2, "stars_known": True},
+                ],
+                "shop_units": [ANNIE_ID, MEL_ID, SWAIN_ID, "DA_Lux19", "DA_Zoe19"],
+            }
+            payload = build_overlay_payload(scan_hold, jcc_cat, source="metatft", target_comp=comp_id)
+            by_id = {s["id"]: s for s in payload["shop_highlight_slots"]}
+            self.assertIn(ANNIE_ID, by_id)
+            self.assertEqual(by_id[ANNIE_ID]["style"], "smeech_key")
+            self.assertEqual(by_id[ANNIE_ID]["tag"], "🔓 史密奇留牌")
+            self.assertIn(MEL_ID, by_id)
+            self.assertEqual(by_id[MEL_ID]["style"], "smeech_key")
+            self.assertIn(SWAIN_ID, by_id)
+            if comp_id == "jcc_141":
+                self.assertIn("斯维因（更重要）", payload.get("unlock_line") or "")
+
+        # 4) Case 1 (7/9 non-unique traits on a non-95 Smeech comp) highlights live +2 trait card directly WITHOUT forcing Annie/Mel!
+        scan_case1 = {
+            "stage": "4-5",
+            "level": 9,
+            "gold": 30,
+            "traits": [
+                {"id": "DA_Frontman19", "name": "主唱", "count": 2, "active": True},
+                {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
+                {"id": "DA_Jazz19", "name": "爵士乐", "count": 2, "active": True},
+                {"id": "DA_EDM19", "name": "电子舞曲", "count": 2, "active": True},
+                {"id": "DA_Manager19", "name": "经纪人", "count": 2, "active": True},
+                {"id": "DA_Swiftstriker19", "name": "迅击鼓手", "count": 2, "active": True},
+                {"id": "DA_Pentakill19", "name": "五杀乐队", "count": 3, "active": True},
+                {"id": "DA_Arcanist19", "name": "法师", "count": 1, "active": False},
+                {"id": "DA_Juggernaut19", "name": "主宰", "count": 1, "active": False},
+            ],
+            "shop_units": ["DA_Swain19", "DA_Lux19", "DA_Zoe19", "DA_Gnar19", "DA_Ashe19"],
+        }
+        payload_c1 = build_overlay_payload(scan_case1, jcc_cat, source="metatft", target_comp="jcc_161")
+        by_id_c1 = {s["id"]: s for s in payload_c1["shop_highlight_slots"]}
+        # Swain gives Mage (1/2->2/2) on this board (+1); let's also verify a +2 unit (Annie) gets 🔓 +2羁绊 on non-95!
+        scan_case1["shop_units"] = [ANNIE_ID, "DA_Gnar19", "DA_Ashe19", "DA_Zoe19", "DA_Lux19"]
+        payload_c1b = build_overlay_payload(scan_case1, jcc_cat, source="metatft", target_comp="jcc_161")
+        by_id_c1b = {s["id"]: s for s in payload_c1b["shop_highlight_slots"]}
+        self.assertEqual(by_id_c1b[ANNIE_ID]["style"], "smeech")
+        self.assertEqual(by_id_c1b[ANNIE_ID]["tag"], "🔓 +2羁绊")
+
+        # 5) Auto-advance past stale sona_phase_override == "smeech" as soon as Smeech is unlocked!
+        scan_unlocked = {
+            "stage": "5-2",
+            "level": 9,
+            "gold": 25,
+            "unlocked_units": [SMEECH_ID],
+            "shop_units": [SMEECH_ID, "DA_Bard19", "DA_Galio19", "DA_Leona19", "DA_Vi19"],
+        }
+        payload_un = build_overlay_payload(
+            scan_unlocked, jcc_cat, source="metatft", target_comp="jcc_150",
+            sona_phase_override="smeech",
+        )
+        self.assertEqual(payload_un["sona_plan"]["active_phase"], "lv9")
+        self.assertTrue(payload_un["sona_plan"]["smeech_unlocked"])
+
+        dummy_unlock_app = type("DummyUnlockApp", (), {
+            "unlocked_champions": set(),
+            "smeech_snapshot_units": ["DA_Leona19", "DA_Vi19"],
+            "smeech_highlight_units": [MEL_ID],
+            "sona_phase_override": "smeech",
+            "_save_active_match_state": lambda self: None,
+        })()
+        QtApp._record_unlocked_champions(dummy_unlock_app, {"shop_units": [SMEECH_ID]})
+        self.assertIn(SMEECH_ID, dummy_unlock_app.unlocked_champions)
+        self.assertEqual(dummy_unlock_app.smeech_snapshot_units, [])
+        self.assertEqual(dummy_unlock_app.smeech_highlight_units, [])
+        self.assertIsNone(dummy_unlock_app.sona_phase_override)
+
+        # 6) Unlocking Rakan switches 琴女17 endgame positioning to the 2-Choreographer Rakan + Viego layout!
+        scan_rakan = {
+            "stage": "5-5",
+            "level": 10,
+            "gold": 20,
+            "unlocked_units": [SMEECH_ID, RAKAN_ID],
+            "shop_units": [],
+        }
+        payload_rk = build_overlay_payload(scan_rakan, jcc_cat, source="metatft", target_comp="jcc_150")
+        cells_rk = {c["id"]: (c["row"], c["col"]) for c in payload_rk["detail"]["mini_board"]["cells"]}
+        self.assertIn(RAKAN_ID, cells_rk)
+        self.assertIn(VIEGO_ID, cells_rk)
+        self.assertNotIn("DA_Vi19", cells_rk)
+        self.assertNotIn("DA_Jax19", cells_rk)
+        self.assertEqual(cells_rk["DA_DrMundo19"], (0, 3))
+        self.assertEqual(cells_rk[VIEGO_ID], (2, 0))
+        self.assertEqual(cells_rk[RAKAN_ID], (2, 5))
+        self.assertIn("洛+佛耶戈上限变阵", payload_rk["detail"]["mini_board"]["source_label"])
 
 
 if __name__ == "__main__":
