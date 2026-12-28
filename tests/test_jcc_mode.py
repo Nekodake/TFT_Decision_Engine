@@ -515,7 +515,8 @@ class TestJccMode(unittest.TestCase):
         ]
         self.assertEqual(no_carry_ids, [29, 31, 35])
 
-        # 5c) AP track swaps Zeri -> Twisted Fate in BOTH Lv10 roster AND final positioning board (row 3, col 5)
+        # 5c) At Lv10 endgame, BOTH AP and AD tracks converge onto Zeri (keeping Swiftstriker active for Rakan+Viego 11-trait cap),
+        # while AP track explicitly warns that swapping Rakan in with TF instead of Zeri loses Swiftstriker!
         pl_ap10 = build_overlay_payload(
             dict(scan_a, stage="5-6", level=10, recap_units=[{"id": SONA_ID}, {"id": TF_ID}]),
             jcc_cat, target_comp=sona_comp["id"],
@@ -523,15 +524,17 @@ class TestJccMode(unittest.TestCase):
             smeech_manual_unlocked=True, sona_track_override="ap",
         )
         ap10_ids = [u["id"] for u in pl_ap10["roster"]]
-        self.assertIn(TF_ID, ap10_ids)
-        self.assertNotIn(ZERI_ID, ap10_ids)
+        self.assertIn(ZERI_ID, ap10_ids)
+        self.assertNotIn(TF_ID, ap10_ids)
         ap_pos_cells = (pl_ap10["detail"]["mini_board"] or {}).get("cells") or []
-        tf_cell = next((c for c in ap_pos_cells if c.get("id") == TF_ID), None)
-        self.assertIsNotNone(tf_cell)
-        self.assertEqual((tf_cell["row"], tf_cell["col"]), (3, 5))
-        self.assertNotIn(ZERI_ID, [c.get("id") for c in ap_pos_cells])
-        self.assertIn("卡牌轨", (pl_ap10["detail"]["mini_board"] or {}).get("source_label", ""))
+        zeri_ap_cell = next((c for c in ap_pos_cells if c.get("id") == ZERI_ID), None)
+        self.assertIsNotNone(zeri_ap_cell)
+        self.assertEqual((zeri_ap_cell["row"], zeri_ap_cell["col"]), (3, 4))
+        self.assertNotIn(TF_ID, [c.get("id") for c in ap_pos_cells])
+        self.assertIn("若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊", (pl_ap10["detail"]["mini_board"] or {}).get("source_label", ""))
+        self.assertIn("若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊", (pl_ap10["sona_plan"] or {}).get("tip", ""))
         self.assertIn("解锁洛后，用洛+佛耶戈替换贾克斯+蔚", (pl_ap10["detail"]["late_cap"] or {}).get("flex_swap_line", ""))
+        self.assertIn("若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊", (pl_ap10["detail"]["late_cap"] or {}).get("flex_swap_line", ""))
         self.assertTrue(any("解锁洛后，用洛+佛耶戈替换贾克斯+蔚" in t for t in (pl_ap10["detail"].get("tactical_tips") or [])))
 
         pl_ad10 = build_overlay_payload(

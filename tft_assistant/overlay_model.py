@@ -3880,7 +3880,10 @@ def build_late_cap_and_emblem_hint(details, units, early_board, carry_id, tank_i
 
     # 4. Smeech + Vi + Jax 95 / Sona endgame cap-out: Rakan + Viego 2-for-2 swap
     if SMEECH_ID in unit_set and "DA_Vi19" in unit_set and "DA_Jax19" in unit_set and RAKAN_ID not in unit_set:
-        rakan_note = "上限变阵：解锁洛后，用洛+佛耶戈替换贾克斯+蔚"
+        if SONA_ID in unit_set:
+            rakan_note = "上限变阵：解锁洛后，用洛+佛耶戈替换贾克斯+蔚（若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊）"
+        else:
+            rakan_note = "上限变阵：解锁洛后，用洛+佛耶戈替换贾克斯+蔚"
         flex_swap_line = f"{rakan_note} · {flex_swap_line}" if flex_swap_line else rakan_note
 
     return {"cap_line": cap_line, "emblem_line": emblem_line, "flex_swap_line": flex_swap_line}
@@ -3898,21 +3901,14 @@ def _is_sona_comp_record(details, units=None) -> bool:
 
 
 def _apply_sona_track_to_units(units, details, catalog, sona_track="ap"):
-    """Swap Zeri <-> Twisted Fate in Sona 10-unit final roster according to selected AD/AP track."""
+    """Converge Sona 10-unit endgame roster onto Zeri (keeping Swiftstriker active in both standard & Rakan caps)."""
     if not units or not _is_sona_comp_record(details, units):
         return list(units or [])
     known = (catalog.entities.get("champions") or {}) if catalog else {}
     out = [dict(u) if isinstance(u, dict) else u for u in units]
     present = {(u.get("id") if isinstance(u, dict) else u) for u in out}
-    if sona_track == "ap" and ZERI_ID in present and TF_ID not in present:
-        tf_info = known.get(TF_ID) or {}
-        tf_name = catalog.name(TF_ID) if catalog else "崔斯特"
-        tf_cost = int(tf_info.get("cost") or 5)
-        for idx, u in enumerate(out):
-            if isinstance(u, dict) and u.get("id") == ZERI_ID:
-                out[idx] = {**u, "id": TF_ID, "name": tf_name, "cost": tf_cost}
-                break
-    elif sona_track == "ad" and TF_ID in present and ZERI_ID not in present:
+    # At Lv10 endgame, both AD and AP tracks converge onto Zeri so 3-Swiftstriker (or 2-Swiftstriker + 11 traits with Rakan+Viego) never breaks.
+    if TF_ID in present and ZERI_ID not in present:
         z_info = known.get(ZERI_ID) or {}
         z_name = catalog.name(ZERI_ID) if catalog else "泽丽"
         z_cost = int(z_info.get("cost") or 5)
@@ -3924,7 +3920,7 @@ def _apply_sona_track_to_units(units, details, catalog, sona_track="ap"):
 
 
 def _apply_sona_track_to_positioning(mini_board, details, catalog, sona_track="ap"):
-    """Synchronize Sona final 4x7 positioning board between AP (TF) and AD (Zeri) tracks."""
+    """Keep Sona final 4x7 positioning converged on Zeri while noting TF temp-sub & Rakan Swiftstriker caveat on AP track."""
     if not mini_board or not isinstance(mini_board, dict) or not _is_sona_comp_record(details):
         return mini_board
     cells = [dict(c) for c in (mini_board.get("cells") or ())]
@@ -3934,46 +3930,31 @@ def _apply_sona_track_to_positioning(mini_board, details, catalog, sona_track="a
     occupied = {(c.get("row"), c.get("col")) for c in cells if isinstance(c, dict)}
     present = {c.get("id") for c in cells if isinstance(c, dict) and c.get("id")}
 
+    if TF_ID in present and ZERI_ID not in present:
+        z_info = known.get(ZERI_ID) or {}
+        z_name = catalog.name(ZERI_ID) if catalog else "泽丽"
+        z_cost = int(z_info.get("cost") or 5)
+        target_rc = (3, 4) if (3, 4) not in occupied else None
+        for idx, c in enumerate(cells):
+            if c.get("id") == TF_ID:
+                r, col = target_rc if target_rc is not None else (int(c.get("row", 3)), int(c.get("col", 5)))
+                cells[idx] = {
+                    **c,
+                    "id": ZERI_ID,
+                    "name": z_name,
+                    "cost": z_cost,
+                    "row": r,
+                    "col": col,
+                    "board_index": r * 7 + col,
+                }
+                break
+
     if sona_track == "ap":
-        if ZERI_ID in present and TF_ID not in present:
-            tf_info = known.get(TF_ID) or {}
-            tf_name = catalog.name(TF_ID) if catalog else "崔斯特"
-            tf_cost = int(tf_info.get("cost") or 5)
-            # Standard TF backline slot right next to corner Sona (row 3, col 5); fallback to Zeri's slot if taken
-            target_rc = (3, 5) if (3, 5) not in occupied else None
-            for idx, c in enumerate(cells):
-                if c.get("id") == ZERI_ID:
-                    r, col = target_rc if target_rc is not None else (int(c.get("row", 3)), int(c.get("col", 4)))
-                    cells[idx] = {
-                        **c,
-                        "id": TF_ID,
-                        "name": tf_name,
-                        "cost": tf_cost,
-                        "row": r,
-                        "col": col,
-                        "board_index": r * 7 + col,
-                    }
-                    break
-        src_lbl = "琴女17（法·卡牌轨）站位 · 崔斯特站后排次角配合娑娜集火（解锁洛：下蔚+贾克斯→上洛+佛耶戈）"
+        src_lbl = (
+            "琴女17（10级泽丽终局 · 卡牌轨转泽丽）· 未换洛前2★卡牌可暂代泽丽；"
+            "解锁洛用洛+佛耶戈换贾克斯+蔚（若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊）"
+        )
     else:
-        if TF_ID in present and ZERI_ID not in present:
-            z_info = known.get(ZERI_ID) or {}
-            z_name = catalog.name(ZERI_ID) if catalog else "泽丽"
-            z_cost = int(z_info.get("cost") or 5)
-            target_rc = (3, 4) if (3, 4) not in occupied else None
-            for idx, c in enumerate(cells):
-                if c.get("id") == TF_ID:
-                    r, col = target_rc if target_rc is not None else (int(c.get("row", 3)), int(c.get("col", 5)))
-                    cells[idx] = {
-                        **c,
-                        "id": ZERI_ID,
-                        "name": z_name,
-                        "cost": z_cost,
-                        "row": r,
-                        "col": col,
-                        "board_index": r * 7 + col,
-                    }
-                    break
         src_lbl = "琴女17（物·泽丽轨）站位 · 泽丽后排偏右协同娑娜输出（解锁洛：下蔚+贾克斯→上洛+佛耶戈）"
 
     return {
@@ -4030,8 +4011,10 @@ def _apply_rakan_viego_positioning(mini_board, details, catalog, *, rakan_unlock
         updated.append(c)
 
     if _is_sona_comp_record(details):
-        tr_tag = "法·卡牌轨" if sona_track == "ap" else "物·泽丽轨"
-        src_lbl = f"琴女17（{tr_tag} · 洛+佛耶戈上限变阵）· 蒙多单顶、洛双分身放第2排两侧，后两排吃2编舞师增伤"
+        src_lbl = (
+            "琴女17（洛+佛耶戈上限变阵 · 11羁绊）· 蒙多单顶、洛双分身放第2排两侧，后两排吃2编舞师增伤"
+            "（若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊）"
+        )
     else:
         src_lbl = "洛+佛耶戈上限变阵（2编舞师）· 蒙多单顶、洛双分身放第2排两侧，后两排全吃增伤"
 
@@ -4825,14 +4808,17 @@ def build_sona_and_smeech_plan(
         phase_roster = [_unit_tile(u, is_star=False) for u in lv9_units]
         phase_shop_ids = list(dict.fromkeys([*lv9_units, RAKAN_ID, VIEGO_ID]))
     else:
-        phase_headline = "④ 10级琴女大成" + ("（泽丽副C）" if active_track == "ad" else "（卡牌副C）")
+        phase_headline = "④ 10级琴女大成（泽丽收尾 · 满羁绊）"
         phase_tip = (
             "琴女补回蓝装（客串优先K/DA），物理装留泽丽/史密奇 · 解锁洛：下蔚+贾克斯→上洛+佛耶戈"
             if active_track == "ad"
-            else "琴女双回蓝+1输出（客串优先K/DA），余装给史密奇/卡牌 · 解锁洛：下蔚+贾克斯→上洛+佛耶戈"
+            else (
+                "琴女双回蓝+1输出（客串优先K/DA），终局推荐泽丽收尾（未换洛前2★卡牌可暂代）；"
+                "解锁洛用洛+佛耶戈换贾克斯+蔚（若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊）"
+            )
         )
         phase_roster = []
-        phase_shop_ids = [ZERI_ID if active_track == "ad" else TF_ID, RAKAN_ID, VIEGO_ID]
+        phase_shop_ids = [ZERI_ID, RAKAN_ID, VIEGO_ID]
 
     sona_plan = {
         "active_phase": active_phase,
