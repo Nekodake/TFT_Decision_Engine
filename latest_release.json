@@ -1,28 +1,28 @@
 {
-  "version": "2.0.3",
-  "tag": "v2.0.3",
-  "name": "云铲决策助手 TDE v2.0.3",
+  "version": "2.1.0",
+  "tag": "v2.1.0",
+  "name": "云铲决策助手 TDE v2.1.0",
   "published_at": "2026-12-28",
-  "size": 154829385,
-  "sha256": "0fc7d28be5d2b6321bc5c3de897aa3325353593c9e09658cce0868b50d9d0f22",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.0.3",
+  "size": 157234097,
+  "sha256": "beeee732a93c135982d30123c0324437fb18fae4fa98a7e5c6dd36ca8da0df51",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.0",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.3/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.0/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
-    "runtime_hash": "f6e472ed31d59067",
-    "size": 9460368,
-    "sha256": "cfdda5bca1f584f059d7c97acdacb2d107d1c479c0eab1d2484846fed2408a55",
+    "runtime_hash": "d076bc03fb6bc740",
+    "size": 9580580,
+    "sha256": "2136f01496a70a01896091dd930fefa3b6863f2b1aca689967f5e0bf5b2aeb97",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.3/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.3/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.3/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.0.3/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.0.3/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.0/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.0/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.0/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.0/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.0/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 【解除「异兽绘卷」对全部国风阵容的误拦截】将国风羁绊自产道具 DA_Heavenscale19_DangerousItem（异兽绘卷）排除出前置条件门槛，彻底恢复全部 4 套国风阵容（MetaTFT 国风·霞 / 国风·霞·孙悟空 / 国风·霞·金克丝 及 Academy 国风九五·霞）的正常盘面与推荐池推荐；其余 9 套英雄专属海克斯阵容继续保持精准门槛保护。\n2. 【根治输出统计识别 4 大漏洞（凑史密奇/换阵盘面更精准）】① 按新回合自动重置 _match_recap_units 并将战斗滑窗合并严格限定同一 stage，彻底消灭 4 阶段大换阵后残留的 2/3 阶段卖掉旧棋子鬼影；② 封死切屏观战对手且共享常见羁绊时将对手 8 个棋子污染进我方统计的问题；③ 金铲铲输出统计支持「承伤/护盾治疗」绿条与 0 伤害工具人行，不再遇单行 0 伤害就截断后续行（双场 35 分钟实机录像复测零误报多捞回 11 个真实棋子）。\n3. 【新增云顶海克斯双源同级细排（TFT Academy + MetaTFT）】在云顶之弈端同主评级海克斯之间引入互补来源轻量细排分（±0.25 封顶，不越级、不盖过阵容契合加分），并在推荐理由中标注双源一致性（如「双源同S / MetaTFT S级」），大幅减少无区分度的「并列比较」。"
+  "notes": "1. 【新增云顶之弈 MetaTFT 分段位切换】云顶端快查与 F7 悬浮快查顶部新增段位下拉选择器，支持一键切换「全分段 / 翡翠+ / 钻石+ / 大师+ / 宗师+」（自动持久化记忆，切换至金铲铲 / TFT Academy / 我的阵容时自动隐藏，不干扰其他模式）；各段位内置自适应样本门槛与贝叶斯平滑参数，避免宗师+ / 大师+ 高分段因样本量偏少被误过滤或虚高；同步纳入国内高速 CDN 每日快照镜像（rankings_s19.json.gz），无代理直连环境也可秒切段位并联动盘面推荐。\n2. 【定阵推荐阶段动态权重重构（大幅拉低打工羁绊权重）】前期（Stage 1–3）全面转向装备主导：有盘面时由 30%装备 / 45%英雄 / 25%羁绊 调整为 54%装备 / 36%英雄 / 10%羁绊，未开输出统计时调整为 68%装备 / 20%羁绊 / 12%商店；中后期（Stage 4+）自动切换为 40%装备 / 48%英雄 / 12%羁绊（5+ 深纵羁绊、合奏与转职继续由独立锁阵加分兜底），彻底减少前期 2 人口打工羁绊对定阵的噪声干扰。\n3. 【速升/经济海克斯双向调权与物法成装冲突降权】选取速升或纯经济类海克斯后，速 8 / 速 9 高费运营阵容加分提升至 +0.10，同时对未胡牌的 5/6 级低费赌狗（-0.10）与 7 级赌狗（-0.05）主动降权（若已持有 2★+ 主C、英雄专属海克斯或值得等待则自动豁免，不误杀天胡赌狗）；新增未匹配纯物理/纯法系成装的方向冲突温和降权，并将版本强度权重微调至 8%（92% 盘面契合 + 8% 版本强度），同契合度下优先推荐版本强势阵容。\n4. 【新增阵容码导入与 TDE 完整分享码（TDE1:）】自定义阵容编辑器新增「导入阵容码」与「导出TDE码」（我的阵容详情页同步支持一键导出）：支持纯本地解码云顶官方阵容码（02...TFTSet19），自动按前/后排摆上 4×7 棋盘并可选预填核心推荐三神装；同时推出跨端通用的 TDE1 完整分享码，可将阵容名、4×7 最终/前期站位、全员装备、星级、节奏与运营笔记压缩为一行文本，群友复制粘贴即可 100% 无损互导攻略（并支持命中本地库的金铲铲阵容码直接导入）。\n5. 【合入社区 PR #8：纯本地对局历史归档、复盘诊断看板与离线分析脚本（衷心感谢 @Shiqiyan330）】新增 data/history/matches.jsonl 纯本地对局归档（上限 200 局，自动纳入增量更新保留目录）与白名单脱敏 JSON/CSV 导出；复盘弹窗升级双 Tab（本局时间线 + 一键标名次 / 历史战绩与诊断看板，含云铲双端独立统计、OCR 健康度直达校准、胶着局海克斯踩坑线索与离线 CLI 分析 scripts/analyze_matches.py）；同步补充「金铲铲之战」等复合词繁简转换保护避免被误译为锅铲。\n6. 【修复最小化到托盘后重复双击启动出现白屏窗口的问题】单实例唤醒机制由跨进程直接调用 Win32 ShowWindow 改为发送自定义窗口消息 WM_TDE_ACTIVATE，交由原进程 Qt 主线程调用 restore_from_tray() 完整重绘恢复，彻底消除托盘唤醒白屏。\n7. 【修复自定义阵容编辑器点击英雄/打工卡偶发闪退（段错误）】自定义阵容编辑器右侧列表重绘改用 takeWidget() + deleteLater() 延迟释放旧容器，彻底消除点击英雄卡（如 1 费奥拉夫）或前期打工卡时因 QScrollArea.setWidget() 同步销毁当前卡片引发的 C++ 闪退，同时保留点选时的列表滚动条位置。\n8. 【修复普通模式悬浮窗被长建议顶到顶部后不回位且拖不动的问题】为普通模式悬浮窗新增独立位置锚点（_full_anchor_pos）：长内容临时撑高触底时会平滑上移防截断，内容变短后自动精准弹回原定位置，且不再把临时顶偏的坐标覆写进本地配置；同步修复普通模式拖拽按屏幕边界安全限位（支持副屏负坐标且防止顶栏越界卡死），并支持按住顶栏或任意非卡片/非按钮空白文本区直接拖拽，无需再频繁手动重置悬浮窗位置。\n9. 【根治金铲铲第 8 行截断头像与识别抖动 + 8 级/史密奇阶段自动隐藏打工牌】① 修复金铲铲输出统计第 8 行头像底部被 3 按钮栏截断 ~20% 导致匹配分暴跌的问题，新增顶部可见区对齐模板匹配，第 8 行置信度恢复与前 7 行一致；② 战斗初段输出统计滚动换位动画（多行未确认）自动抗抖动保护，不再把已识别的 8 人口瞬间冲刷成 2~3 人；③ 放宽高速 D 牌过期帧判据（改为 2+ 槽变化或单槽买空 ≥22），消除静态卡片流光触发的大量误丢弃与商店亮框闪烁；④ 进入史密奇解锁阶段后自动隐藏前期打工牌与旧合奏过渡高亮，其余阵容升至 8 级后亦自动停止标记打工牌。"
 }
