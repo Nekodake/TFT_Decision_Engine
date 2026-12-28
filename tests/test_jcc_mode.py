@@ -1106,6 +1106,78 @@ class TestJccMode(unittest.TestCase):
         self.assertIn("均3.89", card_tower["tags"])
         self.assertIn("鸡20.0%", card_tower["tags"])
 
+    def test_smeech_page2_traits_plus1_plus2_core_tags_and_recap_snapshot_preservation(self):
+        from tft_assistant.overlay_model import build_overlay_payload
+        from tft_assistant.qt_ui.app import QtApp
+        from tft_assistant.s19_mechanics import score_shop_units_for_smeech_traits
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+
+        # Replay exact real match board at Lv9 (4-7): 8 units on recap, left rail ONLY shows active traits (Page 2 hidden!)
+        recap_board = [
+            "DA_Mel19", "DA_Yone19", "DA_Swain19", "DA_Bard19",
+            "DA_Jax19", "DA_Viego19", "DA_Annie19", "DA_Leona19",
+        ]
+        # Left rail visible Page 1 only has the 6 active traits (all 1/2 pending traits like Jazz/Frontman/EDM/Juggernaut are on Page 2!)
+        visible_page1_traits = [
+            {"id": "DA_RnB19", "name": "R&B", "count": 1, "active": True},
+            {"id": "DA_Arcanist19", "name": "法师", "count": 3, "active": True},
+            {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
+            {"id": "DA_Mosher19", "name": "舞者", "count": 2, "active": True},
+            {"id": "DA_Swiftstriker19", "name": "迅击鼓手", "count": 2, "active": True},
+            {"id": "DA_Heartsteel19", "name": "心之钢", "count": 1, "active": True},
+        ]
+
+        # 1) Merging board_units recovers ALL Page-2 1/2 traits -> Vi (+2: EDM+Juggernaut), Galio (+2: Jazz+Frontman), Nunu (+1: Frontman)!
+        scored = score_shop_units_for_smeech_traits(
+            visible_page1_traits,
+            ["DA_Vi19", "DA_Galio19", "DA_Nunu19", "DA_Rell19", "DA_Braum19"],
+            owned_ids=set(recap_board),
+            board_units=recap_board,
+        )
+        self.assertEqual(scored["shop_gains"]["DA_Vi19"]["delta"], 2)
+        self.assertEqual(scored["shop_gains"]["DA_Galio19"]["delta"], 2)
+        self.assertEqual(scored["shop_gains"]["DA_Nunu19"]["delta"], 1)
+        self.assertEqual(scored["shop_gains"]["DA_Braum19"]["delta"], 1)
+
+        # 2) On locked 琴女17 at Lv9, core shop cards (Vi / Galio) show "核心·+2羁绊", and non-roster +1 card (Braum) shows "🔓 +1羁绊"!
+        scan_lv9 = {
+            "stage": "4-7",
+            "level": 9,
+            "gold": 32,
+            "traits": visible_page1_traits,
+            "recap_units": [{"id": u, "stars": 1, "stars_known": False} for u in recap_board],
+            "shop_units": ["DA_Vi19", "DA_Galio19", "DA_Braum19", "DA_Garen19", "DA_Lulu19"],
+        }
+        pl = build_overlay_payload(scan_lv9, jcc_cat, source="metatft", target_comp="jcc_150")
+        slots = {s["id"]: s for s in pl["shop_highlight_slots"]}
+        self.assertEqual(slots["DA_Vi19"]["style"], "core")
+        self.assertEqual(slots["DA_Vi19"]["tag"], "核心·+2羁绊")
+        self.assertEqual(slots["DA_Galio19"]["style"], "core")
+        self.assertEqual(slots["DA_Galio19"]["tag"], "核心·+2羁绊")
+        self.assertEqual(slots["DA_Braum19"]["style"], "smeech")
+        self.assertEqual(slots["DA_Braum19"]["tag"], "🔓 +1羁绊")
+
+        # 3) _live_smeech_snapshot_info NEVER drops real Output Stats units when their traits are scrolled to Page 2!
+        dummy_snap_app = type("DummySnapApp", (), {
+            "last_board_scan": {
+                "stage": "4-7",
+                "level": 9,
+                "traits": [{"id": "DA_Arcanist19", "name": "法师", "count": 3, "active": True}],
+                "recap_units": [{"id": u} for u in recap_board],
+            },
+            "active_collab_units": [],
+            "_get_live_board_for_tools": lambda self: {
+                "units": list(recap_board),
+                "source": "recap",
+                "has_recap": True,
+                "level": 9,
+            },
+        })()
+        snap_units, snap_src = QtApp._live_smeech_snapshot_info(dummy_snap_app)
+        self.assertEqual(snap_src, "recap")
+        self.assertEqual(snap_units, recap_board)
+
 
 if __name__ == "__main__":
     unittest.main()

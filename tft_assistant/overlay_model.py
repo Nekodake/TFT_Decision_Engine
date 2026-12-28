@@ -3223,13 +3223,20 @@ def _shop_highlight_slots(scan, roster_ids, three_star_ids, catalog, *, early_id
                 # Core unit that doesn't need 3-star: stop highlighting once already 2-star!
                 if not allow_core or cur_stars >= 2:
                     continue
-            slots.append({
+            slot_entry = {
                 "slot": idx,
                 "id": matched_roster,
                 "name": catalog.name(matched_roster),
                 "priority": is_prio,
                 "style": "priority" if is_prio else "core",
-            })
+            }
+            # Surface live Smeech +1/+2 trait gain right on core shop cards too (e.g. "核心 · +2羁绊")!
+            if uid in special_map:
+                _sp_st, sp_tag = special_map[uid]
+                if "+" in str(sp_tag) and "羁绊" in str(sp_tag) and cur_stars < 1:
+                    delta_part = str(sp_tag).replace("🔓", "").strip()
+                    slot_entry["tag"] = f"{'★追三' if is_prio else '核心'}·{delta_part}"
+            slots.append(slot_entry)
         elif (allow_core or allow_early) and uid in special_map:
             sp_style, sp_tag = special_map[uid]
             # Smeech unlock helpers only need a single 1-star copy; skip if already confirmed on board.
@@ -4346,15 +4353,33 @@ def build_sona_and_smeech_plan(
     trait_gain = None
     smeech_shop_tags: dict[str, tuple[str, str]] = {}
     if needs_smeech and not smeech_unlocked:
+        # Collect confirmed on-board champions (snapshot > live recap_units > owned_set) BEFORE scoring shop traits
+        # so inactive 1/2 & 2/3 traits hidden on Page 2 of the left rail are accurately scored!
+        recap_raw_now = [
+            (u.get("id") if isinstance(u, dict) else str(u or ""))
+            for u in (scan.get("recap_units") or ())
+        ]
+        confirmed_board_now = (
+            list(snapshot_list)
+            if snapshot_locked
+            else (
+                [u for u in dict.fromkeys(recap_raw_now) if u in champs_meta and u != SMEECH_ID]
+                or [u for u in owned_set if u in champs_meta and u != SMEECH_ID]
+            )
+        )
+        stars_now = _confirmed_unit_stars(scan)
         trait_gain = score_shop_units_for_smeech_traits(
             scan.get("traits"),
             scan.get("shop_units"),
-            owned_ids=owned_set,
+            owned_ids=owned_set | set(confirmed_board_now),
+            board_units=confirmed_board_now,
+            unit_stars=stars_now,
+            emblems=emblem_counts or None,
             collab_units=collab_list or None,
             mechanics=mech,
         )
         if is_95_smeech:
-            template_95 = build_smeech_95_template(owned_set, mechanics=mech)
+            template_95 = build_smeech_95_template(owned_set | set(confirmed_board_now), mechanics=mech)
             # Mark Annie & Mel early on Sona / Zeri95 so players never roll past these 2 key unlock units.
             hold_stage_ready = (
                 stage_num is None
@@ -4362,47 +4387,57 @@ def build_sona_and_smeech_plan(
                 or (cur_lv is not None and cur_lv >= 6)
             )
             if hold_stage_ready:
+                held_now = owned_set | set(confirmed_board_now)
                 for key_uid in (ANNIE_ID, MEL_ID):
-                    if key_uid not in owned_set:
+                    if key_uid not in held_now:
                         smeech_shop_tags[key_uid] = ("smeech_key", "🔓 史密奇留牌")
                 if (
                     template_95["mode"] == "A"
-                    and SWAIN_ID not in owned_set
+                    and SWAIN_ID not in held_now
                     and (cur_lv is None or cur_lv >= 7 or (stage_num is not None and stage_num >= 4))
                 ):
                     smeech_shop_tags[SWAIN_ID] = ("smeech_key", "🔓 史密奇留牌")
 
-        # Live +2/+3 trait shop scorer (zero snapshot needed when 7/9 or 8/9, or on any non-95 Smeech comp).
+        # Live +1/+2/+3 trait shop scorer (zero snapshot needed):
+        # - Always highlight +2/+3 trait cards from Stage 4 / Lv8+ (or whenever user views ②史密奇).
+        # - Also highlight +1 trait cards whenever >= 6/9 active (or Lv9+ / snapshot locked / phase_override == "smeech")
+        #   so rolling at 6/9, 7/9, or 8/9 shows clear +1羁绊 / +2羁绊 options instead of silence!
         live_scorer_ready = (
             (cur_lv is None or cur_lv >= 8)
             or (stage_num is not None and stage_num >= 4)
+            or phase_override == "smeech"
+            or snapshot_locked
         )
         if live_scorer_ready and trait_gain:
             act_now = int(trait_gain.get("active_count") or 0)
+            allow_plus1 = (
+                act_now >= 6
+                or (cur_lv is not None and cur_lv >= 9)
+                or phase_override == "smeech"
+                or snapshot_locked
+            )
             for uid, gain_info in (trait_gain.get("shop_gains") or {}).items():
                 delta = int(gain_info.get("delta") or 0)
-                if delta >= 2 or (delta >= 1 and act_now >= 8):
+                if delta >= 2 or (delta == 1 and allow_plus1):
                     base_style = "smeech_key" if uid in smeech_shop_tags else "smeech"
                     smeech_shop_tags[uid] = (base_style, f"🔓 +{delta}羁绊")
 
         if snapshot_locked:
             solver_board = list(snapshot_list)
         else:
-            # Prefer real recap_units consistent with live traits so sold ghost units (e.g. Kayn) don't pollute solver
-            recap_raw = [
-                (u.get("id") if isinstance(u, dict) else str(u or ""))
-                for u in (scan.get("recap_units") or ())
-            ]
-            raw_board = [u for u in dict.fromkeys(recap_raw) if u in champs_meta and u != SMEECH_ID]
-            if not raw_board:
+            # Trust high-confidence recap_units directly (do NOT strip units whose 1/2 traits scrolled onto Page 2!).
+            recap_clean = [u for u in dict.fromkeys(recap_raw_now) if u in champs_meta and u != SMEECH_ID]
+            if recap_clean:
+                raw_board = recap_clean
+            else:
                 raw_board = [u for u in owned_set if u in champs_meta and u != SMEECH_ID]
-            if live_trait_ids and len(raw_board) > 1:
-                consistent = [
-                    u for u in raw_board
-                    if (set((champs_meta[u].get("traits") or ())) & live_trait_ids) or u in collab_list
-                ]
-                if consistent:
-                    raw_board = consistent
+                if live_trait_ids and len(raw_board) > 1:
+                    consistent = [
+                        u for u in raw_board
+                        if (set((champs_meta[u].get("traits") or ())) & live_trait_ids) or u in collab_list
+                    ]
+                    if consistent:
+                        raw_board = consistent
             max_u = cur_lv if (isinstance(cur_lv, int) and 4 <= cur_lv <= 10) else 8
             solver_board = raw_board[:max_u]
             if not solver_board and lv8_plan:

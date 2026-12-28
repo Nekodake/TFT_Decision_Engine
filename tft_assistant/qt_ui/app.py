@@ -1366,15 +1366,18 @@ class QtApp(QMainWindow):
         live = self._get_live_board_for_tools() or {}
         source = str(live.get("source") or "empty")
         raw = [u for u in (live.get("units") or ()) if u in champs and u != SMEECH_ID]
-        scan = self.last_board_scan or {}
-        live_tids = {t.get("id") for t in (scan.get("traits") or ()) if isinstance(t, dict) and t.get("id")}
-        if live_tids and len(raw) > 1:
-            consistent = [
-                u for u in raw
-                if (set((champs[u].get("traits") or ())) & live_tids) or u in self.active_collab_units
-            ]
-            if consistent:
-                raw = consistent
+        # NEVER strip high-confidence Output Stats ("recap") units against left-rail traits,
+        # because Page-2 scrolled 1/2 traits are hidden on the left rail and would wrongly drop real board units!
+        if source != "recap":
+            scan = self.last_board_scan or {}
+            live_tids = {t.get("id") for t in (scan.get("traits") or ()) if isinstance(t, dict) and t.get("id")}
+            if live_tids and len(raw) > 1:
+                consistent = [
+                    u for u in raw
+                    if (set((champs[u].get("traits") or ())) & live_tids) or u in self.active_collab_units
+                ]
+                if consistent:
+                    raw = consistent
         lv = live.get("level")
         if isinstance(lv, int) and 4 <= lv <= 10:
             raw = raw[:lv]
@@ -1383,11 +1386,45 @@ class QtApp(QMainWindow):
             source = "empty"
         return dedup, source
 
+    def _refresh_live_recap_now(self):
+        """Synchronously capture a fresh frame from the game window and refresh recap_units before snapshotting."""
+        try:
+            if not self.catalog or not hasattr(self, "window_picker"):
+                return
+            target = self.resolve_capture_target(self.window_picker.currentText())
+            if not target or not capture.is_foreground(target):
+                return
+            img = capture.capture(target, foreground_only=True)
+            if img is None:
+                return
+            if self.recap_recognizer is None:
+                self.recap_recognizer = RecapRecognizer(self.catalog)
+            res = self.recap_recognizer.read(img, side="self")
+            matched = [
+                {
+                    "id": r["id"],
+                    "name": r.get("name") or self.catalog.name(r["id"]),
+                    "score": r.get("score"),
+                    "stars": r.get("stars"),
+                    "stars_known": bool(r.get("stars_known")),
+                }
+                for r in (res.get("rows") or ())
+                if isinstance(r, dict) and r.get("status") == "matched" and r.get("id")
+            ]
+            if matched:
+                if not isinstance(self.last_board_scan, dict):
+                    self.last_board_scan = {}
+                self.last_board_scan["recap_units"] = matched
+        except Exception:
+            pass
+
     def _live_smeech_snapshot_candidates(self):
         units, _ = self._live_smeech_snapshot_info()
         return units
 
     def capture_smeech_snapshot(self):
+        # Grab a fresh frame right when the player clicks Snapshot instead of relying on a stale 5s-old cache!
+        self._refresh_live_recap_now()
         units, source = self._live_smeech_snapshot_info()
         if not units:
             self.set_status("暂未识别到场上棋子（请先打开游戏右侧【输出统计】），已为你打开「改棋子」浮窗。")
@@ -1398,13 +1435,19 @@ class QtApp(QMainWindow):
         self._last_shop_fingerprint = None
         self.update_overlay()
         cat = self.ranking_catalog or self.catalog
-        names = "、".join(cat.name(u) for u in units[:8]) if cat else ""
+        names = "、".join(cat.name(u) for u in units[:9]) if cat else ""
+        lv_now = (self.last_board_scan or {}).get("level")
+        short_note = (
+            f"（当前 {lv_now} 级，输出统计一屏最多 8 人或新上场卡未结算，可点「✎改棋子」补齐）"
+            if isinstance(lv_now, int) and len(units) < lv_now
+            else ""
+        )
         src_note = (
-            "来自【输出统计】"
+            "来自实时【输出统计】"
             if source == "recap"
             else "按左侧羁绊推断，打开【输出统计】后重拍更准"
         )
-        self.set_status(f"已拍下史密奇盘面快照（{len(units)}人·{src_note}：{names}），方案已锁定不再横跳！可点「✎改棋子」微调。")
+        self.set_status(f"已拍下史密奇盘面快照（{len(units)}人·{src_note}：{names}）{short_note}")
 
     def clear_smeech_snapshot(self):
         self.smeech_snapshot_units = []
@@ -3884,8 +3927,11 @@ class QtApp(QMainWindow):
                 debug.record("augment.pillar_replaced_hover", old=wrong_id, new=aid, owned=list(self.owned_augments))
                 changed = True
             else:
-                # Standard TFT has 3 augment slots; only allow a 4th via pillar if confirmed from a live modal choice.
-                max_slots = 4 if in_recent_modal else 3
+                # Standard TFT/JCC augment cap by stage: Stage 2 <= 1, Stage 3 <= 2, Stage 4+ <= 3 (4 if from modal).
+                # Prevents full-library pillar fallback from injecting ghost augments (e.g. DA_GoldenEgg at Stage 3-2).
+                st_cur = str((getattr(self, "last_board_scan", None) or {}).get("stage") or "")
+                st_cap = 1 if st_cur.startswith("2-") else (2 if st_cur.startswith("3-") else 3)
+                max_slots = 4 if in_recent_modal else st_cap
                 if (not in_combat or in_recent_modal) and len(self.owned_augments) < max_slots:
                     self.owned_augments.append(aid)
                     debug.record("augment.pillar_synced", added=aid, owned=list(self.owned_augments))

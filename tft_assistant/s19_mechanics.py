@@ -453,13 +453,17 @@ def score_shop_units_for_smeech_traits(
     shop_units: list[str | None] | None,
     *,
     owned_ids: set[str] | list[str] | None = None,
+    board_units: list[str] | set[str] | None = None,
+    unit_stars: dict[str, int] | None = None,
+    emblems: dict[str, int] | None = None,
     collab_units: list[str] | None = None,
     mechanics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Score current shop cards by how many NEW non-unique traits they activate immediately on the live board.
 
-    Reads the left-rail trait list (both active and inactive 1/2, 2/3 rows) directly so players do not need
-    to snapshot their board when only 1~2 traits away from 9/9 Smeech unlock.
+    Merges BOTH the visible left-rail trait list AND exact trait counts computed from confirmed on-board
+    champions (recap_units / snapshot_units) so inactive 1/2 & 2/3 traits scrolled onto Page 2 of the
+    left rail are NEVER missed!
     """
     mech = mechanics or load_s19_mechanics()
     traits_meta: dict[str, Any] = mech.get("traits") or {}
@@ -473,6 +477,26 @@ def score_shop_units_for_smeech_traits(
     near_display_names: list[str] = []
     seen_near: set[str] = set()
 
+    # 1) Merge exact trait state from confirmed board units (recovers Page-2 scrolled 1/2 & 2/3 traits + K/DA stars!)
+    board_clean = [u for u in (board_units or ()) if u in champs_meta and u != SMEECH_ID]
+    if board_clean:
+        bev = evaluate_board_traits(
+            board_clean,
+            emblems=emblems,
+            collab_units=list(collab_set),
+            mechanics=mech,
+            unit_stars=unit_stars,
+        )
+        for t in (bev.get("non_unique_active") or ()):
+            active_nu_ids.add(t["id"])
+        for t in (bev.get("non_unique_pending") or ()):
+            tid = t["id"]
+            near_nu_ids.add(tid)
+            if tid not in seen_near:
+                seen_near.add(tid)
+                near_display_names.append(str(t.get("name") or tid))
+
+    # 2) Overlay live visible left-rail traits (handles cases where Output Stats is closed or bench swaps happened)
     for tr in (live_traits or ()):
         if not isinstance(tr, dict):
             continue
@@ -487,7 +511,8 @@ def score_shop_units_for_smeech_traits(
         is_act = bool(tr.get("active")) or (min_u > 0 and cnt >= min_u)
         if is_act:
             active_nu_ids.add(tid)
-        elif min_u > 0 and cnt == min_u - 1:
+            near_nu_ids.discard(tid)
+        elif min_u > 0 and cnt == min_u - 1 and tid not in active_nu_ids:
             near_nu_ids.add(tid)
             if tid not in seen_near:
                 seen_near.add(tid)
