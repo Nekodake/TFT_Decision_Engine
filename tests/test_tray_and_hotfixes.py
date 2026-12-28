@@ -636,6 +636,24 @@ class TrayAndHotfixTests(unittest.TestCase):
         self.assertNotIn("DA_Jinx19", stab._match_recap_units)
         self.assertNotIn("DA_Kaisa19", stab._match_recap_units)
 
+    def test_tft_augment_dual_source_in_tier_tiebreaker(self):
+        from tft_assistant.data import DataStore
+        from tft_assistant.lookup import compare_augments
+
+        cat = DataStore().load()
+        # Both DA_MadScience (Academy A, MetaTFT S) and DA_PatienceIsAVirtue vs lower MetaTFT A/B/C
+        cmp_res = compare_augments(
+            cat,
+            ["DA_MadScience", "DA_19_IonicSparkCrown", "DA_AllThatShimmers"],
+            stage="2-1",
+        )
+        by_id = {r["id"]: r for r in cmp_res["choices"]}
+        # Full tier still wins: S (AllThatShimmers) > A+MetaS (MadScience) > A+MetaC (IonicSparkCrown)
+        self.assertGreater(by_id["DA_AllThatShimmers"]["score"], by_id["DA_MadScience"]["score"])
+        self.assertGreater(by_id["DA_MadScience"]["score"], by_id["DA_19_IonicSparkCrown"]["score"])
+        self.assertTrue(any("MetaTFT S级" in s for s in by_id["DA_MadScience"]["reasons"]))
+        self.assertTrue(any("MetaTFT C级" in s for s in by_id["DA_19_IonicSparkCrown"]["reasons"]))
+
 
 if __name__ == "__main__":
     unittest.main()

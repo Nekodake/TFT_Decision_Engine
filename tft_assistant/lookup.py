@@ -196,6 +196,44 @@ def _synth_gold_amount(augment_id) -> int | None:
     return None
 
 
+def _secondary_tft_augment_tier(catalog, augment_id, stage, primary_provider):
+    """Return (provider_label, tier_letter) from the complementary TFT tier source for in-tier tie-breaking."""
+    if not catalog or catalog.pack.get("client_mode") == "jcc":
+        return None, None
+    if _synth_gold_amount(augment_id) is not None:
+        return None, None
+    prov_low = str(primary_provider or "").casefold()
+    if "academy" in prov_low:
+        tier = (catalog.pack.get("tiers") or {}).get(augment_id)
+        if not tier:
+            raw_index = catalog.pack.get("_raw_tier_index")
+            if raw_index is None:
+                raw_index = {}
+                raw_tl = (
+                    ((catalog.pack.get("raw") or {}).get("tiers") or {})
+                    .get("content", {}).get("content", {}).get("tierList", [])
+                )
+                for grp in raw_tl:
+                    lbl = grp.get("label") if isinstance(grp, dict) else None
+                    if not lbl:
+                        continue
+                    for entry in (grp.get("content") or ()):
+                        eid = entry.get("id") if isinstance(entry, dict) else None
+                        if eid:
+                            raw_index[str(eid)] = lbl
+                catalog.pack["_raw_tier_index"] = raw_index
+            tier = raw_index.get(augment_id)
+        return ("MetaTFT", str(tier).strip().upper()) if tier else (None, None)
+    if "metatft" in prov_low:
+        data = reference(catalog)
+        if data:
+            tiers = data.get("augment_tiers") or {}
+            val = (tiers.get(stage) or {}).get(augment_id) or (tiers.get("All") or {}).get(augment_id)
+            if isinstance(val, dict) and val.get("tier"):
+                return "TFT Academy", str(val["tier"]).strip().upper()
+    return None, None
+
+
 def _effective_augment_rating(catalog, augment_id, stage=None):
     amt = _synth_gold_amount(augment_id)
     if amt is not None:
@@ -1363,7 +1401,26 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
             continue
         seen.add(identifier)
         rating = _effective_augment_rating(catalog, identifier, stage)
-        tier_score = {"S": 4.0, "A": 3.0, "B": 2.0, "C": 1.0, "D": 0.0}.get(rating.get("tier"))
+        tier_map = {"S": 4.0, "A": 3.0, "B": 2.0, "C": 1.0, "D": 0.0}
+        tier_score = tier_map.get(rating.get("tier"))
+        sec_provider, sec_tier = (
+            _secondary_tft_augment_tier(catalog, identifier, stage, rating.get("provider"))
+            if (rating and not isinstance(rating.get("avg"), (int, float))) else (None, None)
+        )
+        sec_tie = 0.0
+        sec_tag = ""
+        if tier_score is not None and sec_tier in tier_map:
+            diff_tier = tier_map[sec_tier] - tier_score
+            if diff_tier > 0:
+                sec_tie = min(0.25, round(diff_tier * 0.18, 2))
+                sec_tag = f"{sec_provider} {sec_tier}级"
+            elif diff_tier < 0:
+                sec_tie = max(-0.25, round(diff_tier * 0.15, 2))
+                sec_tag = f"{sec_provider} {sec_tier}级"
+            else:
+                if tier_score >= 4.0:
+                    sec_tie = 0.08
+                sec_tag = f"双源同{sec_tier}"
         related, essential = identifier in preferred, identifier in required
         unlocks = hero_augment_unlock(catalog, identifier)
         adj = score_augment_for_comp(
@@ -1383,7 +1440,8 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
                     stat_parts.append(f"{rating['count']:,}场")
                 base_reason = f"{rating['provider']} {rating['tier']}级（{r_stage} · {' · '.join(stat_parts)}）"
             else:
-                base_reason = f"{rating['provider']} {rating['tier']}级（{r_stage}）"
+                extra = f" · {sec_tag}" if sec_tag else ""
+                base_reason = f"{rating['provider']} {rating['tier']}级（{r_stage}{extra}）"
             reasons = [base_reason]
         else:
             reasons = ["本阶段暂无来源评级，保留为待比较选项"]
@@ -1407,11 +1465,11 @@ def compare_augments(catalog, choices, stage=None, target=None, *,
                 reasons.append(rec_comps_line)
         if comp and not adj["reasons"]:
             reasons.append("与当前阵容偏中性百搭，可按基础评级与血量抉择")
-        # Fine tie-breaker from empirical JCC avg placement when available (capped at +-0.35 so tier stays primary).
+        # Fine tie-breaker: empirical JCC avg placement (+-0.35), or TFT dual-source cross-rating (+-0.25).
         avg_tie = 0.0
         if isinstance((rating or {}).get("avg"), (int, float)):
             avg_tie = max(-0.35, min(0.35, (4.50 - float(rating["avg"])) * 0.35))
-        score = round(tier_score + adj["delta"] + avg_tie, 2) if tier_score is not None else None
+        score = round(tier_score + adj["delta"] + avg_tie + sec_tie, 2) if tier_score is not None else None
         rows.append({
             "slot": index + 1,
             "id": identifier,
