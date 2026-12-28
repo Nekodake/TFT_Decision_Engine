@@ -17,7 +17,7 @@ from rapidocr.utils.parse_parameters import ParseParams
 
 from .artifact_anvil import ArtifactAnvilRecognizer
 from .augment_ocr import load_regions as load_augment_regions
-from .augment_pillar import AugmentPillarRecognizer
+from .augment_pillar import AugmentPillarRecognizer, crop_modal_augment_icons
 from .board_directions import recommend_directions
 from .calibration import (
     SHOP_CARD_W_H,
@@ -1178,10 +1178,15 @@ class FastBoardScanner:
                             for i in (1, 2, 3)] if augment_choices else []
         aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
                    for k, v in raw_choices.items() if v.get("raw")}
+        modal_icons = (
+            crop_modal_augment_icons(image, client_mode=mode)
+            if augment_choices else []
+        )
         return {
             "augment_choices": augment_choices,
             "augment_readings": augment_readings,
             "aug_raw": aug_raw,
+            "modal_augment_icons": modal_icons,
             "elapsed_ms": round((perf_counter() - started) * 1000, 1),
         }
 
@@ -1313,14 +1318,19 @@ class FastBoardScanner:
             except Exception:
                 pass
         # Read left-side augment pedestal icons (~5-25ms) when augment modal is NOT open and Stage >= 2-1.
-        pillar_res = {"count": 0, "augments": [], "slots": [], "elapsed_ms": 0.0}
-        if (
+        pillar_res = {"count": 0, "augments": [], "slots": [], "patches": [], "elapsed_ms": 0.0}
+        modal_augment_icons = []
+        if result.get("augment_choices"):
+            try:
+                modal_augment_icons = crop_modal_augment_icons(image, client_mode=self.client_mode)
+            except Exception:
+                modal_augment_icons = []
+        elif (
             self.pillar is not None
-            and not result.get("augment_choices")
             and not st_str.startswith("1-")
         ):
             try:
-                pillar_res = self.pillar.read(image, stage=result.get("stage"))
+                pillar_res = self.pillar.read(image, stage=result.get("stage"), client_mode=self.client_mode)
                 timings["pillar_ms"] = pillar_res.get("elapsed_ms", 0.0)
             except Exception:
                 pass
@@ -1352,6 +1362,8 @@ class FastBoardScanner:
                       recap_units=units, recap_specials=specials,
                       pillar_augments=list(pillar_res.get("augments") or []),
                       pillar_count=int(pillar_res.get("count") or 0),
+                      pillar_patches=list(pillar_res.get("patches") or []),
+                      modal_augment_icons=modal_augment_icons,
                       artifact_choices=anvil_choices,
                       armory_kind=armory_kind,
                       armory_choices=armory_choices,

@@ -158,13 +158,170 @@ def _validate_strip(roi: np.ndarray, x: int, y: int, bw: int, bh: int, min_side:
     return count, dark_frac, bright_frac
 
 
-def locate_pillar_icons(image: Image.Image) -> list[tuple[tuple[int, int, int, int], np.ndarray]]:
-    """Locate 1..4 horizontal black-backed 2D augment icons floating above the left pedestal.
+def _locate_jcc_pillar_icons(image: Image.Image) -> list[tuple[tuple[int, int, int, int], np.ndarray]]:
+    """Locate 1..4 horizontal dark-navy 2D augment icons floating above Golden Spatula PC's left pedestal."""
+    w, h = image.size
+    if w < 640 or h < 400 or (w / h) < 1.35:
+        return []
+    # JCC pedestal bar sits horizontally centered at x ≈ w/2 - 0.313*h, y ≈ 0.2167*h, bh ≈ 0.0326*h
+    rx0 = max(0, round(w / 2.0 - 0.420 * h))
+    rx1 = min(w, round(w / 2.0 - 0.205 * h))
+    ry0 = max(0, round(0.195 * h))
+    ry1 = min(h, round(0.270 * h))
+    if rx1 <= rx0 + 20 or ry1 <= ry0 + 20:
+        return []
+    roi = np.asarray(image.crop((rx0, ry0, rx1, ry1)).convert("RGB"))
+    if roi.size == 0:
+        return []
+    r, g, b = roi[:, :, 0], roi[:, :, 1], roi[:, :, 2]
+    # JCC uses a uniform dark navy rounded pill backdrop (R<72, G<80, B<118)
+    navy = ((r < 72) & (g < 80) & (b < 118)).astype(np.uint8) * 255
+    k = max(5, round(h * 0.005) | 1)
+    closed = cv2.morphologyEx(navy, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+    n_cc, _, stats, _ = cv2.connectedComponentsWithStats(closed)
+    min_h = max(14, round(h * 0.025))
+    max_h = max(24, round(h * 0.044))
+    exp_cx = (w / 2.0 - 0.3132 * h) - rx0
+    exp_y = 0.2167 * h - ry0
 
-    Works on both bright and dark arena skins by combining dark-box detection with
-    glyph-guided dark-strip isolation (excluding empty arena shadows).
-    Returns a list of ((x, y, w, h), rgb_patch) ordered left-to-right.
-    """
+    best = None
+    best_q = -1e9
+    for i in range(1, n_cc):
+        x, y, bw, bh, area = [int(v) for v in stats[i]]
+        if not (min_h <= bh <= max_h):
+            continue
+        aspect = bw / float(bh)
+        count = int(round(aspect))
+        if count < 1 or count > 4 or abs(aspect - count) > 0.34:
+            continue
+        fill = area / float(max(1, bw * bh))
+        if fill < 0.70:
+            continue
+        patch = roi[y:y + bh, x:x + bw]
+        bright_frac = float(np.mean(patch.max(axis=2) > 120))
+        if not (0.04 <= bright_frac <= 0.72):
+            continue
+        slot_w = bw / float(count)
+        valid_slots = True
+        for si in range(count):
+            sp = patch[:, round(si * slot_w):round((si + 1) * slot_w)]
+            if sp.size == 0 or float(np.mean(sp.max(axis=2) > 115)) < 0.03:
+                valid_slots = False
+                break
+        if not valid_slots:
+            continue
+        cx = x + bw / 2.0
+        dist_pen = abs(cx - exp_cx) / float(max(bh, 1)) + abs(y - exp_y) / float(max(bh, 1))
+        if dist_pen > 2.2:
+            continue
+        q = fill + 0.20 * count - 0.35 * dist_pen
+        if q > best_q:
+            best_q = q
+            best = (x, y, bw, bh, count)
+    if best is None:
+        return []
+    x, y, bw, bh, count = best
+    # Center-split count square slots of exact side bh when minor edge protrusion widens bw slightly
+    slot_w = bw / float(count)
+    results = []
+    for i in range(count):
+        sx0 = round(i * slot_w)
+        sx1 = round((i + 1) * slot_w)
+        patch = roi[y:y + bh, x + sx0:x + sx1]
+        if patch.shape[0] >= 12 and patch.shape[1] >= 12:
+            results.append(((rx0 + x + sx0, ry0 + y, sx1 - sx0, bh), patch))
+    return results
+
+
+def crop_modal_augment_icons(image: Image.Image, *, client_mode: str = "tft") -> list[np.ndarray]:
+    """Crop the 3 augment card artwork icons directly from an open 3-choice augment modal."""
+    from .calibration import get_geometry
+
+    w, h = image.size
+    if w < 640 or h < 400:
+        return []
+    mode = "jcc" if str(client_mode or "tft").strip().lower() == "jcc" else "tft"
+    g = get_geometry(mode)
+    centers = g.get("aug_centers") or (-0.388, 0.0, 0.387)
+    arr = np.asarray(image.convert("RGB"))
+    if mode == "jcc":
+        hw = round(0.072 * h)
+        y0, y1 = round(0.260 * h), round(0.415 * h)
+    else:
+        hw = round(0.068 * h)
+        y0, y1 = round(0.285 * h), round(0.440 * h)
+    y0, y1 = max(0, y0), min(h, y1)
+    icons: list[np.ndarray] = []
+    for cx_h in centers[:3]:
+        cx = w / 2.0 + float(cx_h) * h
+        x0 = max(0, round(cx - hw))
+        x1 = min(w, round(cx + hw))
+        patch = arr[y0:y1, x0:x1]
+        icons.append(patch.copy() if patch.size else np.zeros((32, 32, 3), dtype=np.uint8))
+    return icons
+
+
+def _pillar_to_modal_similarity(pillar_rgb: np.ndarray, modal_rgb: np.ndarray) -> float:
+    """Multi-scale normalized template correlation between a small pillar icon and a modal card icon."""
+    if pillar_rgb is None or modal_rgb is None or pillar_rgb.size == 0 or modal_rgb.size == 0:
+        return -1.0
+    ph, pw = pillar_rgb.shape[:2]
+    if ph < 12 or pw < 12 or modal_rgb.shape[0] < 16 or modal_rgb.shape[1] < 16:
+        return -1.0
+    trim = max(2, round(min(ph, pw) * 0.10))
+    p_inner = pillar_rgb[trim:max(trim + 4, ph - trim), trim:max(trim + 4, pw - trim)]
+    m_gray = cv2.cvtColor(cv2.resize(modal_rgb, (64, 64), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    p_base = cv2.cvtColor(p_inner, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    best = -1.0
+    for sz in (34, 38, 42, 46, 50):
+        t = cv2.resize(p_base, (sz, sz), interpolation=cv2.INTER_AREA)
+        res = cv2.matchTemplate(m_gray, t, cv2.TM_CCOEFF_NORMED)
+        val = float(res.max())
+        if val > best:
+            best = val
+    return best
+
+
+def match_pillar_icon_to_modal_choices(
+    pillar_patches: list[np.ndarray],
+    modal_icons: list[np.ndarray],
+    choices: list[str],
+    *,
+    expected_slot: int | None = None,
+) -> tuple[int, str, float, float] | None:
+    """Identify which of the 3 modal choices was picked by visually matching the new pillar icon."""
+    if not pillar_patches or not modal_icons or not choices:
+        return None
+    n = min(len(modal_icons), len(choices))
+    if n < 2:
+        return None
+    # Pick the newly added pillar icon: exact expected_slot when present, else the rightmost icon.
+    if expected_slot is not None and 0 <= expected_slot < len(pillar_patches):
+        target_patch = pillar_patches[expected_slot]
+    else:
+        target_patch = pillar_patches[-1]
+    scored: list[tuple[float, int, str]] = []
+    for idx in range(n):
+        cid = choices[idx]
+        if not cid:
+            continue
+        sim = _pillar_to_modal_similarity(target_patch, modal_icons[idx])
+        scored.append((sim, idx, cid))
+    if not scored:
+        return None
+    scored.sort(key=lambda r: -r[0])
+    best_sim, best_idx, best_cid = scored[0]
+    second_sim = scored[1][0] if len(scored) >= 2 else 0.0
+    margin = best_sim - second_sim
+    if best_sim >= 0.62 and (margin >= 0.09 or (best_sim >= 0.80 and margin >= 0.06)):
+        return best_idx, best_cid, round(best_sim, 4), round(margin, 4)
+    return None
+
+
+def locate_pillar_icons(image: Image.Image, *, client_mode: str = "tft") -> list[tuple[tuple[int, int, int, int], np.ndarray]]:
+    """Locate 1..4 horizontal 2D augment icons floating above the left pedestal (TFT PC & JCC PC)."""
+    if str(client_mode or "tft").strip().lower() == "jcc":
+        return _locate_jcc_pillar_icons(image)
     w, h = image.size
     if w < 640 or h < 400 or (w / h) < 1.35:
         return []
@@ -414,19 +571,21 @@ class AugmentPillarRecognizer:
             ],
         }
 
-    def read(self, image: Image.Image, *, prefer_ids: set[str] | None = None, stage: str | None = None) -> dict:
-        """Scan the left augment pedestal and return matched owned augment IDs and diagnostics."""
+    def read(self, image: Image.Image, *, prefer_ids: set[str] | None = None, stage: str | None = None, client_mode: str = "tft") -> dict:
+        """Scan the left augment pedestal and return matched owned augment IDs, raw patches, and diagnostics."""
         started = time.perf_counter()
         if not self.ready:
             # Lazily pick up icons if background download finished after scanner init.
             if self._loaded_dir and self._loaded_dir.is_dir() and any(self._loaded_dir.glob("*.png")):
                 self.reload()
-        slots = locate_pillar_icons(image)
+        slots = locate_pillar_icons(image, client_mode=client_mode)
         if not slots:
-            return {"count": 0, "augments": [], "slots": [], "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
+            return {"count": 0, "augments": [], "slots": [], "patches": [], "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
         matched_ids = []
         slot_details = []
+        patches = []
         for idx, (box, patch) in enumerate(slots):
+            patches.append(patch)
             res = self.match_patch(patch, prefer_ids=prefer_ids, stage=stage, slot_idx=idx)
             res["slot"] = idx
             res["bbox"] = list(box)
@@ -437,5 +596,6 @@ class AugmentPillarRecognizer:
             "count": len(slots),
             "augments": matched_ids,
             "slots": slot_details,
+            "patches": patches,
             "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
         }

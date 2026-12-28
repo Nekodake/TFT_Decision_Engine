@@ -693,6 +693,50 @@ class TestJccMode(unittest.TestCase):
         self.assertTrue(QtApp._track_match_shop_purchases(dummy, [None, "DA_Leona19", "DA_Vi19", "DA_Bard19", "DA_Jax19"]))
         self.assertEqual(dummy.inferred_unit_stars.get("DA_Xayah19"), 2)
 
+        # 7) Pillar icon visual confirmation auto-corrects a wrong hover_at_close guess against the 3 modal icons!
+        import time
+        import numpy as np
+        from tft_assistant.augment_pillar import match_pillar_icon_to_modal_choices
+
+        # Build 3 distinct synthetic 64x64 modal card icons (triangle, square, circle)
+        m0 = np.full((64, 64, 3), 18, dtype=np.uint8)
+        m0[14:50, 14:24] = 240  # vertical left bar
+        m1 = np.full((64, 64, 3), 18, dtype=np.uint8)
+        m1[14:24, 14:50] = 240  # horizontal top bar
+        m2 = np.full((64, 64, 3), 18, dtype=np.uint8)
+        m2[18:46, 18:46] = 240  # centered block
+        m2[24:40, 24:40] = 18   # hollow ring
+        # Simulate pillar icon matching slot 0 (DA_LevelUp) even though hover_at_close guessed slot 1 (DA_WeStickTogether)
+        pillar_0 = np.full((46, 46, 3), 24, dtype=np.uint8)
+        pillar_0[10:36, 10:18] = 235
+        hit = match_pillar_icon_to_modal_choices(
+            [pillar_0], [m0, m1, m2], ["DA_LevelUp", "DA_WeStickTogether", "DA_19_RenegadeCrown"], expected_slot=0
+        )
+        self.assertIsNotNone(hit)
+        self.assertEqual(hit[0], 0)
+        self.assertEqual(hit[1], "DA_LevelUp")
+
+        dummy_aug_app = type("DummyAugApp", (), {
+            "_pending_aug_pick": None,
+            "owned_augments": ["DA_WeStickTogether"],
+            "state": type("St", (), {"augments": ["DA_WeStickTogether"]})(),
+            "_last_auto_aug_round": {
+                "picked": "DA_WeStickTogether",
+                "choices": ["DA_LevelUp", "DA_WeStickTogether", "DA_19_RenegadeCrown"],
+                "modal_choices": ["DA_LevelUp", "DA_WeStickTogether", "DA_19_RenegadeCrown"],
+                "stage": "2-1",
+                "ts": time.monotonic(),
+                "via": "hover_at_close",
+                "modal_icons": [m0, m1, m2],
+                "expected_pillar_slot": 0,
+            },
+            "_save_active_match_state": lambda self: None,
+            "set_status": lambda self, msg: None,
+        })()
+        QtApp._confirm_aug_pick_from_pillar_icons(dummy_aug_app, [pillar_0], jcc_cat)
+        self.assertEqual(dummy_aug_app.owned_augments, ["DA_LevelUp"])
+        self.assertEqual(dummy_aug_app._last_auto_aug_round["via"], "pillar_icon")
+
 
 if __name__ == "__main__":
     unittest.main()

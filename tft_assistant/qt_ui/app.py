@@ -24,7 +24,9 @@ from .localized import QComboBox, QLabel, QMainWindow, QPushButton, refresh_all_
 from ..i18n import LANGUAGE_CHOICES, LANGUAGE_ORDER, get_language, set_language, ui_text
 
 from .. import APP_VERSION, RELEASES_URL, capture, check_latest_release, diagnostics as debug
-from ..augment_pillar import augment_icon_directory, fetch_augment_icons
+from ..augment_pillar import (
+    augment_icon_directory, fetch_augment_icons, match_pillar_icon_to_modal_choices,
+)
 from ..autostart import is_autostart_enabled, set_autostart_enabled, sync_autostart_entry
 from ..board_directions import BoardScanStabilizer, DirectionStabilizer, recommend_directions
 from ..board_scanner import FastBoardScanner
@@ -2132,6 +2134,8 @@ class QtApp(QMainWindow):
                 prev_choices = list(self._active_aug_session.get("choices") or [])
                 if new_choices != prev_choices:
                     self._active_aug_session["choices"] = list(new_choices)
+                    if res.get("modal_augment_icons"):
+                        self._active_aug_session["modal_icons"] = list(res["modal_augment_icons"])
                     self._recent_modal_choices.update(c for c in new_choices if c)
                     if isinstance(self.last_board_scan, dict):
                         self.last_board_scan["augment_choices"] = list(new_choices)
@@ -2938,6 +2942,8 @@ class QtApp(QMainWindow):
         if isinstance(lv_val, int) and (self._match_peak_level is None or lv_val > self._match_peak_level):
             self._match_peak_level = lv_val
         self.detected_layout = "pvp"
+        raw_modal_icons = list(scan.pop("modal_augment_icons", None) or [])
+        raw_pillar_patches = list(scan.pop("pillar_patches", None) or [])
         # Stabilize combat-VFX occlusions on live/auto scans while keeping augment & shop fresh
         stabilized = self.scan_stabilizer.stabilize(scan) if trigger in ("auto", "hotkey", "button", "overlay") else dict(scan)
         if stabilized.get("gwen_salvage_encounter") and not self.gwen_salvage_encounter:
@@ -3000,6 +3006,8 @@ class QtApp(QMainWindow):
                     pass
                 self._active_aug_session = {
                     "choices": choices, "stage": stage,
+                    "modal_icons": list(raw_modal_icons),
+                    "expected_pillar_slot": len(self.owned_augments),
                     "last_hover_slot": None, "last_hover_ts": 0.0,
                     "hover_slot": None, "hover_started_ts": 0.0,
                     "last_stable_slot": None, "last_stable_ts": 0.0,
@@ -3008,6 +3016,8 @@ class QtApp(QMainWindow):
                 }
             else:
                 self._active_aug_session["choices"] = choices
+                if raw_modal_icons:
+                    self._active_aug_session["modal_icons"] = list(raw_modal_icons)
             target = self._active_augment_target(catalog, scan=stabilized)
             comparison = compare_augments(
                 catalog, choices, stage, target,
@@ -3072,11 +3082,27 @@ class QtApp(QMainWindow):
                 ((idx, c) for idx, c in enumerate(choices) if c and c in pillar_now and c not in self.owned_augments),
                 None,
             )
+            sess_modal_icons = list(sess.get("modal_icons") or [])
+            exp_p_slot = sess.get("expected_pillar_slot")
+            if exp_p_slot is None:
+                exp_p_slot = len(self.owned_augments)
+            icon_hit = (
+                match_pillar_icon_to_modal_choices(
+                    raw_pillar_patches, sess_modal_icons, choices, expected_slot=exp_p_slot
+                )
+                if (raw_pillar_patches and sess_modal_icons and len(raw_pillar_patches) > exp_p_slot)
+                else None
+            )
 
             picked = None
             picked_slot = None
             via = None
-            if click_fresh and c_slot < len(choices) and choices[c_slot]:
+            if icon_hit is not None:
+                picked_slot, picked, ic_sim, ic_mar = icon_hit
+                via = "pillar_icon"
+                debug.record("augment.pillar_icon_matched", picked=picked, slot=picked_slot,
+                             sim=ic_sim, margin=ic_mar, stage=sess.get("stage"))
+            elif click_fresh and c_slot < len(choices) and choices[c_slot]:
                 picked, picked_slot, via = choices[c_slot], c_slot, "click"
             elif pillar_hit is not None:
                 picked_slot, picked = pillar_hit
@@ -3093,8 +3119,10 @@ class QtApp(QMainWindow):
                     self.state.augments = list(self.owned_augments)
                     self._save_active_match_state()
                     self._last_auto_aug_round = {
-                        "picked": picked, "choices": valid_choices, "stage": sess.get("stage"),
-                        "ts": now_c, "via": via,
+                        "picked": picked, "choices": valid_choices, "modal_choices": choices,
+                        "stage": sess.get("stage"), "ts": now_c, "via": via,
+                        "modal_icons": [] if via == "pillar_icon" else sess_modal_icons,
+                        "expected_pillar_slot": exp_p_slot,
                     }
                     debug.record("augment.auto_captured", picked=picked, slot=picked_slot,
                                  via=via, hover_age=stable_age, choices=choices)
@@ -3105,7 +3133,15 @@ class QtApp(QMainWindow):
                     debug.record("augment.session_closed_unconfirmed", clicked_slot=c_slot,
                                  stable_slot=s_slot, hover_age=stable_age, choices=choices)
                 if len(valid_choices) >= 2:
-                    self._pending_aug_pick = {"choices": valid_choices, "stage": sess.get("stage")}
+                    self._pending_aug_pick = {
+                        "choices": valid_choices, "modal_choices": choices,
+                        "stage": sess.get("stage"), "modal_icons": sess_modal_icons,
+                        "expected_pillar_slot": exp_p_slot,
+                    }
+
+        # Confirm or auto-correct the just-picked augment via exact 2D icon comparison on the left pedestal!
+        if raw_pillar_patches and not bool(stabilized.get("in_combat")):
+            self._confirm_aug_pick_from_pillar_icons(raw_pillar_patches, catalog)
 
         # Left augment pedestal 2D icon+color auto-sync (prep-only for new adds so away-board combat never captures opponent's pillar!)
         self._sync_pillar_augments(
@@ -3674,6 +3710,74 @@ class QtApp(QMainWindow):
         self.drain_asset_sync()
         self.drain_release_check()
         self.update_overlay()
+
+    def _confirm_aug_pick_from_pillar_icons(self, pillar_patches, catalog):
+        """Post-pick visual confirmation: match the newly appeared pedestal icon against the 3 cached modal card icons."""
+        if not pillar_patches or not catalog:
+            return
+        # Case A: Pending unconfirmed augment round -> auto-capture as soon as icon appears on pedestal
+        if isinstance(self._pending_aug_pick, dict):
+            pend = self._pending_aug_pick
+            m_icons = list(pend.get("modal_icons") or [])
+            p_choices = list(pend.get("modal_choices") or pend.get("choices") or [])
+            exp_slot = int(pend.get("expected_pillar_slot") if pend.get("expected_pillar_slot") is not None else len(self.owned_augments))
+            if m_icons and p_choices and len(pillar_patches) > exp_slot:
+                hit = match_pillar_icon_to_modal_choices(pillar_patches, m_icons, p_choices, expected_slot=exp_slot)
+                if hit is not None:
+                    slot_i, cid, sim, margin = hit
+                    self._pending_aug_pick = None
+                    if cid not in self.owned_augments:
+                        self.owned_augments.append(cid)
+                        if len(self.owned_augments) > 4:
+                            self.owned_augments = self.owned_augments[-4:]
+                        self.state.augments = list(self.owned_augments)
+                        self._save_active_match_state()
+                    self._last_auto_aug_round = {
+                        "picked": cid, "choices": p_choices, "stage": pend.get("stage"),
+                        "ts": time.monotonic(), "via": "pillar_icon", "modal_icons": [],
+                    }
+                    debug.record("augment.pillar_icon_confirmed", picked=cid, slot=slot_i, sim=sim, margin=margin)
+                    self.set_status(f"已通过海克斯柱子图标确认本轮所选强化符文：{catalog.name(cid)}。")
+                    return
+
+        # Case B: Recently auto-captured via hover/click -> verify against actual pedestal icon and auto-correct if mismatched!
+        if isinstance(self._last_auto_aug_round, dict):
+            rnd = self._last_auto_aug_round
+            if rnd.get("via") == "pillar_icon":
+                return
+            m_icons = list(rnd.get("modal_icons") or [])
+            r_choices = list(rnd.get("modal_choices") or rnd.get("choices") or [])
+            exp_slot = int(rnd.get("expected_pillar_slot") if rnd.get("expected_pillar_slot") is not None else max(0, len(self.owned_augments) - 1))
+            if not m_icons or not r_choices or len(pillar_patches) <= exp_slot:
+                return
+            if (time.monotonic() - float(rnd.get("ts") or 0.0)) > 90.0:
+                rnd["modal_icons"] = []
+                return
+            hit = match_pillar_icon_to_modal_choices(pillar_patches, m_icons, r_choices, expected_slot=exp_slot)
+            if hit is None:
+                return
+            slot_i, cid, sim, margin = hit
+            old_picked = rnd.get("picked")
+            if cid == old_picked:
+                rnd["via"] = "pillar_icon"
+                rnd["modal_icons"] = []
+                debug.record("augment.pillar_icon_verified", picked=cid, slot=slot_i, sim=sim, margin=margin)
+                return
+            if old_picked and old_picked in self.owned_augments and cid not in self.owned_augments:
+                idx = self.owned_augments.index(old_picked)
+                self.owned_augments[idx] = cid
+                self.state.augments = list(self.owned_augments)
+                self._save_active_match_state()
+                rnd["picked"] = cid
+                rnd["via"] = "pillar_icon"
+                rnd["modal_icons"] = []
+                debug.record(
+                    "augment.pillar_icon_corrected",
+                    old=old_picked, new=cid, slot=slot_i, sim=sim, margin=margin,
+                )
+                self.set_status(
+                    f"已根据海克斯柱子图标自动校正本轮强化符文：{catalog.name(old_picked)} → {catalog.name(cid)}。"
+                )
 
     def _sync_pillar_augments(self, pillar_augs, catalog, *, in_combat=False):
         """Confirm and merge left-pedestal 2D-matched augments into owned_augments.
