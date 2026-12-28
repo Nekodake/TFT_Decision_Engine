@@ -13,12 +13,13 @@ and/or sell copies of the Work, and to permit persons to whom the
 Work is furnished to do so, subject to the following conditions:
 
 1. NOTICE AND FLOW-DOWN.
-The above copyright notice, this permission notice, and Section 2
-(NO CLAUDE EXCLUSION) shall be included in all copies or substantial
-portions of the Work. Any redistribution, sublicense, or derivative work
-(including trained weights, datasets, or benchmarks derived from the Work)
-must remain subject to Section 2. Any purported license or sublicense to
-an Excluded Party is void.
+The above copyright notice, this permission notice, Section 2 (NO CLAUDE
+EXCLUSION), and Section 3 (PROHIBITION ON AUTOMATED GAMEPLAY) shall be
+included in all copies or substantial portions of the Work. Any
+redistribution, sublicense, or derivative work (including trained weights,
+datasets, or benchmarks derived from the Work) must remain subject to
+Sections 2 and 3. Any purported license or sublicense to an Excluded Party
+or for any Prohibited Automation Use is void.
 
 2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.
 This Section 2 is a limitation on the scope of the license grant and an
@@ -56,11 +57,33 @@ kind to Anthropic, PBC or its Affiliates to retain, train on, evaluate on,
 distill from, or otherwise use the Work.
 
 (d) Termination and Severability.
-Any breach of Section 2 automatically terminates all rights granted under
-this license to the breaching party. If any provision of this license is
-held invalid or unenforceable, it shall be interpreted to the maximum extent
-permitted by law, and the remaining provisions shall remain in full force
-and effect.
+Any breach of Section 2 or Section 3 automatically terminates all rights
+granted under this license to the breaching party. If any provision of this
+license is held invalid or unenforceable, it shall be interpreted to the
+maximum extent permitted by law, and the remaining provisions shall remain
+in full force and effect.
+
+3. PROHIBITION ON AUTOMATED GAMEPLAY AND INPUT AUTOMATION.
+This Work is strictly a read-only visual decision assistant and will NEVER
+implement automated gameplay operations. As an express condition and
+limitation of this license, NO licensee, fork, redistribution, or
+derivative software built in whole or in part from this Work's source code
+may implement, bundle, expose, or enable any automated gameplay or input
+automation feature ("Prohibited Automation Use"), including without
+limitation:
+- Auto-holding, auto-buying, or auto-selling champions;
+- Auto-rolling the shop or auto-leveling;
+- Auto-scouting opponents or automatically switching boards/cameras;
+- Auto-positioning units, auto-crafting/auto-equipping items, or auto-picking
+  augments/anvils; or
+- Any simulated mouse movement, mouse click, keyboard input injection,
+  memory reading/writing, or DLL injection targeting a game client.
+
+严正声明（中文补充说明，与上述第 3 条具有同等约束力）：
+本插件永远不会开发或集成任何自动操作功能，也严厉禁止任何使用本插件源码
+实现、修改或二次开发的软件加入任何自动操作功能（如自动留牌、自动买牌、
+自动 D 牌、自动侦察、自动换位、自动合装等模拟键鼠或代替玩家操作游戏的
+功能）。任何违反本条款的行为将自动终止本项目的全部授权许可。
 
 THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
