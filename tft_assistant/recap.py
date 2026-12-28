@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from . import diagnostics as debug
-from .data import DATA, atomic_json
+from .data import ASSETS, DATA, atomic_json
 from .models import now
 from .unit_identity import jcc_reference_directory, reference_directory
 
@@ -212,6 +212,73 @@ def _jcc_portrait_rows(image):
     return boxes, None
 
 
+def _tft_recap_panel_open(img_rgb, width: int, height: int) -> tuple[bool, str | None]:
+    """Verify TFT PC's right combat-recap panel is genuinely open via its fixed UI chrome anchors.
+
+    Checks two independent fixed-proportion anchors (<1ms, zero OCR):
+    1. Bottom 3-button dark mode strip (Damage / Tanked / Shield+Heal) at y=[0.718..0.775],
+       requiring dark teal/slate background + 3 distinct icon slots (with at least 1 active highlight).
+    2. Top-right active green-teal crossed-swords toggle at y=[0.070..0.135], x=[w-0.048h..w-0.002h].
+    Passing either anchor confirms the combat-recap panel is active rather than the HP leaderboard or arena.
+    """
+    if height < 360 or width < 500:
+        return False, "统计区域尺寸不足"
+
+    # Anchor 1: Bottom 3-button strip (Damage / Tanked / Shield+Heal)
+    bx0 = max(0, round(width - 0.175 * height))
+    bx1 = min(width, round(width - 0.006 * height))
+    bar_h = max(12, round(0.036 * height))
+    has_bottom_bar = False
+    if bx1 > bx0 + 42:
+        for y_frac in (0.730, 0.722, 0.738, 0.715, 0.745):
+            by0 = round(y_frac * height)
+            by1 = min(height, by0 + bar_h)
+            if by1 - by0 < 10:
+                continue
+            bar = img_rgb[by0:by1, bx0:bx1].astype(np.float32)
+            dark_frac = float((bar.max(axis=2) < 95).mean())
+            bg = np.median(bar, axis=(0, 1))
+            if dark_frac < 0.72 or float(bg.max()) > 65.0:
+                continue
+            bw = bar.shape[1]
+            pad_y = max(2, bar.shape[0] // 8)
+            pad_x = max(3, bw // 38)
+            slot_ok = 0
+            has_active_slot = False
+            for k in range(3):
+                c0 = int(k * bw / 3) + pad_x
+                c1 = int((k + 1) * bw / 3) - pad_x
+                if c1 <= c0:
+                    continue
+                sl = bar[pad_y:max(pad_y + 1, bar.shape[0] - pad_y), c0:c1]
+                diff_frac = float(((sl.max(axis=2) - float(bg.max())) > 18.0).mean())
+                if 0.020 <= diff_frac <= 0.85:
+                    slot_ok += 1
+                    if float(sl.max()) >= 120.0:
+                        has_active_slot = True
+            if slot_ok == 3 and has_active_slot:
+                has_bottom_bar = True
+                break
+
+    if has_bottom_bar:
+        return True, None
+
+    # Anchor 2: Top-right active green-teal crossed-swords toggle
+    sx0 = max(0, round(width - 0.048 * height))
+    sx1 = min(width, round(width - 0.002 * height))
+    sy0 = round(0.072 * height)
+    sy1 = min(height, round(0.135 * height))
+    if sx1 > sx0 + 8 and sy1 > sy0 + 8:
+        top_r = img_rgb[sy0:sy1, sx0:sx1].astype(np.float32)
+        g_act = float(
+            ((top_r[:, :, 1] > 105.0) & (top_r[:, :, 1] > top_r[:, :, 0] + 15.0) & (top_r[:, :, 2] > 85.0)).mean()
+        )
+        if g_act >= 0.030:
+            return True, None
+
+    return False, "尚未检测到输出统计面板及底部切换按钮"
+
+
 def portrait_rows(image, client_mode="tft"):
     """Find square portrait frames in the right recap column, excluding the shop."""
     width, height = image.size
@@ -219,6 +286,10 @@ def portrait_rows(image, client_mode="tft"):
         return [], "当前窗口比例不在已支持的PC横屏范围"
     if str(client_mode or "tft").strip().lower() == "jcc":
         return _jcc_portrait_rows(image)
+    img_rgb = np.asarray(image.convert("RGB"))
+    tft_open, tft_err = _tft_recap_panel_open(img_rgb, width, height)
+    if not tft_open:
+        return [], tft_err or "尚未确认输出统计面板已展开"
     left, top = max(0, round(width - height * .20)), round(height * .28)
     right, bottom = round(width - height * .08), round(height * .84)
     min_w, max_w, min_h, max_h = .020 * height, .042 * height, .019 * height, .042 * height
@@ -320,6 +391,14 @@ class RecapRecognizer:
             if not path.exists() and fallback_folder is not None:
                 path = fallback_folder / fname
             self._load(identifier, entry["name"], "champion", path)
+        if self.client_mode == "jcc" and portrait_root == DATA / "assets" / "champions":
+            extra_dir = ASSETS / "recap_jcc"
+            if extra_dir.is_dir():
+                for extra_path in sorted(extra_dir.glob("*.png")):
+                    uid = extra_path.stem
+                    entry = catalog.entities["champions"].get(uid)
+                    if entry is not None:
+                        self._load(uid, entry["name"], "champion", extra_path)
         folder = special_directory(catalog, special_root)
         try:
             entries = json.loads((folder / "index.json").read_text(encoding="utf-8"))
@@ -330,10 +409,13 @@ class RecapRecognizer:
                         self._load("special:" + key, entry["name"], "special", path)
         except (OSError, ValueError, AttributeError):
             pass
-        # Keep the public template cache, now at a single common resolution.
-        self.pyramid = {(entry["id"], 30): _resize_portrait(entry["pixels"]) for entry in self.templates}
+        # Keep the public template cache (one primary entry per id) while building full multi-template matrices.
+        resized_all = [_resize_portrait(entry["pixels"]) for entry in self.templates]
+        self.pyramid = {}
+        for entry, resized in zip(self.templates, resized_all):
+            self.pyramid.setdefault((entry["id"], 30), resized)
         if self.templates:
-            self._full, tiles = _portrait_features(list(self.pyramid.values()))
+            self._full, tiles = _portrait_features(resized_all)
             self._tiles = np.ascontiguousarray(tiles.transpose(1, 0, 2))
 
     def _load(self, identifier, name, kind, path):
@@ -356,10 +438,17 @@ class RecapRecognizer:
         # A cursor can obscure a corner. Require agreement in six of nine tiles.
         robust = np.sort(local, axis=-1)[:, :, 3:].mean(axis=-1)
         combined = .65 * scores + .35 * robust
-        # Rank distinct identities, never two offsets of the same portrait.
+        # Rank distinct champion identities (aggregating multi-templates of the same id so alternate art
+        # never competes against the same champion's primary portrait and shrinks margin!).
         offsets = combined.argmax(axis=0)
         peaks = combined[offsets, np.arange(len(self.templates))]
-        ranked = np.argsort(-peaks, kind="stable")[:3]
+        best_idx_by_id: dict[str, int] = {}
+        for idx, tmpl in enumerate(self.templates):
+            tid = tmpl["id"]
+            prev = best_idx_by_id.get(tid)
+            if prev is None or peaks[idx] > peaks[prev]:
+                best_idx_by_id[tid] = idx
+        ranked = sorted(best_idx_by_id.values(), key=lambda i: (-float(peaks[i]), i))[:3]
         index = ranked[0]
         best = {key: self.templates[index][key] for key in ("id", "name", "kind")}
         best.update(score=float(scores[offsets[index], index]), robust=float(robust[offsets[index], index]))

@@ -1472,6 +1472,39 @@ class TestJccMode(unittest.TestCase):
         QtApp.comp_update_tick(dummy_app)
         self.assertEqual(sync_calls, [])
 
+        # 3) TFT PC recap gate rejects non-recap dark frames lacking 3-button strip & top-right green swords toggle,
+        # and accepts frames with the 3-button strip; JCC bundled 7-cost DA_Sona19 template matches cleanly!
+        from tft_assistant.jcc_data import apply_jcc_snapshot
+        from tft_assistant.recap import RecapRecognizer, _tft_recap_panel_open
+        from tft_assistant.data import ASSETS
+
+        tft_ok_dark, tft_err_dark = _tft_recap_panel_open(np.full((h, w, 3), 24, dtype=np.uint8), w, h)
+        self.assertFalse(tft_ok_dark)
+        self.assertIsNotNone(tft_err_dark)
+
+        tft_arr = np.full((h, w, 3), 160, dtype=np.uint8)
+        tbx0, tbx1 = round(w - 0.175 * h), round(w - 0.006 * h)
+        tby0, tby1 = round(0.730 * h), round(0.766 * h)
+        tft_arr[tby0:tby1, tbx0:tbx1] = (17, 27, 30)
+        tbw = tbx1 - tbx0
+        tcy = (tby0 + tby1) // 2
+        for k, col in enumerate(((142, 204, 204), (61, 95, 91), (56, 90, 86))):
+            tcx = tbx0 + int((k + 0.5) * tbw / 3)
+            tft_arr[tcy - 6:tcy + 6, tcx - 8:tcx + 8] = col
+        tft_ok_bar, _ = _tft_recap_panel_open(tft_arr, w, h)
+        self.assertTrue(tft_ok_bar)
+
+        sona_extra = ASSETS / "recap_jcc" / "DA_Sona19.png"
+        self.assertTrue(sona_extra.exists())
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+        rec_jcc = RecapRecognizer(jcc_cat)
+        sona_img = Image.open(sona_extra).convert("RGB")
+        sw, sh = sona_img.size
+        m_sona = rec_jcc.match(sona_img, [0, 0, sw, sh], client_mode="jcc")
+        self.assertEqual(m_sona["id"], "DA_Sona19")
+        self.assertEqual(m_sona["status"], "matched")
+        self.assertGreaterEqual(m_sona["score"], 0.90)
+
 
 if __name__ == "__main__":
     unittest.main()

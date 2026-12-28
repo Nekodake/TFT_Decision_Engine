@@ -823,8 +823,16 @@ class MatchAuditRegressionTests(unittest.TestCase):
         w, h = 1920, 1080
         canvas = Image.new("RGB", (w, h), (30, 50, 80))
         draw = ImageDraw.Draw(canvas)
-        # Dark recap panel background on the right
-        draw.rectangle((w - 260, int(h * 0.30), w - 10, int(h * 0.72)), fill=(18, 22, 30))
+        # Dark recap panel background on the right + bottom 3-button mode strip (Damage / Tanked / Shield+Heal)
+        draw.rectangle((w - 260, int(h * 0.30), w - 10, int(h * 0.77)), fill=(18, 22, 30))
+        bx0, bx1 = round(w - 0.175 * h), round(w - 0.006 * h)
+        by0, by1 = round(0.730 * h), round(0.766 * h)
+        draw.rectangle((bx0, by0, bx1, by1), fill=(17, 27, 30))
+        bw = bx1 - bx0
+        cy = (by0 + by1) // 2
+        for k, col in enumerate(((142, 204, 204), (61, 95, 91), (56, 90, 86))):
+            cx = bx0 + int((k + 0.5) * bw / 3)
+            draw.rectangle((cx - 8, cy - 6, cx + 8, cy + 6), fill=col)
         picks = [
             ("DA_Karthus19", True),
             ("DA_Viego19", False),
