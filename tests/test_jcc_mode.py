@@ -536,6 +536,10 @@ class TestJccMode(unittest.TestCase):
         self.assertIn("解锁洛后，用洛+佛耶戈替换贾克斯+蔚", (pl_ap10["detail"]["late_cap"] or {}).get("flex_swap_line", ""))
         self.assertIn("若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊", (pl_ap10["detail"]["late_cap"] or {}).get("flex_swap_line", ""))
         self.assertTrue(any("解锁洛后，用洛+佛耶戈替换贾克斯+蔚" in t for t in (pl_ap10["detail"].get("tactical_tips") or [])))
+        lv9_ap_tip = ((pl_ap10["sona_plan"] or {}).get("lv9_plan") or {}).get("tip", "")
+        self.assertIn("2星梅尔", lv9_ap_tip)
+        self.assertIn("芮尔", lv9_ap_tip)
+        self.assertIn("努努", lv9_ap_tip)
 
         pl_ad10 = build_overlay_payload(
             dict(scan_a, stage="5-6", level=10, recap_units=[{"id": SONA_ID}, {"id": ZERI_ID}]),
