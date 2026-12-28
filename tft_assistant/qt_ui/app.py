@@ -4003,10 +4003,18 @@ class QtApp(QMainWindow):
                 debug.record("augment.pillar_replaced_hover", old=wrong_id, new=aid, owned=list(self.owned_augments))
                 changed = True
             else:
-                # Standard TFT/JCC augment cap by stage: Stage 2 <= 1, Stage 3 <= 2, Stage 4+ <= 3 (4 if from modal).
-                # Prevents full-library pillar fallback from injecting ghost augments (e.g. DA_GoldenEgg at Stage 3-2).
+                # Standard TFT/JCC augment cap by exact stage round:
+                # 1-* -> 0, 2-1..3-1 -> 1, 3-2..4-1 -> 2, 4-2+ -> 3 (4 if from a live modal roll).
+                # Prevents full-library pillar fallback from injecting ghost augments at 3-1 or 4-1.
                 st_cur = str((getattr(self, "last_board_scan", None) or {}).get("stage") or "")
-                st_cap = 1 if st_cur.startswith("2-") else (2 if st_cur.startswith("3-") else 3)
+                if st_cur.startswith("1-"):
+                    st_cap = 0
+                elif st_cur.startswith("2-") or st_cur == "3-1":
+                    st_cap = 1
+                elif st_cur.startswith("3-") or st_cur == "4-1":
+                    st_cap = 2
+                else:
+                    st_cap = 3
                 max_slots = 4 if in_recent_modal else st_cap
                 if (not in_combat or in_recent_modal) and len(self.owned_augments) < max_slots:
                     self.owned_augments.append(aid)
