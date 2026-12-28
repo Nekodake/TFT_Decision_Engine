@@ -249,14 +249,22 @@ def solve_smeech_unlock(
     mechanics: dict[str, Any] | None = None,
     protect_units: list[str] | None = None,
     unit_stars: dict[str, int] | None = None,
+    include_plus_one: bool = False,
+    shop_units: set[str] | list[str] | None = None,
 ) -> dict[str, Any]:
-    """Compute minimal board adjustments at Level 9 to reach 9 active non-unique traits for Smeech."""
+    """Compute minimal board adjustments at Level 9 to reach 9 active non-unique traits for Smeech.
+
+    When ``include_plus_one=True``, retains multiple diverse solutions whose required new-unit count
+    (``add_count``) is either the minimum possible ``min_add`` OR ``min_add + 1`` (pruning redundant
+    supersets of smaller solutions), prioritizing solutions whose units are already in ``shop_units``.
+    """
     mech = mechanics or load_s19_mechanics()
     traits_meta: dict[str, Any] = mech.get("traits") or {}
     champs_meta: dict[str, Any] = mech.get("champions") or {}
     collab_set = {u for u in (collab_units or []) if u in champs_meta}
     collab_set.add(SONA_ID)
     protected_set = {u for u in (protect_units or []) if u in champs_meta}
+    shop_set = {str(u) for u in (shop_units or ()) if u}
 
     # Unlocking Smeech happens BEFORE Smeech is on board; strip Smeech if passed in.
     had_smeech = SMEECH_ID in board_units
@@ -355,17 +363,32 @@ def solve_smeech_unlock(
         return picked
 
     # Phase 1: Pure additions into free slots (0 drops), trying 1, 2, 3 cards
+    p1_min_k: int | None = None
     if free_slots >= 1:
         top_cands = _rank_candidates_for(clean_board, top_k=30)
         for k in range(1, min(free_slots, 3) + 1):
+            if p1_min_k is not None and k > (p1_min_k + 1 if include_plus_one else p1_min_k):
+                break
             limit_cands = top_cands[: (30 if k == 1 else (18 if k == 2 else 12))]
+            found_k = False
             for comb in combinations(limit_cands, k):
-                _try_record([], [c["id"] for c in comb])
-            if len(solutions) >= max_solutions * 3:
+                if _try_record([], [c["id"] for c in comb]):
+                    found_k = True
+            if found_k and p1_min_k is None:
+                p1_min_k = k
+            if not include_plus_one and len(solutions) >= max_solutions * 3:
                 break
 
+    def _has_plus_one_coverage() -> bool:
+        if not solutions:
+            return False
+        cur_min = min(s["add_count"] for s in solutions)
+        plus_one_cnt = sum(1 for s in solutions if s["add_count"] == cur_min + 1)
+        return len(solutions) >= max_solutions * 2 and plus_one_cnt >= 2
+
     # Phase 2: 1 drop + (1 to min(2, free_slots + 1)) additions
-    if len(solutions) < max_solutions:
+    need_p2 = (len(solutions) < max_solutions) or (include_plus_one and not _has_plus_one_coverage())
+    if need_p2:
         # Sort board units: non-protected first, then fewest active non-unique traits lost, then lowest cost
         drop_order: list[tuple[int, int, int, str]] = []
         for uid in clean_board:
@@ -378,22 +401,36 @@ def solve_smeech_unlock(
             drop_order.append((is_prot, lost, int(champs_meta[uid]["cost"]), uid))
         drop_order.sort()
 
+        cur_min_before_p2 = min((s["add_count"] for s in solutions), default=None)
         non_prot_drops = [x for x in drop_order if x[0] == 0]
         ordered_p2 = non_prot_drops[:6] if non_prot_drops else drop_order[:6]
         for _, _, _, drop_uid in ordered_p2:
             rem = [u for u in clean_board if u != drop_uid]
             avail_slots = target_slots - sum(champion_slot_cost(u) for u in rem)
+            max_k = min(avail_slots, 2)
+            if cur_min_before_p2 is not None and include_plus_one:
+                max_k = min(max_k, cur_min_before_p2 + 1)
             top_cands = _rank_candidates_for(rem, top_k=24)
             # Try adding 1 card first, then 2 cards if slots allow
-            for k in range(1, min(avail_slots, 2) + 1):
+            for k in range(1, max_k + 1):
                 limit_cands = top_cands[: (26 if k == 1 else 22)]
                 for comb in combinations(limit_cands, k):
                     _try_record([drop_uid], [c["id"] for c in comb])
-            if len(solutions) >= max_solutions * 3:
+            if (not include_plus_one and len(solutions) >= max_solutions * 3) or (
+                include_plus_one and _has_plus_one_coverage()
+            ):
                 break
 
     # Phase 3: 2 drops + up to 3 additions (filling all 9 slots for tight 8-unit boards)
-    if len(solutions) < max_solutions and len(clean_board) >= 2:
+    cur_min_before_p3 = min((s["add_count"] for s in solutions), default=None)
+    need_p3 = (
+        len(clean_board) >= 2
+        and (
+            len(solutions) < max_solutions
+            or (include_plus_one and not _has_plus_one_coverage() and (cur_min_before_p3 is None or cur_min_before_p3 >= 2))
+        )
+    )
+    if need_p3:
         drop_scores = []
         for uid in clean_board:
             rem = [u for u in clean_board if u != uid]
@@ -408,6 +445,8 @@ def solve_smeech_unlock(
         for d1, d2 in combinations(candidate_drops, 2):
             rem = [u for u in clean_board if u not in (d1, d2)]
             avail_slots = min(3, target_slots - sum(champion_slot_cost(u) for u in rem))
+            if cur_min_before_p3 is not None and include_plus_one:
+                avail_slots = min(avail_slots, cur_min_before_p3 + 1)
             top_cands = _rank_candidates_for(rem, top_k=16)
             for k in range(2, avail_slots + 1):
                 lim = top_cands[: (14 if k == 2 else 11)]
@@ -416,23 +455,89 @@ def solve_smeech_unlock(
             if len(solutions) >= max_solutions * 2:
                 break
 
-    # Deduplicate by similar add sets & sort: avoid dropping protected -> fewest swaps -> fewest adds -> lowest gold -> most traits
-    solutions.sort(key=lambda s: (
-        sum(1 for u in s["drop_units"] if u in protected_set),
-        s["swap_count"], s["add_count"], s["gold_cost"], -s["total_non_unique"],
-    ))
+    min_add_count = min((s["add_count"] for s in solutions), default=None)
+    if include_plus_one and min_add_count is not None:
+        # Strictly keep ONLY solutions needing `min_add_count` or `min_add_count + 1` new units,
+        # and prune redundant supersets (e.g. a 2-unit combo that just adds a filler onto a valid 1-unit combo).
+        filtered = [s for s in solutions if s["add_count"] <= min_add_count + 1]
+        min_sets = [
+            (frozenset(s["drop_units"]), frozenset(s["add_units"]))
+            for s in filtered
+            if s["add_count"] == min_add_count
+        ]
+        pruned: list[dict[str, Any]] = []
+        for s in filtered:
+            if s["add_count"] > min_add_count:
+                s_drops = frozenset(s["drop_units"])
+                s_adds = frozenset(s["add_units"])
+                if any(m_drops <= s_drops and m_adds < s_adds for m_drops, m_adds in min_sets):
+                    continue
+            pruned.append(s)
+        solutions = pruned
 
-    # Keep diverse solutions (avoid repeating identical drop+add with trivial 1-cost swaps unless needed)
+    for s in solutions:
+        s["shop_hits"] = sum(1 for u in s["add_units"] if u in shop_set)
+        s["is_min_count"] = bool(min_add_count is not None and s["add_count"] == min_add_count)
+
+    # Deduplicate by similar add sets & sort: avoid dropping protected -> fewest adds (when include_plus_one) / fewest swaps -> shop hits -> lowest gold -> most traits
+    if include_plus_one:
+        solutions.sort(key=lambda s: (
+            sum(1 for u in s["drop_units"] if u in protected_set),
+            s["add_count"],
+            s["swap_count"],
+            -s["shop_hits"],
+            s["gold_cost"],
+            -s["total_non_unique"],
+        ))
+    else:
+        solutions.sort(key=lambda s: (
+            sum(1 for u in s["drop_units"] if u in protected_set),
+            s["swap_count"],
+            s["add_count"],
+            -s["shop_hits"],
+            s["gold_cost"],
+            -s["total_non_unique"],
+        ))
+
+    # Keep diverse solutions across both `min_add` and `min_add + 1` tiers when include_plus_one=True.
     diverse: list[dict[str, Any]] = []
-    seen_trait_sigs: set[tuple[int, tuple[str, ...]]] = set()
-    for sol in solutions:
-        sig = (sol["swap_count"], tuple(sorted(sol["new_traits"])))
-        if sig in seen_trait_sigs and len(diverse) >= 2:
-            continue
-        seen_trait_sigs.add(sig)
-        diverse.append(sol)
-        if len(diverse) >= max_solutions:
-            break
+    seen_add_sets: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
+    seen_trait_sigs: set[tuple[int, int, tuple[str, ...]]] = set()
+    if include_plus_one and min_add_count is not None:
+        min_tier = [s for s in solutions if s["add_count"] == min_add_count]
+        plus1_tier = [s for s in solutions if s["add_count"] == min_add_count + 1]
+        min_quota = max_solutions if not plus1_tier else max(2, max_solutions - min(2, len(plus1_tier)))
+
+        def _pick_from(bucket: list[dict[str, Any]], cap: int) -> None:
+            taken = 0
+            for sol in bucket:
+                if taken >= cap or len(diverse) >= max_solutions:
+                    break
+                ak = (tuple(sorted(sol["drop_units"])), tuple(sorted(sol["add_units"])))
+                if ak in seen_add_sets:
+                    continue
+                sig = (sol["add_count"], sol["swap_count"], tuple(sorted(sol["new_traits"])))
+                # Allow up to 2 different unit combinations achieving the same trait set so non-unique choices stay rich.
+                if sig in seen_trait_sigs and taken >= 2:
+                    continue
+                seen_add_sets.add(ak)
+                seen_trait_sigs.add(sig)
+                diverse.append(sol)
+                taken += 1
+
+        _pick_from(min_tier, min_quota)
+        _pick_from(plus1_tier, max_solutions - len(diverse))
+        if len(diverse) < max_solutions:
+            _pick_from(min_tier, max_solutions - len(diverse))
+    else:
+        for sol in solutions:
+            sig = (sol["add_count"], sol["swap_count"], tuple(sorted(sol["new_traits"])))
+            if sig in seen_trait_sigs and len(diverse) >= 2:
+                continue
+            seen_trait_sigs.add(sig)
+            diverse.append(sol)
+            if len(diverse) >= max_solutions:
+                break
 
     note = (
         f"当前激活 {base_eval['smeech_count']} / 9 个非单人羁绊，还差 {base_eval['missing_count']} 个。"
@@ -443,6 +548,7 @@ def solve_smeech_unlock(
         "level": level,
         "had_smeech": had_smeech,
         "base": base_eval,
+        "min_add_count": min_add_count,
         "solutions": diverse,
         "note": note,
     }

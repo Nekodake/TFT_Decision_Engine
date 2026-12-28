@@ -4523,11 +4523,13 @@ def build_sona_and_smeech_plan(
 
         if snapshot_locked:
             solver_board = list(snapshot_list)
+            recognized_source = "snapshot"
         else:
             # Trust high-confidence recap_units directly (do NOT strip units whose 1/2 traits scrolled onto Page 2!).
             recap_clean = [u for u in dict.fromkeys(recap_raw_now) if u in champs_meta and u != SMEECH_ID]
             if recap_clean:
                 raw_board = recap_clean
+                recognized_source = "recap"
             else:
                 raw_board = [u for u in owned_set if u in champs_meta and u != SMEECH_ID]
                 if live_trait_ids and len(raw_board) > 1:
@@ -4537,12 +4539,15 @@ def build_sona_and_smeech_plan(
                     ]
                     if consistent:
                         raw_board = consistent
+                recognized_source = "board" if raw_board else "plan"
             max_u = cur_lv if (isinstance(cur_lv, int) and 4 <= cur_lv <= 10) else 8
             solver_board = raw_board[:max_u]
             if not solver_board and lv8_plan:
                 solver_board = list(lv8_plan["units"])
+                recognized_source = "plan"
             elif not solver_board and collab_list:
                 solver_board = list(collab_list[:4])
+                recognized_source = "plan"
 
         # Protect the player's 3-4 cost AP carry & 3-4 cost frontline tanks so solver NEVER asks to sell Mel/Leona!
         tank_traits = {"DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"}
@@ -4552,30 +4557,65 @@ def build_sona_and_smeech_plan(
             if int(champs_meta[u].get("cost") or 1) >= 3
             and (u in ap_set or bool(set(champs_meta[u].get("traits") or ()) & tank_traits))
         ]
+        confirmed_stars_now = _confirmed_unit_stars(scan)
         try:
             sol_res = solve_smeech_unlock(
                 solver_board,
                 level=max(9, cur_lv or 9),
                 emblems=emblem_counts or None,
                 collab_units=collab_list or None,
-                max_solutions=2,
+                max_solutions=6,
                 mechanics=mech,
                 protect_units=protect_ids,
-                unit_stars=_confirmed_unit_stars(scan),
+                unit_stars=confirmed_stars_now,
+                include_plus_one=True,
+                shop_units=shop_set,
             )
         except Exception:
             sol_res = None
 
         base_ev = (sol_res or {}).get("base") or {}
-        if snapshot_locked:
-            live_cnt = int(base_ev.get("smeech_count") or 0)
-            uniq_list = [t["name"] for t in (base_ev.get("unique_active") or ())]
+        if snapshot_locked or recognized_source == "recap":
+            live_cnt = max(int(base_ev.get("smeech_count") or 0), len(active_non_unique_names))
+            uniq_list = [t["name"] for t in (base_ev.get("unique_active") or ())] or active_unique_names
         else:
             live_cnt = len(active_non_unique_names) if active_non_unique_names else int(base_ev.get("smeech_count") or 0)
             uniq_list = active_unique_names
-        best_sol = ((sol_res or {}).get("solutions") or [None])[0]
+        raw_solutions = list((sol_res or {}).get("solutions") or [])
+        min_add_count = (sol_res or {}).get("min_add_count")
+        best_sol = raw_solutions[0] if raw_solutions else None
         add_ids = list(best_sol.get("add_units") or []) if isinstance(best_sol, dict) else []
         drop_ids = list(best_sol.get("drop_units") or []) if isinstance(best_sol, dict) else []
+
+        def _brief_unit(uid: str, *, mark_owned: bool = False) -> dict:
+            info = (catalog.entities.get("champions") or {}).get(uid) or {}
+            return {
+                "id": uid,
+                "name": catalog.name(uid),
+                "cost": int(info.get("cost") or champs_meta.get(uid, {}).get("cost") or 1),
+                "owned": True if mark_owned else (uid in owned_set),
+                "in_shop": uid in shop_set,
+                "stars": int(confirmed_stars_now.get(uid) or 0),
+                "is_three_star": False,
+            }
+
+        recognized_unit_tiles = (
+            [_brief_unit(u, mark_owned=True) for u in solver_board]
+            if recognized_source in ("snapshot", "recap", "board")
+            else []
+        )
+        formatted_solutions = []
+        for sol in raw_solutions[:6]:
+            formatted_solutions.append({
+                "add_count": int(sol.get("add_count") or len(sol.get("add_units") or ())),
+                "swap_count": int(sol.get("swap_count") or len(sol.get("drop_units") or ())),
+                "is_min": bool(min_add_count is not None and int(sol.get("add_count") or 0) == int(min_add_count)),
+                "gold_cost": int(sol.get("gold_cost") or 0),
+                "shop_hits": int(sol.get("shop_hits") or 0),
+                "new_traits": list(sol.get("new_traits") or ()),
+                "add_units": [_brief_unit(u) for u in (sol.get("add_units") or ())],
+                "drop_units": [_brief_unit(u, mark_owned=True) for u in (sol.get("drop_units") or ())],
+            })
         add_names = [catalog.name(u) for u in add_ids]
         drop_names = [catalog.name(u) for u in drop_ids]
         uniq_note = (f"（不计单人：{'/'.join(uniq_list[:2])}）" if uniq_list else "")
@@ -4610,6 +4650,10 @@ def build_sona_and_smeech_plan(
             "unlocked": False,
             "snapshot_locked": snapshot_locked,
             "snapshot_units": list(solver_board),
+            "recognized_source": recognized_source,
+            "recognized_units": recognized_unit_tiles,
+            "min_add_count": min_add_count,
+            "solutions": formatted_solutions,
             "add_units": add_ids,
             "drop_units": drop_ids,
             "summary": summary,
@@ -4811,6 +4855,10 @@ def build_sona_and_smeech_plan(
         "smeech_count": (smeech_live or {}).get("count", 9 if smeech_unlocked else 0),
         "snapshot_locked": snapshot_locked,
         "snapshot_count": len(snapshot_list),
+        "smeech_recognized_source": (smeech_live or {}).get("recognized_source"),
+        "smeech_recognized_units": list((smeech_live or {}).get("recognized_units") or ()),
+        "smeech_min_add_count": (smeech_live or {}).get("min_add_count"),
+        "smeech_solutions": list((smeech_live or {}).get("solutions") or ()),
         "lv6_plan": lv6_plan,
         "lv8_plan": lv8_plan,
         "lv9_plan": lv9_plan,

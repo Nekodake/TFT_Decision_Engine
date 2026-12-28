@@ -2435,39 +2435,190 @@ class QtAdviceOverlay(QWidget):
                     pbl.addLayout(snap_row)
                 cl.addWidget(pbanner)
 
-            if sona_plan and sona_plan.get("active_phase") != "lv10" and sona_plan.get("phase_roster"):
-                roster = sona_plan["phase_roster"]
-            else:
-                roster = payload.get("roster") or []
-            has_board = bool(payload.get("has_board_evidence"))
-            in_combat = bool(payload.get("in_combat"))
-            if roster:
-                grid = QGridLayout()
-                grid.setHorizontalSpacing(5)
-                grid.setVerticalSpacing(5)
-                for idx, unit in enumerate(roster[:10]):
-                    r, c = divmod(idx, 5)
-                    in_shop = bool(unit.get("in_shop"))
-                    owned = bool(unit.get("owned"))
-                    # Only dim unowned roster portraits during preparation phase, never during combat.
-                    dim = has_board and (not in_combat) and not owned and not in_shop
-                    uid_cur = unit.get("id")
-                    is_three = bool(unit.get("is_three_star"))
-                    click_cb = (
-                        (lambda u=uid_cur, t=is_three: self.on_toggle_unit_star(u, t))
-                        if (self.on_toggle_unit_star and uid_cur) else None
-                    )
-                    grid.addWidget(
+            smeech_rec_units = list((sona_plan or {}).get("smeech_recognized_units") or ())
+            smeech_sols = list((sona_plan or {}).get("smeech_solutions") or ())
+            use_smeech_two_row = bool(
+                sona_plan
+                and sona_plan.get("active_phase") == "smeech"
+                and not sona_plan.get("smeech_unlocked")
+                and smeech_rec_units
+            )
+            if use_smeech_two_row:
+                # Row 1: Currently recognized / snapshotted board units
+                rec_src = str(sona_plan.get("smeech_recognized_source") or "recap")
+                sm_cnt = int(sona_plan.get("smeech_count") or 0)
+                if rec_src == "snapshot":
+                    r1_title = f"📸 快照棋子（{len(smeech_rec_units)}人 · {sm_cnt}/9 非单人）"
+                elif rec_src == "recap":
+                    r1_title = f"识别到的场上棋子（{len(smeech_rec_units)}人 · {sm_cnt}/9 非单人）"
+                else:
+                    r1_title = f"当前盘面棋子（{len(smeech_rec_units)}人 · {sm_cnt}/9 非单人）"
+                r1_box = QFrame()
+                r1_box.setStyleSheet(
+                    "QFrame { background: rgba(255, 255, 255, 0.04); "
+                    "border: 1px solid rgba(229, 197, 122, 0.24); border-radius: 7px; }"
+                )
+                r1_lay = QVBoxLayout(r1_box)
+                r1_lay.setContentsMargins(6, 4, 6, 5)
+                r1_lay.setSpacing(3)
+                r1_lbl = QLabel(r1_title)
+                r1_lbl.setStyleSheet(
+                    f"color: {FG_SOFT_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                )
+                r1_lay.addWidget(r1_lbl)
+                r1_grid = QGridLayout()
+                r1_grid.setHorizontalSpacing(4)
+                r1_grid.setVerticalSpacing(3)
+                r1_cols = 5 if len(smeech_rec_units) <= 5 else 5
+                for idx, unit in enumerate(smeech_rec_units[:10]):
+                    rr, cc = divmod(idx, r1_cols)
+                    r1_grid.addWidget(
                         ChampionPortrait(
-                            unit, self.icon_cache, size=self._portrait_px(40),
-                            is_star=is_three,
+                            unit, self.icon_cache, size=self._portrait_px(32),
                             stars=int(unit.get("stars") or 0),
-                            owned=owned, in_shop=in_shop, dim=dim, show_name=True,
-                            on_click=click_cb,
+                            owned=True, in_shop=bool(unit.get("in_shop")), dim=False, show_name=True,
                         ),
-                        r, c, Qt.AlignmentFlag.AlignCenter,
+                        rr, cc, Qt.AlignmentFlag.AlignCenter,
                     )
-                cl.addLayout(grid)
+                r1_lay.addLayout(r1_grid)
+                cl.addWidget(r1_box)
+
+                # Row 2: Non-unique Smeech completion combos (only min_add and min_add + 1)
+                r2_box = QFrame()
+                r2_box.setStyleSheet(
+                    "QFrame { background: rgba(72, 199, 142, 0.07); "
+                    "border: 1px solid rgba(72, 199, 142, 0.34); border-radius: 7px; }"
+                )
+                r2_lay = QVBoxLayout(r2_box)
+                r2_lay.setContentsMargins(6, 4, 6, 5)
+                r2_lay.setSpacing(4)
+                min_add = sona_plan.get("smeech_min_add_count")
+                if sm_cnt >= 9:
+                    r2_title = "✓ 已凑齐 9/9 非单人羁绊，9级上场/备战即可直接解锁史密奇！"
+                    r2_lbl = QLabel(r2_title)
+                    r2_lbl.setWordWrap(True)
+                    r2_lbl.setStyleSheet(
+                        f"color: {SUCCESS_HEX}; font-size: 10.5px; font-weight: 700; border: none; background: transparent;"
+                    )
+                    r2_lay.addWidget(r2_lbl)
+                elif smeech_sols:
+                    tier_hint = (
+                        f"最少 {min_add} 张 · 仅列 {min_add}~{min_add + 1} 张组合"
+                        if isinstance(min_add, int) and min_add >= 1
+                        else "可补齐组合"
+                    )
+                    r2_lbl = QLabel(f"可补齐羁绊组合（{tier_hint}）")
+                    r2_lbl.setStyleSheet(
+                        f"color: {SUCCESS_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                    )
+                    r2_lay.addWidget(r2_lbl)
+                    for sol in smeech_sols[:5]:
+                        sol_row = QFrame()
+                        has_shop = int(sol.get("shop_hits") or 0) > 0
+                        is_min = bool(sol.get("is_min"))
+                        sol_bg = "rgba(72, 199, 142, 0.16)" if has_shop else "rgba(255, 255, 255, 0.04)"
+                        sol_bd = "rgba(72, 199, 142, 0.58)" if has_shop else (
+                            "rgba(229, 197, 122, 0.36)" if is_min else "rgba(255, 255, 255, 0.12)"
+                        )
+                        sol_row.setStyleSheet(
+                            f"QFrame {{ background: {sol_bg}; border: 1px solid {sol_bd}; border-radius: 6px; }}"
+                        )
+                        new_t_txt = "、".join(sol.get("new_traits") or ())
+                        sol_row.setToolTip(
+                            f"补亮羁绊：{new_t_txt or '9/9 非单人'} · 费用约 {sol.get('gold_cost', 0)} 金"
+                        )
+                        srl = QHBoxLayout(sol_row)
+                        srl.setContentsMargins(5, 3, 5, 3)
+                        srl.setSpacing(4)
+                        cnt_n = int(sol.get("add_count") or len(sol.get("add_units") or ()))
+                        badge_txt = f"最少{cnt_n}张" if is_min else f"+1·{cnt_n}张"
+                        badge_fg = GOLD_BRIGHT_HEX if is_min else "#9ED4FF"
+                        badge_bg = "rgba(229, 197, 122, 0.18)" if is_min else "rgba(92, 200, 255, 0.15)"
+                        blbl = QLabel(badge_txt)
+                        blbl.setStyleSheet(
+                            f"color: {badge_fg}; background: {badge_bg}; border: none; "
+                            "border-radius: 4px; padding: 1px 4px; font-size: 9.5px; font-weight: 700;"
+                        )
+                        srl.addWidget(blbl)
+                        drops = list(sol.get("drop_units") or ())
+                        if drops:
+                            drop_txt = "下" + "/".join(d.get("name", "") for d in drops) + "→"
+                            dlbl = QLabel(drop_txt)
+                            dlbl.setStyleSheet(
+                                "color: #FF9C9C; font-size: 9.5px; font-weight: 600; border: none; background: transparent;"
+                            )
+                            srl.addWidget(dlbl)
+                        adds = list(sol.get("add_units") or ())
+                        for a_idx, au in enumerate(adds):
+                            if a_idx > 0:
+                                pl_lbl = QLabel("+")
+                                pl_lbl.setStyleSheet(
+                                    f"color: {MUTED_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                                )
+                                srl.addWidget(pl_lbl)
+                            srl.addWidget(
+                                ChampionPortrait(
+                                    au, self.icon_cache, size=self._portrait_px(22),
+                                    owned=False, in_shop=bool(au.get("in_shop")), dim=False, show_name=False,
+                                )
+                            )
+                            un_lbl = QLabel(au.get("name") or "")
+                            un_fg = SUCCESS_HEX if au.get("in_shop") else FG_HEX
+                            un_lbl.setStyleSheet(
+                                f"color: {un_fg}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                            )
+                            srl.addWidget(un_lbl)
+                        srl.addStretch(1)
+                        nt_short = "/".join((sol.get("new_traits") or ())[:2])
+                        if nt_short:
+                            nt_lbl = QLabel("+" + nt_short)
+                            nt_lbl.setStyleSheet(
+                                f"color: {MUTED_HEX}; font-size: 9.5px; border: none; background: transparent;"
+                            )
+                            srl.addWidget(nt_lbl)
+                        r2_lay.addWidget(sol_row)
+                else:
+                    no_lbl = QLabel("当前人口下暂无免换大阵解法 · 点上方「✎ 改棋子」微调盘面或先拉9级")
+                    no_lbl.setWordWrap(True)
+                    no_lbl.setStyleSheet(
+                        f"color: {MUTED_HEX}; font-size: 10px; border: none; background: transparent;"
+                    )
+                    r2_lay.addWidget(no_lbl)
+                cl.addWidget(r2_box)
+            else:
+                if sona_plan and sona_plan.get("active_phase") != "lv10" and sona_plan.get("phase_roster"):
+                    roster = sona_plan["phase_roster"]
+                else:
+                    roster = payload.get("roster") or []
+                has_board = bool(payload.get("has_board_evidence"))
+                in_combat = bool(payload.get("in_combat"))
+                if roster:
+                    grid = QGridLayout()
+                    grid.setHorizontalSpacing(5)
+                    grid.setVerticalSpacing(5)
+                    for idx, unit in enumerate(roster[:10]):
+                        r, c = divmod(idx, 5)
+                        in_shop = bool(unit.get("in_shop"))
+                        owned = bool(unit.get("owned"))
+                        # Only dim unowned roster portraits during preparation phase, never during combat.
+                        dim = has_board and (not in_combat) and not owned and not in_shop
+                        uid_cur = unit.get("id")
+                        is_three = bool(unit.get("is_three_star"))
+                        click_cb = (
+                            (lambda u=uid_cur, t=is_three: self.on_toggle_unit_star(u, t))
+                            if (self.on_toggle_unit_star and uid_cur) else None
+                        )
+                        grid.addWidget(
+                            ChampionPortrait(
+                                unit, self.icon_cache, size=self._portrait_px(40),
+                                is_star=is_three,
+                                stars=int(unit.get("stars") or 0),
+                                owned=owned, in_shop=in_shop, dim=dim, show_name=True,
+                                on_click=click_cb,
+                            ),
+                            r, c, Qt.AlignmentFlag.AlignCenter,
+                        )
+                    cl.addLayout(grid)
 
             if payload.get("roster_progress_line"):
                 pr = QLabel(payload["roster_progress_line"])

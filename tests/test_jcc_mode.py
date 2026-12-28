@@ -1279,6 +1279,96 @@ class TestJccMode(unittest.TestCase):
             dlg_tft.close()
             dlg_tft.deleteLater()
 
+    def test_smeech_two_row_overlay_recognized_units_and_min_or_plus_one_combos(self):
+        from PySide6.QtWidgets import QApplication, QLabel
+        from tft_assistant.jcc_data import apply_jcc_snapshot
+        from tft_assistant.overlay_model import build_overlay_payload
+        from tft_assistant.qt_ui.overlay import QtAdviceOverlay
+        from tft_assistant.s19_mechanics import solve_smeech_unlock
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+        # Real 7-unit Lv8 board (6/9 non-unique traits) where some 1-unit and 2-unit solutions both exist at Lv9!
+        board_7 = [
+            "DA_Mel19", "DA_Yone19", "DA_Swain19", "DA_Bard19",
+            "DA_Jax19", "DA_Viego19", "DA_Annie19",
+        ]
+        # 1) Solver with include_plus_one=True returns multiple non-unique solutions strictly in [min_add, min_add + 1]
+        res = solve_smeech_unlock(
+            board_7,
+            level=9,
+            max_solutions=6,
+            include_plus_one=True,
+            shop_units={"DA_Galio19"},
+        )
+        self.assertEqual(res["status"], "solved")
+        sols = res["solutions"]
+        min_add = res["min_add_count"]
+        self.assertIsInstance(min_add, int)
+        self.assertGreaterEqual(len(sols), 2)
+        for s in sols:
+            self.assertGreaterEqual(s["add_count"], min_add)
+            self.assertLessEqual(s["add_count"], min_add + 1)
+        # No +1 solution may be a trivial superset of a min_add solution with the same drops
+        min_sets = [(frozenset(s["drop_units"]), frozenset(s["add_units"])) for s in sols if s["add_count"] == min_add]
+        for s in sols:
+            if s["add_count"] == min_add + 1:
+                sd, sa = frozenset(s["drop_units"]), frozenset(s["add_units"])
+                self.assertFalse(any(md <= sd and ma < sa for md, ma in min_sets))
+
+        # Also test exact 8-unit 7/9 Lv9 board (needs 1 card Galio -> min_add=1, plus-1=2 non-unique alternatives)
+        board_8_7of9 = board_7 + ["DA_Vi19"]
+        res8 = solve_smeech_unlock(
+            board_8_7of9,
+            level=9,
+            max_solutions=6,
+            include_plus_one=True,
+            shop_units={"DA_Galio19"},
+        )
+        self.assertEqual(res8["status"], "solved")
+        self.assertEqual(res8["min_add_count"], 1)
+        self.assertGreaterEqual(len(res8["solutions"]), 2)
+        self.assertEqual(res8["solutions"][0]["add_units"], ["DA_Galio19"])
+        self.assertTrue(any(s["add_count"] == 2 for s in res8["solutions"]))
+        for s in res8["solutions"]:
+            self.assertIn(s["add_count"], (1, 2))
+
+        # 2) Overlay payload + offscreen QtOverlay render Row 1 (recognized units) and Row 2 (non-unique combos)
+        scan = {
+            "stage": "4-7",
+            "level": 9,
+            "gold": 30,
+            "traits": [
+                {"id": "DA_RnB19", "name": "R&B", "count": 1, "active": True},
+                {"id": "DA_Arcanist19", "name": "法师", "count": 3, "active": True},
+                {"id": "DA_EDM19", "name": "电子舞曲", "count": 2, "active": True},
+                {"id": "DA_Juggernaut19", "name": "主宰", "count": 2, "active": True},
+                {"id": "DA_Mosher19", "name": "舞者", "count": 2, "active": True},
+                {"id": "DA_Swiftstriker19", "name": "迅击鼓手", "count": 2, "active": True},
+                {"id": "DA_Heartsteel19", "name": "心之钢", "count": 1, "active": True},
+            ],
+            "recap_units": [{"id": u, "stars": 1, "stars_known": False} for u in board_8_7of9],
+            "shop_units": ["DA_Galio19", "DA_Braum19", "DA_Garen19", "DA_Lulu19", "DA_Rell19"],
+        }
+        pl = build_overlay_payload(scan, jcc_cat, source="metatft", target_comp="jcc_150", sona_phase_override="smeech")
+        sp = pl["sona_plan"]
+        self.assertEqual(sp["smeech_recognized_source"], "recap")
+        self.assertEqual([u["id"] for u in sp["smeech_recognized_units"]], board_8_7of9)
+        self.assertEqual(sp["smeech_min_add_count"], 1)
+        self.assertGreaterEqual(len(sp["smeech_solutions"]), 2)
+        for s in sp["smeech_solutions"]:
+            self.assertIn(s["add_count"], (1, 2))
+
+        app = QApplication.instance() or QApplication([])
+        ov = QtAdviceOverlay(lambda: None)
+        try:
+            ov.update_structured(pl, True, catalog=jcc_cat)
+            app.processEvents()
+            texts = [lbl.text() for lbl in ov.findChildren(QLabel)]
+            self.assertTrue(any("识别到的场上棋子（8人" in t for t in texts), texts)
+            self.assertTrue(any("可补齐羁绊组合（最少 1 张 · 仅列 1~2 张组合）" in t for t in texts), texts)
+        finally:
+            ov.close_overlay()
+
 
 if __name__ == "__main__":
     unittest.main()
