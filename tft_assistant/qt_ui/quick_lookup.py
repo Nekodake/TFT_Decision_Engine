@@ -1371,6 +1371,19 @@ class QtQuickLookupOverlay(QWidget):
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         esc.activated.connect(self.hide)
         apply_dark_titlebar(self)
+        self.apply_client_theme(
+            (getattr(catalog, "pack", None) or {}).get("client_mode", "tft")
+        )
+
+    def apply_client_theme(self, mode: str):
+        if str(mode or "").strip().lower() == "jcc":
+            self.setStyleSheet(
+                "QWidget#QuickLookupOverlay { "
+                "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                "stop:0 #112338, stop:0.30 #0C1726, stop:1 #090E16); }"
+            )
+        else:
+            self.setStyleSheet(f"QWidget#QuickLookupOverlay {{ background-color: {BG_HEX}; }}")
 
     def closeEvent(self, event):
         event.ignore()
@@ -1397,6 +1410,9 @@ class QtQuickLookupOverlay(QWidget):
 
     def replace_catalog(self, catalog):
         self.panel.replace_catalog(catalog)
+        self.apply_client_theme(
+            (getattr(catalog, "pack", None) or {}).get("client_mode", "tft")
+        )
 
     def apply_board_scan(self, scan):
         self.panel.apply_board_scan(scan)

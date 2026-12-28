@@ -1205,6 +1205,7 @@ class QtAdviceOverlay(QWidget):
 
         self.opacity = self.prefs["opacity"]
         self.collapsed = self.prefs["collapsed"]
+        self.client_mode = "jcc" if str(self.prefs.get("game_client") or "tft").strip().lower() == "jcc" else "tft"
         self.hover_detail_enabled = bool(self.prefs.get("hover_detail_popup", True))
         self.font_scale_mode = str(self.prefs.get("overlay_font_scale") or "normal").strip().lower()
         self._font_scale = _font_scale_factor(self.font_scale_mode)
@@ -1253,6 +1254,7 @@ class QtAdviceOverlay(QWidget):
             radius=0 if self.compat_mode else 14,
             alpha=255 if self.compat_mode else 246,
             border_alpha=180 if self.compat_mode else 145,
+            client_mode=self.client_mode,
         )
         outer.addWidget(self.shell)
 
@@ -1657,6 +1659,19 @@ class QtAdviceOverlay(QWidget):
         self.prefs = save_overlay_prefs(merged)
         if self.detail_pinned and self.detail_popup.visible and self._active_detail:
             self.detail_popup.reposition_for(self, pinned=True)
+
+    def set_client_mode(self, mode: str):
+        norm = "jcc" if str(mode or "").strip().lower() == "jcc" else "tft"
+        self.client_mode = norm
+        self.shell.set_client_theme(norm)
+        if getattr(self, "detail_popup", None) is not None and getattr(self.detail_popup, "shell", None) is not None:
+            self.detail_popup.shell.set_client_theme(norm)
+        if getattr(self, "divider", None) is not None:
+            self.divider.setStyleSheet(
+                "background-color: rgba(116, 192, 252, 0.28);"
+                if norm == "jcc"
+                else "background-color: rgba(229, 197, 122, 0.20);"
+            )
 
     def set_opacity(self, opacity):
         self.opacity = round(min(1.0, max(0.65, float(opacity))), 2)

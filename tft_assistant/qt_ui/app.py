@@ -350,6 +350,7 @@ class QtApp(QMainWindow):
                 pass
 
         self._build_ui()
+        self._apply_client_theme(self.game_client)
         apply_dark_titlebar(self)
         self.refresh_windows()
 
@@ -372,6 +373,7 @@ class QtApp(QMainWindow):
             self._restore_active_match_state()
 
         self.overlay = self._create_overlay()
+        self.overlay.set_client_mode(self.game_client)
         self.shop_highlight = QtShopHighlightOverlay()
 
         self._drain_timer = QTimer(self)
@@ -409,6 +411,8 @@ class QtApp(QMainWindow):
 
     def _build_ui(self):
         central = QWidget(self)
+        central.setObjectName("MainCentral")
+        self.central_widget = central
         self.setCentralWidget(central)
         main_lay = QVBoxLayout(central)
         main_lay.setContentsMargins(0, 0, 0, 0)
@@ -417,6 +421,7 @@ class QtApp(QMainWindow):
         # Header Bar
         header_frame = QFrame()
         header_frame.setObjectName("MainHeaderBar")
+        self.header_frame = header_frame
         header_frame.setStyleSheet(
             f"QFrame#MainHeaderBar {{ background-color: {SURFACE_HEX}; border-bottom: 1px solid rgba(229, 197, 122, 0.22); }}"
         )
@@ -603,8 +608,10 @@ class QtApp(QMainWindow):
 
         # Footer Bar
         footer_frame = QFrame()
+        footer_frame.setObjectName("MainFooterBar")
+        self.footer_frame = footer_frame
         footer_frame.setStyleSheet(
-            f"QFrame {{ background-color: {SURFACE_HEX}; border-top: 1px solid rgba(229, 197, 122, 0.20); }}"
+            f"QFrame#MainFooterBar {{ background-color: {SURFACE_HEX}; border-top: 1px solid rgba(229, 197, 122, 0.20); }}"
         )
         fl = QHBoxLayout(footer_frame)
         fl.setContentsMargins(16, 7, 16, 7)
@@ -758,6 +765,52 @@ class QtApp(QMainWindow):
             self.set_update_status(self.comp_updater.describe(catalog))
         self._ensure_visual_assets(catalog)
 
+    def _apply_client_theme(self, mode=None):
+        """Apply obsidian-gold theme for TFT PC and dark-black with soft pale-blue tint for JCC."""
+        eff = "jcc" if str(mode or self.game_client or "tft").strip().lower() == "jcc" else "tft"
+        if eff == "jcc":
+            jcc_bg = (
+                "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                "stop:0 #112338, stop:0.30 #0C1726, stop:1 #090E16)"
+            )
+            self.setStyleSheet(
+                f"QMainWindow, QWidget#MainCentral {{ background: {jcc_bg}; }}"
+            )
+            if getattr(self, "header_frame", None) is not None:
+                self.header_frame.setStyleSheet(
+                    "QFrame#MainHeaderBar { "
+                    "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                    "stop:0 #13273E, stop:0.5 #101E30, stop:1 #122235); "
+                    "border-bottom: 1px solid rgba(116, 192, 252, 0.36); }"
+                )
+            if getattr(self, "footer_frame", None) is not None:
+                self.footer_frame.setStyleSheet(
+                    "QFrame#MainFooterBar { "
+                    "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                    "stop:0 #101E30, stop:1 #0D1827); "
+                    "border-top: 1px solid rgba(116, 192, 252, 0.28); }"
+                )
+        else:
+            self.setStyleSheet(
+                f"QMainWindow, QWidget#MainCentral {{ background-color: {BG_HEX}; }}"
+            )
+            if getattr(self, "header_frame", None) is not None:
+                self.header_frame.setStyleSheet(
+                    f"QFrame#MainHeaderBar {{ background-color: {SURFACE_HEX}; "
+                    "border-bottom: 1px solid rgba(229, 197, 122, 0.22); }"
+                )
+            if getattr(self, "footer_frame", None) is not None:
+                self.footer_frame.setStyleSheet(
+                    f"QFrame#MainFooterBar {{ background-color: {SURFACE_HEX}; "
+                    "border-top: 1px solid rgba(229, 197, 122, 0.20); }"
+                )
+        if getattr(self, "overlay", None) is not None:
+            self.overlay.set_client_mode(eff)
+        if getattr(self, "quick_lookup_overlay", None) is not None:
+            self.quick_lookup_overlay.apply_client_theme(eff)
+        if getattr(self, "s19_tools_dialog", None) is not None:
+            self.s19_tools_dialog._apply_client_theme()
+
     def set_game_client(self, mode):
         mode = "jcc" if str(mode or "").strip().lower() == "jcc" else "tft"
         self.game_client = mode
@@ -765,6 +818,7 @@ class QtApp(QMainWindow):
             self.client_switch.set_value(mode, emit=False)
         self.overlay_prefs["game_client"] = mode
         self._persist_overlay_flags()
+        self._apply_client_theme(mode)
         base = self._tft_catalog or self.catalog
         if not base:
             return
@@ -4198,6 +4252,10 @@ class QtApp(QMainWindow):
                 return
 
         self.closed = True
+        try:
+            self._persist_overlay_flags()
+        except Exception:
+            pass
         self._drain_timer.stop()
         self._auto_timer.stop()
         self._shop_timer.stop()

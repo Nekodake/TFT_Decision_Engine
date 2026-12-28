@@ -100,36 +100,60 @@ class TestJccMode(unittest.TestCase):
 
     def test_qt_main_window_switches_between_tft_and_jcc_cleanly(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
         from PySide6.QtWidgets import QApplication
+        from tft_assistant import overlay_model
         from tft_assistant.qt_ui.app import QtApp
 
         app = QApplication.instance() or QApplication([])
-        win = QtApp(start_hotkeys=False)
-        try:
-            orig_mode = win.game_client
-            win.set_game_client("jcc")
-            app.processEvents()
-            self.assertEqual(win.game_client, "jcc")
-            self.assertEqual(win.catalog.pack.get("client_mode"), "jcc")
-            self.assertEqual(win.client_switch.value(), "jcc")
-            self.assertEqual(win.quick_lookup.source_switch._buttons["metatft"].text(), "dataj 大数据")
-            self.assertEqual(win.quick_lookup.source_switch._buttons["academy"].text(), "DataTFT 攻略榜")
-            self.assertTrue(win.quick_lookup.source_switch._buttons["academy"].isEnabled())
+        with tempfile.TemporaryDirectory() as td:
+            tmp_prefs = Path(td) / "overlay.json"
+            with mock.patch.object(overlay_model, "OVERLAY_PREFS_PATH", tmp_prefs):
+                win = QtApp(start_hotkeys=False)
+                try:
+                    win.set_game_client("jcc")
+                    app.processEvents()
+                    self.assertEqual(win.game_client, "jcc")
+                    self.assertEqual(win.catalog.pack.get("client_mode"), "jcc")
+                    self.assertEqual(win.client_switch.value(), "jcc")
+                    self.assertEqual(win.quick_lookup.source_switch._buttons["metatft"].text(), "dataj 大数据")
+                    self.assertEqual(win.quick_lookup.source_switch._buttons["academy"].text(), "DataTFT 攻略榜")
+                    self.assertTrue(win.quick_lookup.source_switch._buttons["academy"].isEnabled())
+                    # JCC dark-blue ambient theme applied to main window, header, footer, overlay & F7 popup
+                    self.assertIn("#112338", win.styleSheet())
+                    self.assertIn("116, 192, 252", win.header_frame.styleSheet())
+                    self.assertEqual(win.overlay.shell._client_mode, "jcc")
+                    self.assertIn("#112338", win.quick_lookup_overlay.styleSheet())
 
-            win.set_game_client("tft")
-            app.processEvents()
-            self.assertEqual(win.game_client, "tft")
-            self.assertNotEqual(win.catalog.pack.get("client_mode"), "jcc")
-            self.assertEqual(win.client_switch.value(), "tft")
-            self.assertEqual(win.quick_lookup.source_switch._buttons["metatft"].text(), "MetaTFT 胜率榜")
-            self.assertEqual(win.quick_lookup.source_switch._buttons["academy"].text(), "TFT Academy 专家榜")
+                    win.set_game_client("tft")
+                    app.processEvents()
+                    self.assertEqual(win.game_client, "tft")
+                    self.assertNotEqual(win.catalog.pack.get("client_mode"), "jcc")
+                    self.assertEqual(win.client_switch.value(), "tft")
+                    self.assertEqual(win.quick_lookup.source_switch._buttons["metatft"].text(), "MetaTFT 胜率榜")
+                    self.assertEqual(win.quick_lookup.source_switch._buttons["academy"].text(), "TFT Academy 专家榜")
+                    self.assertNotIn("#112338", win.styleSheet())
+                    self.assertEqual(win.overlay.shell._client_mode, "tft")
 
-            # Restore original saved preference
-            win.set_game_client(orig_mode)
-            app.processEvents()
-        finally:
-            win.closed = True
-            win.close()
+                    # Switch back to JCC and close -> verify next startup remembers JCC + dark-blue theme!
+                    win.set_game_client("jcc")
+                    app.processEvents()
+                finally:
+                    win.close()
+
+                win2 = QtApp(start_hotkeys=False)
+                try:
+                    app.processEvents()
+                    self.assertEqual(win2.game_client, "jcc")
+                    self.assertEqual(win2.client_switch.value(), "jcc")
+                    self.assertEqual(win2.catalog.pack.get("client_mode"), "jcc")
+                    self.assertIn("#112338", win2.styleSheet())
+                    self.assertEqual(win2.overlay.shell._client_mode, "jcc")
+                finally:
+                    win2.closed = True
+                    win2.close()
 
     def test_jcc_official_pc_window_detection_and_calibration_isolation(self):
         jcc_win = capture.Window(101, "金铲铲之战", 1920, 1080, "UnityWndClass")

@@ -212,10 +212,7 @@ class QtS19ToolsDialog(QDialog):
         # Top Bar
         header = QFrame()
         header.setObjectName("S19Header")
-        header.setStyleSheet(
-            f"QFrame#S19Header {{ background-color: {SURFACE_HEX}; "
-            "border-bottom: 1px solid rgba(229, 197, 122, 0.24); }"
-        )
+        self.header_frame = header
         hl = QHBoxLayout(header)
         hl.setContentsMargins(18, 10, 18, 10)
         hl.setSpacing(12)
@@ -267,6 +264,7 @@ class QtS19ToolsDialog(QDialog):
         root.addWidget(self.stack, 1)
 
         apply_dark_titlebar(self)
+        self._apply_client_theme()
 
         # Initialize with live board if available, else top MetaTFT Smeech comp
         self._init_smeech_default()
@@ -282,11 +280,34 @@ class QtS19ToolsDialog(QDialog):
     def _stats_provider_label(self) -> str:
         return "金铲铲大数据 (dataj.cc)" if self._is_jcc_mode() else "MetaTFT"
 
+    def _apply_client_theme(self):
+        if self._is_jcc_mode():
+            self.setStyleSheet(
+                "QDialog#S19ToolsDialog { "
+                "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                "stop:0 #112236, stop:0.32 #0C1624, stop:1 #090E16); }"
+            )
+            if getattr(self, "header_frame", None) is not None:
+                self.header_frame.setStyleSheet(
+                    "QFrame#S19Header { "
+                    "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                    "stop:0 #13253B, stop:0.5 #101D2E, stop:1 #122133); "
+                    "border-bottom: 1px solid rgba(116, 192, 252, 0.34); }"
+                )
+        else:
+            self.setStyleSheet(f"QDialog#S19ToolsDialog {{ background-color: {BG_HEX}; }}")
+            if getattr(self, "header_frame", None) is not None:
+                self.header_frame.setStyleSheet(
+                    f"QFrame#S19Header {{ background-color: {SURFACE_HEX}; "
+                    "border-bottom: 1px solid rgba(229, 197, 122, 0.24); }"
+                )
+
     def replace_catalog(self, catalog):
         """Hot-swap TFT <-> JCC catalog and clear all cached stats tables immediately."""
         self.catalog = catalog
         self.pack = getattr(catalog, "pack", None) if catalog else None
         self.icon_cache.sync(catalog)
+        self._apply_client_theme()
         self._smeech_presets = build_smeech_meta_presets(self.pack, self.mechanics)
         self._artifact_stats_cache = None
         self._radiant_stats_cache = None
