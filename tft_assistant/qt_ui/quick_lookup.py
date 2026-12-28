@@ -575,8 +575,16 @@ class QtQuickLookupPanel(QWidget):
         )
         use_board_rank = bool(self.direction_result and self.sort_by_board)
         if self.library and use_board_rank:
+            # Custom pool strictly scopes the top banner & live overlay recommendations,
+            # while the quick-lookup browse list ("吃鸡优先前15" / "全部") keeps full Top-15 coverage.
+            browse_result = (
+                recommend_directions(self.board_scan, self.catalog, source=self.source(),
+                                     goal=self.goal(), limit=5, owned_augments=owned_augs,
+                                     excluded_comps=excluded, allowed_comps=None)
+                if allowed else self.direction_result
+            )
             pool = self.library.entries(self.goal(), query, show_all, self.owned_components or None, limit=None)
-            by_id = self.direction_result["by_id"]
+            by_id = browse_result["by_id"]
             if show_all or query.strip():
                 g = self.goal()
                 def _row_tie(row_id):
@@ -596,7 +604,7 @@ class QtQuickLookupPanel(QWidget):
                     ),
                 )
             else:
-                dedup_order = {cid: idx for idx, cid in enumerate(self.direction_result.get("deduped_ids") or [])}
+                dedup_order = {cid: idx for idx, cid in enumerate(browse_result.get("deduped_ids") or [])}
                 ordered = sorted([r for r in pool if r["id"] in dedup_order], key=lambda r: dedup_order[r["id"]])[:15]
             self.visible_entries = [{**row, "board_match": by_id.get(row["id"])} for row in ordered]
         else:

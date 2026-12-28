@@ -1178,6 +1178,107 @@ class TestJccMode(unittest.TestCase):
         self.assertEqual(snap_src, "recap")
         self.assertEqual(snap_units, recap_board)
 
+    def test_jcc_top15_full_count_and_per_client_comp_pool_isolation(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.board_directions import recommend_directions
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.jcc_data import apply_jcc_snapshot
+        from tft_assistant.overlay_model import active_pool_ids, load_comp_pool, save_comp_pool
+        from tft_assistant.qt_ui.dialogs import QtCompPoolDialog
+        from tft_assistant.qt_ui.quick_lookup import QtQuickLookupPanel
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+
+        # 1) JCC Win-Rate Top 15 has a full 15 comps BOTH without board scan and WITH board scan (even with custom pool enabled)!
+        lib_jcc = CompLibrary(jcc_cat, "metatft")
+        win_top15 = lib_jcc.entries("win")
+        self.assertEqual(len(win_top15), 15)
+        self.assertIn("jcc_141", {e["id"] for e in win_top15})
+
+        dummy_scan = {"stage": "2-1", "level": 4, "traits": [], "items": [], "shop_units": [], "recap_units": []}
+        rec_jcc = recommend_directions(dummy_scan, jcc_cat, source="metatft", goal="win", limit=5)
+        self.assertGreaterEqual(len(rec_jcc["deduped_ids"]), 15)
+
+        # Hand-picked custom pool including a low-sample JCC comp must never be silently dropped by recommend_directions
+        allowed_jcc = ["jcc_150", "jcc_141", "jcc_154"]
+        rec_allowed = recommend_directions(dummy_scan, jcc_cat, source="metatft", goal="win", limit=5, allowed_comps=allowed_jcc)
+        self.assertIn("jcc_141", rec_allowed["by_id"])
+        self.assertIn("jcc_154", rec_allowed["by_id"])
+
+        # QtQuickLookupPanel keeps full 15 comps in "吃鸡优先前15" browse list even when board scan + custom pool are active
+        app = QApplication.instance() or QApplication([])
+        panel = QtQuickLookupPanel(
+            jcc_cat,
+            get_allowed_comps=lambda _src: list(allowed_jcc),
+            get_comp_pool=lambda: {"enabled": True, "season": jcc_cat.season, "client_mode": "jcc",
+                                   "metatft": list(allowed_jcc), "academy": [], "custom": []},
+            initial_goal="win",
+        )
+        try:
+            panel.apply_board_scan(dummy_scan)
+            self.assertEqual(len(panel.visible_entries), 15)
+            # Top banner recommendation stays strictly scoped to custom pool
+            self.assertTrue(panel.direction_result["candidates"])
+            self.assertTrue(all(c["id"] in set(allowed_jcc) for c in panel.direction_result["candidates"]))
+        finally:
+            panel.close()
+            panel.deleteLater()
+
+        # 2) Legacy mixed comp_pool.json auto-migrates cleanly into isolated TFT and JCC buckets
+        tft_ids = [str(c["id"]) for c in self.base_catalog.pack.get("comps", [])[:4]]
+        jcc_ids = ["jcc_150", "jcc_161", "jcc_141"]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pool_file = Path(tmpdir) / "comp_pool.json"
+            legacy = {
+                "enabled": True,
+                "season": self.base_catalog.season,
+                "metatft": tft_ids + jcc_ids,
+                "academy": [],
+                "custom": [],
+            }
+            pool_file.write_text(json.dumps(legacy), encoding="utf-8")
+
+            tft_pool = load_comp_pool(path=pool_file, season=self.base_catalog.season, client_mode="tft")
+            jcc_pool = load_comp_pool(path=pool_file, season=self.base_catalog.season, client_mode="jcc")
+            self.assertEqual(tft_pool["metatft"], tft_ids)
+            self.assertEqual(jcc_pool["metatft"], jcc_ids)
+            self.assertEqual(len(active_pool_ids(tft_pool, "metatft", self.base_catalog)), len(tft_ids))
+            self.assertEqual(len(active_pool_ids(jcc_pool, "metatft", jcc_cat)), len(jcc_ids))
+
+            # Updating JCC pool must preserve TFT pool untouched, and vice versa
+            save_comp_pool(
+                {"enabled": True, "season": jcc_cat.season, "client_mode": "jcc",
+                 "metatft": ["jcc_150"], "academy": [], "custom": []},
+                path=pool_file,
+            )
+            self.assertEqual(
+                load_comp_pool(path=pool_file, season=self.base_catalog.season, client_mode="tft")["metatft"],
+                tft_ids,
+            )
+            self.assertEqual(
+                load_comp_pool(path=pool_file, season=jcc_cat.season, client_mode="jcc")["metatft"],
+                ["jcc_150"],
+            )
+
+        # 3) QtCompPoolDialog renders client-specific titles & isolated counts (never combining TFT + JCC)
+        dlg_jcc = QtCompPoolDialog(jcc_cat, jcc_pool, initial_source="metatft")
+        dlg_tft = QtCompPoolDialog(self.base_catalog, tft_pool, initial_source="metatft")
+        try:
+            self.assertIn("金铲铲", dlg_jcc.windowTitle())
+            self.assertIn(f"dataj 大数据 {len(jcc_ids)} 套", dlg_jcc.summary_label.text())
+            self.assertEqual(dlg_jcc.result_pool()["client_mode"], "jcc")
+            self.assertIn("云顶", dlg_tft.windowTitle())
+            self.assertIn(f"MetaTFT {len(tft_ids)} 套", dlg_tft.summary_label.text())
+            self.assertEqual(dlg_tft.result_pool()["client_mode"], "tft")
+        finally:
+            dlg_jcc.close()
+            dlg_jcc.deleteLater()
+            dlg_tft.close()
+            dlg_tft.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

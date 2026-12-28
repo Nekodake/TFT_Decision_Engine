@@ -202,41 +202,140 @@ COMP_POOL_PATH = DATA / "config/comp_pool.json"
 DEFAULT_COMP_POOL = {
     "enabled": False,
     "season": None,
+    "client_mode": "tft",
     "metatft": [],
     "academy": [],
     "custom": [],
 }
 
 
-def load_comp_pool(path=COMP_POOL_PATH, *, season=None):
-    """Load user's custom recommendation pool (persisted per season across matches)."""
-    pool = {"enabled": False, "season": season, "metatft": [], "academy": [], "custom": []}
+def _norm_client_mode(client_mode) -> str:
+    return "jcc" if str(client_mode or "").strip().lower() == "jcc" else "tft"
+
+
+def _is_jcc_comp_id(cid) -> bool:
+    return str(cid or "").strip().lower().startswith("jcc_")
+
+
+def _clean_id_list(values) -> list[str]:
+    if not isinstance(values, (list, tuple, set)):
+        return []
+    return list(dict.fromkeys(str(x) for x in values if x))
+
+
+def _extract_client_buckets(saved: dict) -> dict[str, dict]:
+    """Read per-client (`tft` / `jcc`) pool buckets, auto-migrating legacy flat comp_pool.json."""
+    if isinstance(saved.get("tft"), dict) or isinstance(saved.get("jcc"), dict):
+        out = {}
+        for mode in ("tft", "jcc"):
+            sub = saved.get(mode) if isinstance(saved.get(mode), dict) else {}
+            mt = [cid for cid in _clean_id_list(sub.get("metatft")) if (_is_jcc_comp_id(cid) if mode == "jcc" else not _is_jcc_comp_id(cid))]
+            ac = [cid for cid in _clean_id_list(sub.get("academy")) if (_is_jcc_comp_id(cid) if mode == "jcc" else not _is_jcc_comp_id(cid))]
+            cu = _clean_id_list(sub.get("custom"))
+            out[mode] = {
+                "enabled": bool(sub.get("enabled", False)),
+                "metatft": mt,
+                "academy": ac,
+                "custom": cu,
+            }
+        return out
+
+    # Legacy flat format: split TFT vs JCC IDs cleanly so neither client loses selections.
+    flat_enabled = bool(saved.get("enabled", False))
+    flat_mt = _clean_id_list(saved.get("metatft"))
+    flat_ac = _clean_id_list(saved.get("academy"))
+    flat_cu = _clean_id_list(saved.get("custom"))
+    tft_mt = [cid for cid in flat_mt if not _is_jcc_comp_id(cid)]
+    jcc_mt = [cid for cid in flat_mt if _is_jcc_comp_id(cid)]
+    tft_ac = [cid for cid in flat_ac if not _is_jcc_comp_id(cid)]
+    jcc_ac = [cid for cid in flat_ac if _is_jcc_comp_id(cid)]
+    has_any_jcc = bool(jcc_mt or jcc_ac)
+    has_any_tft = bool(tft_mt or tft_ac or flat_cu)
+    return {
+        "tft": {
+            "enabled": flat_enabled if (has_any_tft or not has_any_jcc) else False,
+            "metatft": tft_mt,
+            "academy": tft_ac,
+            "custom": list(flat_cu),
+        },
+        "jcc": {
+            "enabled": flat_enabled if has_any_jcc else False,
+            "metatft": jcc_mt,
+            "academy": jcc_ac,
+            "custom": list(flat_cu),
+        },
+    }
+
+
+def load_comp_pool(path=COMP_POOL_PATH, *, season=None, client_mode="tft"):
+    """Load user's custom recommendation pool for `client_mode` (`tft` or `jcc`), persisted per season."""
+    mode = _norm_client_mode(client_mode)
+    pool = {"enabled": False, "season": season, "client_mode": mode, "metatft": [], "academy": [], "custom": []}
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(saved, dict):
             saved_season = saved.get("season")
             if season is None or saved_season is None or saved_season == season:
-                pool["enabled"] = bool(saved.get("enabled", False))
+                buckets = _extract_client_buckets(saved)
+                cur = buckets[mode]
+                pool["enabled"] = bool(cur.get("enabled", False))
                 pool["season"] = saved_season if saved_season is not None else season
-                for src in ("metatft", "academy", "custom"):
-                    raw = saved.get(src) or []
-                    if isinstance(raw, list):
-                        pool[src] = list(dict.fromkeys(str(x) for x in raw if x))
+                pool["metatft"] = list(cur.get("metatft") or [])
+                pool["academy"] = list(cur.get("academy") or [])
+                pool["custom"] = list(cur.get("custom") or [])
     except (OSError, ValueError, TypeError):
         pass
     return pool
 
 
-def save_comp_pool(pool, path=COMP_POOL_PATH):
+def save_comp_pool(pool, path=COMP_POOL_PATH, *, client_mode=None):
+    """Save `client_mode`'s recommendation pool while preserving the other client's bucket."""
+    src_pool = pool or {}
+    mode = _norm_client_mode(client_mode if client_mode is not None else src_pool.get("client_mode"))
+    season = src_pool.get("season")
+    mt_clean = [
+        cid for cid in _clean_id_list(src_pool.get("metatft"))
+        if (_is_jcc_comp_id(cid) if mode == "jcc" else not _is_jcc_comp_id(cid))
+    ]
+    ac_clean = [
+        cid for cid in _clean_id_list(src_pool.get("academy"))
+        if (_is_jcc_comp_id(cid) if mode == "jcc" else not _is_jcc_comp_id(cid))
+    ]
+    cu_clean = _clean_id_list(src_pool.get("custom"))
     clean = {
-        "enabled": bool((pool or {}).get("enabled", False)),
-        "season": (pool or {}).get("season"),
-        "metatft": list(dict.fromkeys(str(x) for x in ((pool or {}).get("metatft") or []) if x)),
-        "academy": list(dict.fromkeys(str(x) for x in ((pool or {}).get("academy") or []) if x)),
-        "custom": list(dict.fromkeys(str(x) for x in ((pool or {}).get("custom") or []) if x)),
+        "enabled": bool(src_pool.get("enabled", False)),
+        "season": season,
+        "client_mode": mode,
+        "metatft": mt_clean,
+        "academy": ac_clean,
+        "custom": cu_clean,
+    }
+    other = "tft" if mode == "jcc" else "jcc"
+    other_bucket = {"enabled": False, "metatft": [], "academy": [], "custom": []}
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(existing, dict):
+            ex_season = existing.get("season")
+            if season is None or ex_season is None or ex_season == season:
+                other_bucket = _extract_client_buckets(existing)[other]
+    except (OSError, ValueError, TypeError):
+        pass
+    buckets = {
+        mode: {
+            "enabled": clean["enabled"],
+            "metatft": list(clean["metatft"]),
+            "academy": list(clean["academy"]),
+            "custom": list(clean["custom"]),
+        },
+        other: other_bucket,
+    }
+    disk_payload = {
+        "season": season,
+        "tft": buckets["tft"],
+        "jcc": buckets["jcc"],
     }
     try:
-        atomic_json(path, clean)
+        atomic_json(path, disk_payload)
     except OSError:
         pass
     return clean

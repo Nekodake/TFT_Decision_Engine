@@ -1512,10 +1512,16 @@ class QtCompPoolDialog(QDialog):
         self.icon_cache = QtIconCache()
         self.icon_cache.sync(catalog)
 
+        self.is_jcc = bool(catalog and catalog.pack.get("client_mode") == "jcc")
+        self.client_mode = "jcc" if self.is_jcc else "tft"
         self.enabled = bool((pool_state or {}).get("enabled", False))
+        valid_mt = {str(c.get("id")) for c in ((catalog.pack.get("comps") or []) if catalog else []) if c.get("id")}
+        valid_ac = {str(c.get("id")) for c in (((catalog.pack.get("academy") or {}).get("comps") or []) if catalog else []) if c.get("id")}
+        raw_mt = [str(x) for x in ((pool_state or {}).get("metatft") or []) if x]
+        raw_ac = [str(x) for x in ((pool_state or {}).get("academy") or []) if x]
         self.selected = {
-            "metatft": set(str(x) for x in ((pool_state or {}).get("metatft") or []) if x),
-            "academy": set(str(x) for x in ((pool_state or {}).get("academy") or []) if x),
+            "metatft": {cid for cid in raw_mt if (cid in valid_mt if valid_mt else cid.lower().startswith("jcc_") == self.is_jcc)},
+            "academy": {cid for cid in raw_ac if (cid in valid_ac if valid_ac else cid.lower().startswith("jcc_") == self.is_jcc)},
             "custom": set(str(x) for x in ((pool_state or {}).get("custom") or []) if x),
         }
         self.libraries = {}
@@ -1532,7 +1538,9 @@ class QtCompPoolDialog(QDialog):
         self.only_selected = False
         self._row_widgets = {}
 
-        self.setWindowTitle("自定义推荐池 · TDE")
+        client_lbl = "金铲铲" if self.is_jcc else "云顶"
+        other_lbl = "云顶之弈" if self.is_jcc else "金铲铲之战"
+        self.setWindowTitle(f"{client_lbl}自定义推荐池 · TDE")
         self.resize(780, 660)
         self.setMinimumSize(640, 520)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_HEX}; }}")
@@ -1545,7 +1553,7 @@ class QtCompPoolDialog(QDialog):
         # Header + master switch
         top = QHBoxLayout()
         top.setSpacing(10)
-        title = QLabel("自定义推荐池（自由调整盘面推荐范围）")
+        title = QLabel(f"{client_lbl}自定义推荐池（独立于{other_lbl}）")
         title.setFont(qfont(13, True))
         title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         top.addWidget(title)
@@ -1928,7 +1936,10 @@ class QtCompPoolDialog(QDialog):
         cu_cnt = len(self.selected["custom"])
         cur_cnt = len(self.selected[self.current_source])
         total_active = (cur_cnt + cu_cnt) if self.current_source != "custom" else cu_cnt
-        counts_txt = f"MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套 · 我的自建 {cu_cnt} 套"
+        if self.is_jcc:
+            counts_txt = f"dataj 大数据 {mt_cnt} 套 · DataTFT 攻略 {ac_cnt} 套 · 我的自建 {cu_cnt} 套"
+        else:
+            counts_txt = f"MetaTFT {mt_cnt} 套 · 专家榜 {ac_cnt} 套 · 我的自建 {cu_cnt} 套"
         if not self.enabled:
             self.summary_label.setText(f"当前模式：全量推荐池（已暂存 {counts_txt}，开启右上开关即生效）")
             self.summary_label.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11.5px;")
@@ -1943,6 +1954,7 @@ class QtCompPoolDialog(QDialog):
         return {
             "enabled": bool(self.enabled),
             "season": self.catalog.season if self.catalog else None,
+            "client_mode": self.client_mode,
             "metatft": sorted(self.selected["metatft"]),
             "academy": sorted(self.selected["academy"]),
             "custom": sorted(self.selected["custom"]),

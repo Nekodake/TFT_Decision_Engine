@@ -769,6 +769,18 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
                         if u_unit in str(e.get("name") or "") and str(e.get("id")) not in excluded:
                             allowed.add(str(e["id"]))
     lib_by_id = {str(e["id"]): library for e in entries}
+    # Never silently drop a comp that the player explicitly hand-picked into their custom pool
+    # (e.g. a lower-sample or higher-variance comp outside the default qualified cutoff).
+    if allowed:
+        missing_allowed = [cid for cid in allowed if cid in library.comps and cid not in lib_by_id]
+        if missing_allowed:
+            all_by_id = {str(e["id"]): e for e in library.entries(goal, all_comps=True, limit=None)}
+            for cid in missing_allowed:
+                extra_e = all_by_id.get(cid)
+                if extra_e:
+                    entries.append(extra_e)
+                    lib_by_id[cid] = library
+                    strengths.setdefault(cid, 0.35)
     if source != "custom" and any(cid.startswith("custom:") for cid in allowed):
         try:
             custom_lib = CompLibrary(catalog, "custom")

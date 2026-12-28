@@ -209,7 +209,6 @@ class QtApp(QMainWindow):
         self.unlocked_champions = set()
         self.gwen_salvage_encounter = False
         self.excluded_comps = set()
-        self.comp_pool = load_comp_pool()
         self.timeline = MatchTimeline()
 
         prefs = load_overlay_prefs()
@@ -224,6 +223,7 @@ class QtApp(QMainWindow):
         self.overlay_font_scale = str(prefs.get("overlay_font_scale") or "normal").strip().lower()
         self.overlay_scale = float(prefs.get("overlay_scale", 1.0))
         self.game_client = "jcc" if str(prefs.get("game_client") or "tft").strip().lower() == "jcc" else "tft"
+        self.comp_pool = load_comp_pool(client_mode=self.game_client)
         self._tft_catalog = None
         self._jcc_snapshot = None
         self.minimize_to_tray = bool(prefs.get("minimize_to_tray", False))
@@ -732,13 +732,18 @@ class QtApp(QMainWindow):
         # Do not auto-relock a previous match's saved target on fresh startup; keep every new session unlocked.
         self.saved_target = None
         self.state.catalog_snapshot = catalog.snapshot
+        client_mode = "jcc" if catalog.pack.get("client_mode") == "jcc" else "tft"
         debug.record("catalog.loaded", season=catalog.season, patch=catalog.patch, snapshot=catalog.snapshot,
-                     client_mode=catalog.pack.get("client_mode", "tft"))
+                     client_mode=client_mode)
+        self.comp_pool = load_comp_pool(season=catalog.season, client_mode=client_mode)
+        self.last_direction_result = None
+        self.last_direction_sig = None
+        if hasattr(self, "direction_stabilizer"):
+            self.direction_stabilizer.reset()
         self.quick_lookup.replace_catalog(catalog)
         self.quick_lookup_overlay.replace_catalog(catalog)
         if self.s19_tools_dialog is not None:
             self.s19_tools_dialog.replace_catalog(catalog)
-        self.comp_pool = load_comp_pool(season=catalog.season)
         self._refresh_pool_button()
         if catalog.pack.get("client_mode") == "jcc":
             has_guides = bool((catalog.pack.get("academy") or {}).get("comps"))
@@ -1655,27 +1660,64 @@ class QtApp(QMainWindow):
         if hasattr(self, "pool_tip_bar"):
             self.pool_tip_bar.hide()
 
+    def _current_client_mode(self):
+        cat = self.ranking_catalog or self.catalog
+        if cat is not None and isinstance(getattr(cat, "pack", None), dict):
+            if cat.pack.get("client_mode") == "jcc":
+                return "jcc"
+            if cat.pack.get("client_mode") == "tft":
+                return "tft"
+        return "jcc" if str(getattr(self, "game_client", "tft") or "").strip().lower() == "jcc" else "tft"
+
+    def _pool_counts_for_current_client(self):
+        cat = self.ranking_catalog or self.catalog
+        mode = self._current_client_mode()
+        raw_mt = list(self.comp_pool.get("metatft") or ())
+        raw_ac = list(self.comp_pool.get("academy") or ())
+        raw_cu = list(self.comp_pool.get("custom") or ())
+        if cat is not None and isinstance(getattr(cat, "pack", None), dict):
+            valid_mt = {str(c.get("id")) for c in (cat.pack.get("comps") or []) if c.get("id")}
+            valid_ac = {str(c.get("id")) for c in ((cat.pack.get("academy") or {}).get("comps") or []) if c.get("id")}
+            if valid_mt:
+                raw_mt = [cid for cid in raw_mt if str(cid) in valid_mt]
+            if valid_ac:
+                raw_ac = [cid for cid in raw_ac if str(cid) in valid_ac]
+        else:
+            is_jcc = mode == "jcc"
+            raw_mt = [cid for cid in raw_mt if str(cid).lower().startswith("jcc_") == is_jcc]
+            raw_ac = [cid for cid in raw_ac if str(cid).lower().startswith("jcc_") == is_jcc]
+        return len(raw_mt), len(raw_ac), len(raw_cu)
+
     def _refresh_pool_button(self):
         if not hasattr(self, "pool_button"):
             return
+        mode = self._current_client_mode()
+        client_lbl = "金铲铲" if mode == "jcc" else "云顶"
         enabled = bool(self.comp_pool.get("enabled"))
-        mt_cnt = len(self.comp_pool.get("metatft") or ())
-        ac_cnt = len(self.comp_pool.get("academy") or ())
-        cu_cnt = len(self.comp_pool.get("custom") or ())
+        mt_cnt, ac_cnt, cu_cnt = self._pool_counts_for_current_client()
         total = mt_cnt + ac_cnt + cu_cnt
         if enabled and total > 0:
             self.pool_button.setText(f"推荐池({total})")
             self.pool_button.setProperty("variant", "gold")
+            self.pool_button.setToolTip(
+                f"{client_lbl}端自定义推荐池生效中（共 {total} 套，与另一端独立保存）"
+            )
         else:
             self.pool_button.setText("推荐池")
             self.pool_button.setProperty("variant", "")
+            self.pool_button.setToolTip(
+                f"自由调整{client_lbl}端盘面推荐池（与另一端独立保存，只从挑好的常用阵容中推荐）"
+            )
         self.pool_button.style().unpolish(self.pool_button)
         self.pool_button.style().polish(self.pool_button)
         if hasattr(self, "pool_tip_bar"):
             self.pool_tip_bar.setVisible((not enabled) and (not getattr(self, "_pool_tip_dismissed", False)))
 
     def apply_comp_pool(self, pool):
-        self.comp_pool = save_comp_pool(pool)
+        mode = self._current_client_mode()
+        payload = dict(pool or {})
+        payload["client_mode"] = mode
+        self.comp_pool = save_comp_pool(payload)
         self.last_direction_result = None
         self.last_direction_sig = None
         self.direction_stabilizer.reset()
@@ -1684,13 +1726,15 @@ class QtApp(QMainWindow):
         self.quick_lookup_overlay.panel.render_list(keep_selection=True)
         self.update_overlay()
         if self.comp_pool.get("enabled"):
-            mt_n = len(self.comp_pool.get("metatft") or ())
-            ac_n = len(self.comp_pool.get("academy") or ())
-            cu_n = len(self.comp_pool.get("custom") or ())
-            self.set_status(f"自定义推荐池已生效（MetaTFT {mt_n} 套 · 专家榜 {ac_n} 套 · 自建 {cu_n} 套）。")
+            mt_n, ac_n, cu_n = self._pool_counts_for_current_client()
+            if mode == "jcc":
+                self.set_status(f"金铲铲自定义推荐池已生效（dataj 大数据 {mt_n} 套 · DataTFT 攻略 {ac_n} 套 · 自建 {cu_n} 套）。")
+            else:
+                self.set_status(f"云顶自定义推荐池已生效（MetaTFT {mt_n} 套 · 专家榜 {ac_n} 套 · 自建 {cu_n} 套）。")
         else:
-            self.set_status("已切换回全量推荐池（从全部榜单自动推荐）。")
-        debug.record("comp_pool.updated", enabled=self.comp_pool.get("enabled"),
+            client_lbl = "金铲铲" if mode == "jcc" else "云顶"
+            self.set_status(f"已切换回{client_lbl}全量推荐池（从全部榜单自动推荐）。")
+        debug.record("comp_pool.updated", client_mode=mode, enabled=self.comp_pool.get("enabled"),
                      metatft=len(self.comp_pool.get("metatft") or ()),
                      academy=len(self.comp_pool.get("academy") or ()),
                      custom=len(self.comp_pool.get("custom") or ()))
@@ -1764,7 +1808,8 @@ class QtApp(QMainWindow):
             cur_custom = list(self.comp_pool.get("custom") or ())
             if cid in cur_custom:
                 cur_custom = [x for x in cur_custom if x != cid]
-                self.comp_pool = save_comp_pool({**self.comp_pool, "custom": cur_custom})
+                mode = self._current_client_mode()
+                self.comp_pool = save_comp_pool({**self.comp_pool, "client_mode": mode, "custom": cur_custom})
                 self._refresh_pool_button()
             self._refresh_custom_views(switch_to_custom=False)
             self.set_status("已删除该自建阵容。")
@@ -1784,9 +1829,11 @@ class QtApp(QMainWindow):
         catalog = self.ranking_catalog or self.catalog
         comp = find_comp(catalog, cid) if catalog else None
         name = comp["name"] if comp else cid
+        mode = self._current_client_mode()
         updated = {
             "enabled": bool(self.comp_pool.get("enabled")),
             "season": catalog.season if catalog else self.comp_pool.get("season"),
+            "client_mode": mode,
             "metatft": list(self.comp_pool.get("metatft") or ()),
             "academy": list(self.comp_pool.get("academy") or ()),
             "custom": list(self.comp_pool.get("custom") or ()),
