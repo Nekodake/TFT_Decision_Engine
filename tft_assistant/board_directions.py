@@ -245,6 +245,8 @@ class BoardScanStabilizer:
         self._match_recap_stage: str | None = None
         # Match-level persistence for player HP & monotonic level (carried across dimmed/occluded frames)
         self._match_hp: int | None = None
+        self._match_gold: int | None = None
+        self._pending_gold_jump: int | None = None
         self._pending_hp_drop: tuple[int, int] | None = None
         self._match_level: int | None = None
         # Match-level persistence for Gwen Scissors opening encounter
@@ -262,6 +264,8 @@ class BoardScanStabilizer:
         self._match_recap_units.clear()
         self._match_recap_stage = None
         self._match_hp = None
+        self._match_gold = None
+        self._pending_gold_jump = None
         self._pending_hp_drop = None
         self._match_level = None
         self._gwen_salvage_encounter = False
@@ -304,6 +308,21 @@ class BoardScanStabilizer:
                 self._match_level = cur_lv
         elif cur_lv is None and self._match_level is not None:
             out["level"] = self._match_level
+        # Only actual OCR observations can confirm a jump. A missing frame breaks the pair.
+        gold = scan.get("gold")
+        stage = str(out.get("stage") or "")
+        early = stage.startswith("1-") or stage in ("2-1", "2-2", "2-3")
+        if isinstance(gold, int):
+            jump = self._match_gold is not None and gold > self._match_gold + 60
+            confirmed = self._pending_gold_jump is not None and abs(gold - self._pending_gold_jump) <= 15
+            if (jump or (early and gold > 80)) and not confirmed:
+                self._pending_gold_jump = gold
+                out["gold"] = self._match_gold
+            else:
+                self._match_gold = gold
+                self._pending_gold_jump = None
+        else:
+            self._pending_gold_jump = None
         cur_hp = out.get("hp")
         if isinstance(cur_hp, int) and 1 <= cur_hp <= 100:
             if self._match_hp is not None and (self._match_hp - cur_hp) > 25:
@@ -353,6 +372,29 @@ class BoardScanStabilizer:
                     else:
                         slots.sort(reverse=True)
                         self._match_equipped[item_id] = slots[:keep]
+        total_persisted = sum(map(len, self._match_equipped.values()))
+        # A normal icon can be a dimmed Radiant copy. Preserve genuine additional
+        # copies and keep the observed location when correcting the identity.
+        for radiant, slots in self._match_equipped.items():
+            if not radiant.endswith("Radiant"):
+                continue
+            base = base_item_id(radiant)
+            remaining = cur_finished_eq[base] - len(self._match_equipped.get(base, ()))
+            if cur_finished_eq[radiant] or not 0 < remaining <= len(slots):
+                continue
+            for counts, key in ((cur_eq, "equipped_items"), (cur_bench_eq, "bench_equipped_items")):
+                moved = min(remaining, counts[base])
+                if moved:
+                    counts[base] -= moved
+                    counts[radiant] += moved
+                    cur_finished_eq[base] -= moved
+                    cur_finished_eq[radiant] += moved
+                    out[key] = list(counts.elements())
+                    remaining -= moved
+            if not cur_finished_eq[base]:
+                del cur_finished_eq[base]
+
+        observed_equipped = out.get("equipped_items")
         for item_id, cnt in cur_finished_eq.items():
             slots = sorted(self._match_equipped.get(item_id) or [], reverse=True)
             if cnt >= len(slots):
@@ -362,12 +404,15 @@ class BoardScanStabilizer:
                 # Refresh ONLY the live observed copies; leave excess unseen copies aging out.
                 self._match_equipped[item_id] = [ts] * cnt + slots[cnt:]
 
-        # Clean prep-round eviction for Reforger / Salvage Bin / phantom extra copies
+        # A partial board can hide a unit's entire loadout. Require near-complete
+        # coverage unless a replacement mechanic accounts for the missing items.
         cur_stage_prep = str(out.get("stage") or "")
+        can_replace_items = out.get("has_reforger") or out.get("has_salvager") or out.get("gwen_salvage_encounter")
         is_clean_prep = bool(
             cur_stage_prep
             and not out.get("in_combat")
-            and (out.get("prep_confirmed") or cur_finished_eq.total() >= 1)
+            and (can_replace_items or cur_finished_eq.total() >= total_persisted - 1)
+            and (cur_finished_eq.total() >= 1 or (out.get("prep_confirmed") and can_replace_items))
         )
         if is_clean_prep:
             for item_id in list(self._match_equipped.keys()):
@@ -410,7 +455,7 @@ class BoardScanStabilizer:
                 )
                 if prev_eq.total() > cur_eq.total():
                     for item, cnt in prev_eq.items():
-                        if cur_inv_finished.get(item, 0) > 0:
+                        if "Component_" not in item or cur_inv_finished.get(item, 0) > 0:
                             continue
                         if (crafted_new_finished or clean_prep_comp_cleared) and "Component_" in str(item):
                             continue
@@ -605,8 +650,14 @@ class BoardScanStabilizer:
                         by_id[tid] = t
                 out["traits"] = list(by_id.values())
 
-        # Store raw (un-merged) snapshot so expired occlusions naturally age out after window_frames
-        self._frames.append((ts, dict(scan)))
+        # Store only observed, accepted HUD values so gaps expire and rejected readings cannot return.
+        observed = dict(scan)
+        if observed_equipped is not None:
+            observed["equipped_items"] = observed_equipped
+        for key in ("gold", "hp"):
+            if scan.get(key) != out.get(key):
+                observed.pop(key, None)
+        self._frames.append((ts, observed))
         return out
 
 
@@ -1068,6 +1119,43 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
         if is_sona_comp and collab_cnt >= 3:
             sona_collab_bonus = 0.34 if collab_cnt >= 5 else 0.24
             sona_collab_reason = f"★ 已激活 {collab_cnt} 合奏叠灵光一闪 · 直通琴女大成路线"
+        # Guofeng (国风) Xayah commitment boost: hitting 4-cost Xayah early (Stage 2-3) unlocks
+        # Wukong and Guofeng scrolls a full stage ahead; fielding 2★ Xayah or 2+ Guofeng at Stage 4+
+        # is a high-commitment core (since Guofeng caps at 4 units and never triggers vertical_bonus>=5).
+        xayah_guofeng_bonus = 0.0
+        xayah_guofeng_reason = None
+        is_guofeng_comp = ("国风" in entry_trait_set) and ("DA_Xayah19" in roster)
+        if is_guofeng_comp:
+            xayah_on_board = "DA_Xayah19" in board
+            xayah_in_shop = "DA_Xayah19" in shop
+            xayah_stars = int(unit_stars.get("DA_Xayah19") or (1 if xayah_on_board else 0))
+            guofeng_cnt = int(trait_counts.get("国风") or 0)
+            guofeng_partners = sum(
+                1 for uid in ("DA_Wukong19", "DA_Janna19", "DA_LeeSin19") if uid in board
+            )
+            strict_ad_cnt = sum(cnt for iid, cnt in finished.items() if iid in _STRICT_AD_FINISHED)
+            strict_ap_cnt = sum(cnt for iid, cnt in finished.items() if iid in _STRICT_AP_FINISHED)
+            has_as_carry_item = any(
+                finished.get(iid, 0) > 0 for iid in ("DA_GuinsoosRageblade", "DA_RedBuff", "DA_GiantSlayer")
+            )
+            pure_ap_conflict = (strict_ap_cnt >= 2 and strict_ad_cnt == 0 and not has_as_carry_item)
+            if early_transition:
+                if xayah_on_board and not pure_ap_conflict:
+                    xayah_guofeng_bonus = 0.24
+                    xayah_guofeng_reason = "★ 早嫖「霞」上场 · 提前解锁孙悟空直通国风体系"
+                elif xayah_in_shop and not pure_ap_conflict:
+                    xayah_guofeng_bonus = 0.15
+                    xayah_guofeng_reason = "★ 商店提前刷到「霞」· 可拿牌开启国风绘卷路线"
+            else:
+                if (xayah_on_board and (xayah_stars >= 2 or guofeng_partners >= 1)) or guofeng_cnt >= 2:
+                    xayah_guofeng_bonus = 0.22
+                    xayah_guofeng_reason = "★ 国风核心已成型（霞/国风羁绊锁阵信号）"
+                elif xayah_on_board and not pure_ap_conflict:
+                    xayah_guofeng_bonus = 0.12
+                    xayah_guofeng_reason = "★ 已上场核心「霞」· 国风体系候选"
+                elif xayah_in_shop and not pure_ap_conflict:
+                    xayah_guofeng_bonus = 0.09
+                    xayah_guofeng_reason = "商店可见核心「霞」· 备选国风路线"
         # Deep vertical trait commitment bonus: e.g. 7 Ionic Spark on board at Stage 4-6 is a massive
         # board commitment that must outweigh splashing 2-3 cheap 2-piece traits from unrelated 5-cost comps.
         vertical_bonus = 0.0
@@ -1084,6 +1172,7 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
         strong_commit = bool(
             vertical_bonus > 0
             or sona_collab_bonus > 0
+            or xayah_guofeng_bonus >= 0.12
             or emblem_bonus > 0
             or art_bonus >= 0.12
             or reroll_star_bonus > 0
@@ -1119,7 +1208,7 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
             0.0,
             min(
                 1.0,
-                fit + vertical_bonus + sona_collab_bonus + aug_bonus + min(0.22, aug_synergy_pts) + fast_aug_reroll_penalty + emblem_bonus + art_bonus + reroll_star_bonus + worth_wait_bonus,
+                fit + vertical_bonus + sona_collab_bonus + xayah_guofeng_bonus + aug_bonus + min(0.22, aug_synergy_pts) + fast_aug_reroll_penalty + emblem_bonus + art_bonus + reroll_star_bonus + worth_wait_bonus,
             ),
         )
         # Blend 92% resource fit with 8% meta strength so equally fitting boards prefer stronger meta comps.
@@ -1145,6 +1234,8 @@ def recommend_directions(scan, catalog, source="metatft", goal="win", limit=5,
         reasons = []
         if sona_collab_reason:
             reasons.append(sona_collab_reason)
+        if xayah_guofeng_reason:
+            reasons.append(xayah_guofeng_reason)
         if vertical_reason:
             reasons.append(vertical_reason)
         if worth_wait_reason:

@@ -93,6 +93,11 @@ class DiagnosticLog:
                 self.last_error = str(error)
             return identifier
 
+    @property
+    def match_id(self):
+        """Identifier written to the match field of each diagnostic event."""
+        return self.match
+
     def new_match(self, reason):
         self.match = uuid.uuid4().hex[:12]
         self.emit("match.started", reason=reason)

@@ -1769,7 +1769,7 @@ class MatchAuditRegressionTests(unittest.TestCase):
         s_re = stab.stabilize({"stage": "6-5", "level": 8, "equipped_items": ["DA_Deathblade", "DA_InfinityEdge"], "inventory_items": [], "traits": []}, now_ts=20.0)
         self.assertEqual(s_re.get("equipped_items").count("DA_Deathblade"), 1)
 
-        # 4) Phantom recap unit (e.g. pinned-detail Aurora with trait Renegade absent from left rail) filtered on exact solve
+        # 4) A full rail may hide Aurora's Renegade trait. Keep the confirmed portrait.
         scan_phantom = {
             "stage": "2-5", "level": 5,
             "traits": [
@@ -1788,8 +1788,7 @@ class MatchAuditRegressionTests(unittest.TestCase):
             ],
         }
         inferred_clean = _infer_board_ids(scan_phantom)
-        self.assertNotIn("DA_Aurora19", inferred_clean)
-        self.assertEqual(inferred_clean, {"DA_Elise19", "DA_Annie19", "DA_Briar19", "DA_Kayn19", "DA_Swain19"})
+        self.assertEqual(inferred_clean, {"DA_Aurora19", "DA_Elise19", "DA_Annie19", "DA_Briar19", "DA_Kayn19", "DA_Swain19"})
 
         # 5) Match 16 polish: 5-choice completed armory badge displays '成装五选一',
         #    and direct Augment -> Radiant Armory transition (prev_real_count == 0 -> CJK item labels) triggers scan!
@@ -2083,6 +2082,7 @@ class MatchAuditRegressionTests(unittest.TestCase):
         # 1st unseen prep stage -> still tolerates 1-round occlusion
         s2 = stab.stabilize({
             "stage": "4-2", "in_combat": False, "prep_confirmed": True,
+            "has_reforger": True,
             "equipped_items": ["DA_ProtectorsVow", "DA_HandOfJustice"],
             "inventory_items": [],
         }, now_ts=50.0)
@@ -2092,6 +2092,7 @@ class MatchAuditRegressionTests(unittest.TestCase):
         # Stage 4-3 clean prep (2nd distinct prep stage without Kraken's or 2nd HOJ) -> evicted cleanly!
         s3 = stab.stabilize({
             "stage": "4-3", "in_combat": False, "prep_confirmed": True,
+            "has_reforger": True,
             "equipped_items": ["DA_ProtectorsVow", "DA_HandOfJustice"],
             "inventory_items": [],
         }, now_ts=90.0)

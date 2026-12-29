@@ -304,7 +304,9 @@ class Catalog:
                 if eid not in items_map:
                     items_map[eid] = dict(einfo)
         self._aliases = {}
+        self._augment_stems: dict[str, set[str]] = {}
         from .i18n import to_simplified, tw_entity_aliases
+        _roman_trans = str.maketrans({"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III"})
         for kind, entries in self.entities.items():
             index = {}
             tw_map = tw_entity_aliases(kind)
@@ -315,7 +317,27 @@ class Catalog:
                     index.setdefault(normalized(text), set()).add(identifier)
                 if kind == "champions" and entry["name"] == "卡蜜尔":
                     index.setdefault(normalized("卡密尔"), set()).add(identifier)
+                if kind == "augments":
+                    stem_sources = [entry["name"], *(tw_map.get(identifier) or ())]
+                    for raw_name in stem_sources:
+                        if not raw_name:
+                            continue
+                        norm_aug = normalized(str(raw_name).translate(_roman_trans))
+                        stem = re.sub(r"(?:iii|ii|i|\+\+|\+|！|!)$", "", norm_aug)
+                        if len(stem) >= 2:
+                            self._augment_stems.setdefault(stem, set()).add(identifier)
             self._aliases[kind] = index
+
+    @staticmethod
+    def _augment_tier1_base(text: str) -> str | None:
+        raw = str(text or "").strip().translate(str.maketrans({"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III"}))
+        if not raw:
+            return None
+        # Strip an explicit trailing Tier-I Roman numeral ('拥抱Ⅰ', '拥抱 I', 'DropI') without touching II/III or all-caps English words.
+        stripped = re.sub(r"(?<![IA-Z])\s*I\s*$", "", raw)
+        if stripped != raw and len(stripped.strip()) >= 2:
+            return stripped.strip()
+        return None
 
     def resolve(self, text: str, kind: str) -> str | None:
         if kind == "augments" and isinstance(text, str):
@@ -341,6 +363,26 @@ class Catalog:
                 found = self._aliases[kind].get(normalized(simp), set())
         if not found:
             found = self._aliases[kind].get(api_alias(text, self.season), set())
+        if not found and kind == "augments" and isinstance(text, str):
+            t1_base = self._augment_tier1_base(text)
+            if t1_base:
+                found = self._aliases[kind].get(normalized(t1_base), set())
+                if not found:
+                    from .i18n import to_simplified
+                    simp_b = to_simplified(t1_base)
+                    if simp_b != t1_base:
+                        found = self._aliases[kind].get(normalized(simp_b), set())
+            if not found:
+                raw_roman = text.strip().translate(str.maketrans({"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III"}))
+                # Only use unique stem fallback when input has no explicit II/III tier suffix (e.g. '蘑菇大礼包' -> '蘑菇大礼包 II').
+                if not re.search(r"(?:II|III)\s*$", raw_roman, re.IGNORECASE):
+                    norm_key = normalized(raw_roman)
+                    found = self._augment_stems.get(norm_key, set())
+                    if not found:
+                        from .i18n import to_simplified
+                        simp_r = to_simplified(raw_roman)
+                        if simp_r != raw_roman:
+                            found = self._augment_stems.get(normalized(simp_r), set())
         return next(iter(found)) if len(found) == 1 else None
 
     def resolve_candidates(self, text: str, kind: str) -> list[str]:
@@ -358,6 +400,15 @@ class Catalog:
                 found = self._aliases[kind].get(normalized(simp), set())
         if not found:
             found = self._aliases[kind].get(api_alias(text, self.season), set())
+        if not found and kind == "augments" and isinstance(text, str):
+            t1_base = self._augment_tier1_base(text)
+            if t1_base:
+                found = self._aliases[kind].get(normalized(t1_base), set())
+                if not found:
+                    from .i18n import to_simplified
+                    simp_b = to_simplified(t1_base)
+                    if simp_b != t1_base:
+                        found = self._aliases[kind].get(normalized(simp_b), set())
         return sorted(found)
 
     def name(self, identifier: str) -> str:

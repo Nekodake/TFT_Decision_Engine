@@ -1,0 +1,481 @@
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from tft_assistant import diagnostics
+from tft_assistant.board_directions import BoardScanStabilizer
+from tft_assistant.board_scanner import (
+    FastBoardScanner, _find_player_hp_crops, _parse_trait, _read_shop_label, _text_crops,
+)
+from tft_assistant.data import DataStore
+from tft_assistant.jcc_data import apply_jcc_snapshot, load_local_jcc_snapshot, restore_cached_guides
+from tft_assistant.overlay_model import (
+    _infer_board_ids, _shop_highlight_slots, build_comp_unlock_hints,
+    build_overlay_payload, build_sona_and_smeech_plan,
+)
+from tft_assistant.recap import RecapRecognizer
+from tft_assistant.s19_mechanics import (
+    SMEECH_ID, SONA_ID, compute_comp_smeech_helpers, evaluate_board_traits, load_s19_mechanics,
+)
+from tft_assistant.visual_attributes import pixel_box, read_recap_stars, scan_inventory, scan_unit_slots
+
+
+class JccFrameRegressionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = apply_jcc_snapshot(DataStore().load(), load_local_jcc_snapshot(19))
+        cls.scanner = FastBoardScanner(cls.catalog)
+
+    def test_trait_name_cleanup(self):
+        for text, name, count in [
+            ("主率", "主宰", 1), ("算者", "舞者", 1), ("合奏n", "合奏", 1),
+            ("合奏V", "合奏", 1), ("2主唱/6", "主唱", 2),
+        ]:
+            row = _parse_trait(text, .93, self.catalog)
+            self.assertEqual((row["name"], row["count"]), (name, count))
+        self.assertIsNone(_parse_trait("未知V", .95, self.catalog))
+
+    def test_shifted_breakpoints_retry_with_independent_count_badges(self):
+        image = Image.new("RGB", (1280, 720))
+        crops = {key: None for key in ("trait_0", "trait_1", "trait_2", "trait_3", "tcnt_0")}
+        first = SimpleNamespace(txts=["°2/4/6", "3/5", "1/3/5/7", "护卫", "7"], scores=[.95]*5)
+        for names, expected in [(["主唱", "合奏", "", "", "3"], [("主唱", 3), ("合奏", 1)]),
+                                (["舞者", "", "", "", "2"], [("护卫", 1)])]:
+            second = SimpleNamespace(txts=names, scores=[.95]*5)
+            with patch("tft_assistant.board_scanner._trait_offset", return_value=.02), \
+                    patch("tft_assistant.board_scanner._text_crops", return_value=crops), \
+                    patch("tft_assistant.board_scanner._trait_crops", return_value=crops) as retry, \
+                    patch.object(self.scanner, "_recognize", side_effect=[first, second]):
+                result = self.scanner._read_text(image)
+            self.assertEqual(retry.call_args.args[-1], 0)
+            self.assertEqual([(r["name"], r["count"]) for r in result["traits"]], expected)
+
+    def test_shop_confidence_requires_visible_card_and_specific_name(self):
+        label = np.zeros((24, 60, 3), np.uint8)
+        label[4:18, 5:13] = 220
+        for raw, score, expected in [
+            ("烟", .91, "DA_Jhin19"), ("烬", .50, "DA_Jhin19"), ("译丽：", .72, "DA_Zeri19"),
+            ("荷尔。", .85, "DA_Rell19"), ("满尔", .84, "DA_Rell19"), ("史山奇", .576, "DA_Smeech19"),
+            ("烟", .52, None), ("烬", .49, None), ("泽丽", .55, None), ("未知字", .56, None),
+            ("1烬", .56, None), ("一", .56, None),
+        ]:
+            self.assertEqual(_read_shop_label(raw, score, label, self.catalog, "jcc"), expected, raw)
+        for color in (0, 240):
+            self.assertIsNone(_read_shop_label("烬", .55, np.full_like(label, color), self.catalog, "jcc"))
+        self.assertIsNone(_read_shop_label("史山奇", .576, label, self.catalog, "tft"))
+
+    def test_inventory_grid_recovers_both_neighbors_without_duplicates(self):
+        image = Image.new("RGB", (1600, 1000))
+        ImageDraw.Draw(image).rectangle((27, 234, 67, 274), outline="white", width=15)
+
+        def identify(_, box):
+            index = round(((box[1] + box[3]) / 2 - 204) / 50)
+            if 0 <= index <= 2:
+                return dict(status="matched", id=str(index), score=.91, margin=.35, bbox=box)
+            return dict(status="unconfirmed", bbox=box)
+
+        result = scan_inventory(image, SimpleNamespace(identify=identify), "jcc")
+        self.assertEqual(result["items"], ["0", "1", "2"])
+
+    def scan_frame(self, items=(), score=.84, margin=.25, **hud):
+        image = Image.new("RGB", (1280, 720))
+        text = dict(stage=None, traits=[], shop_units=[None]*5, hp=None, level=1, gold=1)
+        text.update(hud)
+        slots = [dict(location=loc, items=["DA_Component_Tear"]) for loc in ("board", "bench")]
+        inv = dict(items=items, evidence=[dict(id=i, score=score, margin=margin) for i in items])
+        with patch.object(self.scanner, "_read_text", return_value=text), \
+                patch("tft_assistant.board_scanner.scan_unit_slots", return_value=slots), \
+                patch("tft_assistant.board_scanner.scan_inventory", return_value=inv), \
+                patch.object(self.scanner.recap, "read", return_value={"rows": []}):
+            return self.scanner.scan(image)
+
+    def test_opener_emblem_evidence(self):
+        emblem = "DA_Mosher19_Emblem"
+        for n, score, margin, keep in [(1, .84, .25, 1), (1, .839, .3, 0), (1, .86, .24, 0), (2, .83, .12, 2)]:
+            scan = self.scan_frame([emblem]*n, score, margin, stage="1-2", gold=None)
+            self.assertEqual(scan["inventory_items"], [emblem]*keep)
+
+    def test_menu_hud_and_equipment_require_gameplay_evidence(self):
+        scan = self.scan_frame()
+        for key in ("level", "gold", "equipped_items", "bench_equipped_items"):
+            self.assertFalse(scan[key])
+        for hud in (dict(stage="2-1"), dict(hp=100), dict(shop_units=["DA_Jhin19"]),
+                    dict(traits=[{"name": "主唱", "count": 2, "active": True}])):
+            scan = self.scan_frame(**hud)
+            self.assertEqual((scan["level"], scan["gold"]), (1, 1))
+            self.assertTrue(scan["equipped_items"] and scan["bench_equipped_items"])
+
+    def test_single_star_with_lower_glare_and_small_fragment(self):
+        image = Image.new("RGB", (100, 130))
+        draw = ImageDraw.Draw(image)
+        for box in [(41, 22, 59, 40), (16, 30, 26, 39), (70, 33, 81, 43)]:
+            draw.rectangle(box, fill=(190, 210, 250))
+        self.assertEqual(read_recap_stars(image, [0, 36, 100, 90], client_mode="jcc"), 1)
+
+    def test_multi_star_badges_during_row_motion(self):
+        for stars, centers, color in [(2, [34, 66], (190, 210, 250)), (3, [20, 50, 80], (255, 190, 55))]:
+            image = Image.new("RGB", (100, 130))
+            draw = ImageDraw.Draw(image)
+            for x in centers:
+                draw.rectangle((x-6, 32, x+6, 42), fill=color)
+            self.assertEqual(read_recap_stars(image, [0, 36, 100, 90], client_mode="jcc"), stars)
+
+    def test_two_top_stars_with_widened_right_badge_and_lower_glare(self):
+        image = Image.new("RGB", (55, 90))
+        draw = ImageDraw.Draw(image)
+        for box in [(13, 14, 22, 23), (27, 15, 42, 22), (5, 19, 11, 23)]:
+            draw.rectangle(box, fill=(190, 210, 250))
+        self.assertEqual(read_recap_stars(image, [0, 20, 55, 55], client_mode="jcc"), 2)
+
+    def test_cached_guides_recompute_counts_and_preserve_error(self):
+        snap = {"diagnostics": {"guides_error": "timeout", "guides_total": 0}}
+        restore_cached_guides(snap, {"comps": [{"position_units": ["a"]}, {"early_units": ["b"]}]})
+        self.assertEqual(snap["diagnostics"], dict(guides_error="timeout", guides_source="cached",
+                                                 guides_total=2, guides_with_positions=1, guides_with_early=1))
+
+
+class RecognitionTests(unittest.TestCase):
+    def test_top_badge_layouts_and_clipped_last_portrait(self):
+        silver = (193, 215, 255)
+        for expected, color, centers in [
+            (1, (184, 108, 65), [27]), (1, silver, [27]),
+            (2, silver, [18, 35]), (3, (255, 194, 54), [11, 27, 44]),
+            (None, silver, [18]), (None, silver, []),
+        ]:
+            with self.subTest(centers=centers):
+                im = Image.new("RGB", (55, 80))
+                draw = ImageDraw.Draw(im)
+                for x in centers:
+                    draw.polygon([(x, 13), (x+2, 16), (x+6, 17), (x+4, 20), (x+4, 23),
+                                  (x, 22), (x-4, 23), (x-4, 20), (x-6, 17), (x-2, 16)], color)
+                box = [0, 20, 55, 43]
+                self.assertEqual(read_recap_stars(im, box, client_mode="jcc"), expected)
+                self.assertIsNone(read_recap_stars(im, box))
+
+    def test_recap_source_and_vayne_highlight(self):
+        im = Image.new("RGB", (55, 80))
+        for x in (18, 35):
+            ImageDraw.Draw(im).ellipse((x-5, 13, x+5, 23), fill=(195, 216, 255))
+        ImageDraw.Draw(im).rectangle((0, 19, 10, 26), fill=(180, 190, 230))
+        recognizer = RecapRecognizer.__new__(RecapRecognizer)
+        recognizer.client_mode = "jcc"
+        recognizer.catalog = SimpleNamespace(season=19, snapshot="test", name=str)
+        uid = "DA_Vayne19"
+        box = [0, 20, 55, 55]
+        row = {"id": uid, "bbox": box, "status": "matched"}
+        with patch("tft_assistant.recap.portrait_rows", return_value=([box], None)), \
+                patch.object(recognizer, "match", return_value=row):
+            rows = recognizer.read(im)["rows"]
+        self.assertEqual(rows[0]["stars_source"], "统计头像上方星标")
+        self.assertEqual(rows[0]["stars"], 2)
+        scan = {"shop_units": [uid], "recap_units": rows}
+        self.assertEqual(_shop_highlight_slots(scan, [uid], [], recognizer.catalog), [])
+
+    def test_split_bars_merge_across_interleaved_units_with_width_limit(self):
+        icons = SimpleNamespace(catalog=SimpleNamespace(pack={"client_mode": "jcc"}),
+                                identify=lambda *_: {"status": "unconfirmed"})
+        frame = np.zeros((1000, 1600, 3), dtype=np.uint8)
+        for x, y, w in [(400, 300, 15), (700, 300, 60), (455, 303, 15), (785, 303, 20),
+                        (535, 500, 18), (500, 503, 24)]:
+            frame[y:y+4, x:x+w] = (90, 220, 95)
+        im = Image.fromarray(frame)
+        bars = [pixel_box(s["healthbar"], im) for s in scan_unit_slots(im, icons)]
+        self.assertEqual(len(bars), 4)
+        self.assertEqual([(b[0], b[2]) for b in bars], [(400, 470), (700, 760), (785, 805), (500, 553)])
+
+    def test_dim_hp_rail_abstains_and_bright_player_is_readable(self):
+        frame = np.zeros((1000, 1600, 3), dtype=np.uint8)
+        frame[180:200, 1484:1516] = 98
+        self.assertEqual(_find_player_hp_crops(Image.fromarray(frame), "jcc"), [])
+        frame[240:260, 1484:1516] = 240
+        crops = _find_player_hp_crops(Image.fromarray(frame), "jcc")
+        self.assertEqual(len(crops), 1)
+        self.assertEqual(crops[0].max(), 240)
+
+    def test_gold_crop_excludes_bezel_and_sparkle(self):
+        frame = np.zeros((1440, 2560, 3), dtype=np.uint8)
+        frame[1176:1194, 1394:1416] = 208
+        frame[1159:1167, 1420:1426] = 255
+        frame[1170:1208, 1440:1470] = 255
+        crop = _text_crops(Image.fromarray(frame), client_mode="jcc")["gold"]
+        self.assertEqual(crop.max(), 208)
+
+
+class TrackingTests(unittest.TestCase):
+    def test_partial_board_does_not_count_as_clean_prep(self):
+        items = ["DA_WarmogsArmor", "DA_Artifact_MogulsMail", "DA_GargoyleStoneplate", "DA_SpearOfShojin"]
+        for flag in (None, "has_reforger", "has_salvager", "gwen_salvage_encounter"):
+            stab = BoardScanStabilizer()
+            stab.stabilize(dict(stage="4-1", equipped_items=items), now_ts=1)
+            for t in (2, 3):
+                scan = dict(stage=f"4-{t}", equipped_items=items[-1:], prep_confirmed=True)
+                if flag:
+                    scan[flag] = True
+                result = stab.stabilize(scan, now_ts=t)
+            self.assertCountEqual(result["equipped_items"], items[-1:] if flag else items)
+
+    def test_radiant_sibling_preserves_location_and_real_second_copy(self):
+        normal = "DA_GargoyleStoneplate"
+        radiant = normal + "_Radiant"
+        stab = BoardScanStabilizer()
+        stab.stabilize(dict(equipped_items=[radiant]), now_ts=1)
+        result = stab.stabilize(dict(equipped_items=[normal]), now_ts=2)
+        self.assertEqual(result["equipped_items"], [radiant])
+        result = stab.stabilize(dict(equipped_items=[], bench_equipped_items=[normal]), now_ts=3)
+        self.assertEqual(result["bench_equipped_items"], [radiant])
+        self.assertEqual(result["equipped_items"], [])
+        result = stab.stabilize(dict(equipped_items=[radiant, normal]), now_ts=4)
+        self.assertCountEqual(result["equipped_items"], [radiant, normal])
+
+    def test_shop_last_one_or_two_and_rollback(self):
+        from tft_assistant.qt_ui.app import QtApp
+        for count in (1, 2):
+            tracker = SimpleNamespace(match_bought_counts={"a": 2}, inferred_unit_stars={})
+            track = lambda cards: QtApp._track_match_shop_purchases(tracker, cards, [True]*5)
+            cards = ["a", "b"][:count] + [None]*(5-count)
+            track(cards)
+            self.assertTrue(track([None]*5))
+            self.assertEqual(tracker.inferred_unit_stars, {"a": 2})
+            track([None]*5)
+            self.assertEqual(sum(tracker.match_bought_counts.values()), 2+count)
+            track(cards)
+            self.assertEqual(tracker.match_bought_counts, {"a": 2})
+            self.assertEqual(tracker.inferred_unit_stars, {})
+
+    def test_shop_modal_roll_and_last_card_after_four_purchases(self):
+        from tft_assistant.qt_ui.app import QtApp
+        tracker = SimpleNamespace(match_bought_counts={}, inferred_unit_stars={})
+        track = lambda cards: QtApp._track_match_shop_purchases(tracker, cards)
+        track(list("abcde"))
+        track([None]*5)
+        track(list("fghij"))
+        self.assertFalse(tracker.match_bought_counts)
+        for n in range(1, 6):
+            track([None]*n + list("fghij")[n:])
+        self.assertEqual(tracker.match_bought_counts, dict.fromkeys("fghij", 1))
+
+    def test_duplicate_last_cards_can_reappear_independently(self):
+        from tft_assistant.qt_ui.app import QtApp
+        tracker = SimpleNamespace(match_bought_counts={"a": 2}, inferred_unit_stars={})
+        for cards, stars in [(["a", "a"], {}), ([None, None], {"a": 2}),
+                             (["a", None], {"a": 2}), (["a", "a"], {})]:
+            QtApp._track_match_shop_purchases(tracker, cards + [None]*3)
+            self.assertEqual(tracker.inferred_unit_stars, stars)
+
+    def test_gold_jump_requires_consecutive_observations_and_reset(self):
+        stab = BoardScanStabilizer()
+        def read(value, stage="6-1"):
+            return stab.stabilize({"gold": value, "stage": stage}).get("gold")
+        self.assertEqual([read(v) for v in (35, 357, None, 357, 100, 115)], [35, 35, 35, 35, 35, 115])
+        stab.reset()
+        self.assertIsNone(read(134, "2-1"))
+        self.assertEqual(read(13, "2-1"), 13)
+        self.assertEqual(read(73, "2-2"), 73)
+        self.assertEqual(read(81, "2-3"), 73)
+        self.assertEqual(read(82, "2-3"), 82)
+        self.assertEqual(read(92, "2-4"), 92)
+        stab.reset()
+        self.assertIsNone(read(90, "1-4"))
+
+    def test_augment_hp_and_match_id_on_start_reset_and_restore(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.qt_ui.app import QtApp
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as folder:
+            log = diagnostics.DiagnosticLog(Path(folder))
+            path = Path(folder) / "active_match_state.json"
+            with patch.object(diagnostics, "_current", log), patch.object(QtApp, "_active_match_state_path", return_value=path):
+                win = QtApp(start_hotkeys=False)
+                try:
+                    initial = log.match_id
+                    self.assertEqual(win.match_recorder.match_id, initial)
+                    with patch.object(win, "save_strategy"):
+                        win._reset_match_progress()
+                    self.assertNotEqual(log.match_id, initial)
+                    win.scan_stabilizer.stabilize({"stage": "4-1", "hp": 73})
+                    scan = {"stage": "4-2", "hp": 28, "augment_choices": ["DA_MoneyMonsoon"]}
+                    with patch.object(win.match_recorder, "observe_augment_choices") as record:
+                        win._apply_board_scan(scan, win.catalog, restore=False, trigger="auto")
+                        self.assertEqual(record.call_args.kwargs["hp"], 73)
+                    win.owned_augments = ["DA_MoneyMonsoon"]
+                    win._save_active_match_state()
+                    saved = json.loads(path.read_text(encoding="utf-8"))["match_recorder"]["match_id"]
+                    log.handler.flush()
+                    events = (Path(folder) / "global.jsonl").read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(json.loads(events[-1])["match"], saved)
+                    log.new_match("restart")
+                    win._restore_active_match_state()
+                    self.assertEqual(log.match_id, saved)
+                finally:
+                    win.close()
+                    log.close()
+
+
+class RosterTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.catalog = apply_jcc_snapshot(DataStore().load(), load_local_jcc_snapshot(19))
+
+    def test_transition_hints_expire_by_stage_or_level(self):
+        final, early, mid = "DA_Kayle19", "DA_Evelynn19", "DA_Alistar19"
+        board = {"early_units": [early, mid, final], "mid_units": [{"id": mid}]}
+        for stage, level, expected in [
+            (None, None, {final, early, mid}), ("3-1", 5, {final, mid}), ("2-6", 6, {final, mid}),
+            ("4-1", 7, {final}), ("3-5", 8, {final}),
+        ]:
+            hints = build_comp_unlock_hints([{"id": final}], self.catalog, early_board=board, stage=stage, level=level)
+            self.assertEqual({h["id"] for h in hints}, expected)
+
+    def test_overflow_partial_and_absent_trait_evidence(self):
+        uid = "DA_TwistedFate19"
+        trait = load_s19_mechanics()["champions"][uid]["traits"][0]
+        with patch("tft_assistant.overlay_model.infer_board_units_from_traits",
+                   return_value={"mode": "exact", "inferred": ["DA_Mel19"]}):
+            for ids, keep in [([trait], True), (["DA_Collab19"], False), (list("abcdefgh"), True)]:
+                scan = {"recap_units": [{"id": uid}], "traits": [{"id": t} for t in ids]}
+                self.assertEqual(uid in _infer_board_ids(scan), keep)
+
+    def test_minimal_helper_search_and_constraints(self):
+        traits = {str(n): {"min_units": 1, "counts_for_smeech": True} for n in range(9)}
+        traits["8"]["min_units"] = 2
+        traits["ignored"] = {"min_units": 1, "counts_for_smeech": False}
+        champions = {"base": {"traits": list(traits)[:8] + ["ignored"]}}
+        for uid, cost in [("a", 1), ("b", 2), ("c", 3), ("d", 5), ("expensive", 6),
+                          ("locked", 1), (SONA_ID, 1), (SMEECH_ID, 1)]:
+            champions[uid] = {"cost": cost, "traits": ["8"], "unlock": uid == "locked"}
+        mech = {"champions": champions, "traits": traits}
+        roster = ["base", SMEECH_ID]
+        self.assertIsNone(compute_comp_smeech_helpers(roster, mechanics=mech, max_add=1)["needed"])
+        result = compute_comp_smeech_helpers(roster, mechanics=mech)
+        self.assertEqual(result, {"needed": 2, "options": [("a", "b"), ("a", "c"), ("b", "c")]})
+        self.assertEqual(compute_comp_smeech_helpers(roster+["a"], mechanics=mech)["options"],
+                         [("b",), ("c",), ("d",)])
+        self.assertEqual(compute_comp_smeech_helpers(roster+["a", "b"], mechanics=mech),
+                         {"needed": 0, "options": []})
+
+    def test_kami_helpers_at_levels_eight_and_nine_and_after_unlock(self):
+        helpers = ["DA_Kayn19", "DA_Yone19"]
+        for stage, level in [("4-6", 8), ("5-3", 9), ("5-7", 9)]:
+            scan = {"stage": stage, "level": level, "shop_units": helpers}
+            payload = build_overlay_payload(scan, self.catalog, source="metatft", target_comp="jcc_161")
+            self.assertNotIn("可酷伯", payload["unlock_line"])
+            self.assertIn("凯隐(1费)/永恩(4费)", payload["unlock_line"])
+            for uid in helpers:
+                style, tag = payload["smeech_live"]["shop_tags"][uid]
+                self.assertEqual(style, "smeech_key")
+                self.assertTrue(tag.startswith("🔓 解史密奇"))
+            self.assertEqual([s["id"] for s in payload["shop_highlight_slots"]], helpers)
+        scan["unlocked_units"] = [SMEECH_ID]
+        payload = build_overlay_payload(scan, self.catalog, source="metatft", target_comp="jcc_161")
+        self.assertFalse(payload["smeech_live"])
+        self.assertFalse(payload["shop_highlight_slots"])
+
+    def test_helper_timing_ownership_live_gain_and_snapshot(self):
+        kayn, yone = "DA_Kayn19", "DA_Yone19"
+        roster = [SMEECH_ID, "DA_TwistedFate19", "DA_Mel19", "DA_Yorick19", "DA_Vayne19",
+                  "DA_Viego19", "DA_Galio19", "DA_Swain19", "DA_Olaf19"]
+        scan = {"stage": "3-2", "level": 6, "shop_units": [kayn, yone]}
+
+        def plan(**kwargs):
+            return build_sona_and_smeech_plan(scan, {"name": "卡密95"}, [{"id": u} for u in roster],
+                                              self.catalog, **kwargs)[1]
+
+        self.assertNotIn(kayn, plan()["shop_tags"])
+        self.assertIn(kayn, plan(phase_override="smeech")["shop_tags"])
+        scan["level"] = 7
+        self.assertNotIn(kayn, plan(board_ids={kayn})["shop_tags"])
+        self.assertIn(yone, plan(board_ids={kayn})["shop_tags"])
+        self.assertNotIn("卡密95", plan(smeech_snapshot_units=roster[1:])["summary"])
+        scan.update(level=9, recap_units=[{"id": u} for u in roster[1:]])
+        self.assertIn("+2羁绊", plan()["shop_tags"][kayn][1])
+        scan["recap_units"].append({"id": kayn})
+        self.assertGreaterEqual(plan()["count"], 9)
+        self.assertEqual(plan()["shop_tags"], {})
+
+    def test_augment_suffix_and_tier1_resolution_avoids_big_grab_bag(self):
+        from tft_assistant.board_scanner import _resolve_augment_ocr_detailed
+        # '蘑菇大礼包' (in-game name) must resolve to DA_BundleOShrooms ('蘑菇大礼包 II'), never DA_BigGrabBag ('大百宝袋').
+        self.assertEqual(self.catalog.resolve("蘑菇大礼包", "augments"), "DA_BundleOShrooms")
+        self.assertEqual(_resolve_augment_ocr_detailed("蘑菇大礼包", 0.95, self.catalog)[0], "DA_BundleOShrooms")
+        self.assertEqual(_resolve_augment_ocr_detailed("大百宝袋", 0.95, self.catalog)[0], "DA_BigGrabBag")
+        self.assertEqual(_resolve_augment_ocr_detailed("大禮包", 0.95, self.catalog)[0], "DA_BigGrabBag")
+        # Unique '+' suffix augments and explicit Tier-I Roman suffixes ('拥抱Ⅰ', '纵深Ⅰ', 'DropⅠ') must resolve cleanly.
+        self.assertEqual(self.catalog.resolve("暴击符文", "augments"), "DA_CritQuintessence")
+        self.assertEqual(self.catalog.resolve("手气不错", "augments"), "DA_FeelingLucky")
+        self.assertEqual(_resolve_augment_ocr_detailed("拥抱Ⅰ", 0.84, self.catalog)[0], "DA_GroupHugI")
+        self.assertEqual(_resolve_augment_ocr_detailed("拥抱 II", 0.92, self.catalog)[0], "DA_GroupHugII")
+        self.assertEqual(_resolve_augment_ocr_detailed("纵深Ⅰ", 0.90, self.catalog)[0], "DA_VerticalityI")
+        self.assertEqual(_resolve_augment_ocr_detailed("DropⅠ", 0.90, self.catalog)[0], "DA_TheDrop")
+        self.assertEqual(_resolve_augment_ocr_detailed("盲盒Ⅰ", 0.90, self.catalog)[0], "DA_VIPAccess")
+
+    def test_best_pair_is_tagged_for_other_rosters(self):
+        roster = [SMEECH_ID, "DA_TwistedFate19", "DA_Mel19", "DA_Yorick19", "DA_Vayne19",
+                  "DA_Viego19", "DA_Galio19", "DA_Swain19"]
+        result = compute_comp_smeech_helpers(roster)
+        self.assertEqual(result["needed"], 2)
+        pair = result["options"][0]
+        self.assertTrue(evaluate_board_traits(roster[1:]+list(pair))["smeech_ready"])
+        plan = build_sona_and_smeech_plan({"stage": "4-1"}, {"name": "test"}, [{"id": u} for u in roster],
+                                          self.catalog)[1]
+        self.assertEqual(set(plan["shop_tags"]), set(pair))
+
+    def test_carousel_prioritizes_main_carry_essential_items_early_and_late(self):
+        from tft_assistant.overlay_model import craftable_and_carousel
+        recipes = (self.catalog.pack.get("academy") or {}).get("recipes") or self.catalog.pack.get("recipes", {})
+
+        def _mk(iid: str, nm: str) -> dict:
+            return {
+                "id": iid,
+                "name": nm,
+                "components": [{"id": c, "name": self.catalog.name(c)} for c in (recipes.get(iid) or ())],
+            }
+
+        details = {
+            "id": "synthetic_carry_essential_carousel",
+            "name": "主C刚需选秀测试阵",
+            "reference": {"carousel_priority": ["DA_WarmogsArmor"]},
+            "gear": [
+                {
+                    "primary": True,
+                    "unit": {"id": "DA_Kayle19", "name": "凯尔"},
+                    "summary": [
+                        _mk("DA_GuinsoosRageblade", "鬼索的狂暴之刃"),
+                        _mk("DA_JeweledGauntlet", "珠光护手"),
+                        _mk("DA_HextechGunblade", "海克斯科技枪刃"),
+                    ],
+                },
+                {
+                    "unit": {"id": "DA_Yorick19", "name": "约里克"},
+                    "summary": [
+                        _mk("DA_WarmogsArmor", "狂徒铠甲"),
+                        _mk("DA_BrambleVest", "棘刺背心"),
+                        _mk("DA_GargoyleStoneplate", "石像鬼石板甲"),
+                    ],
+                },
+            ],
+        }
+        # Stage 2-4 with 1 Rod on bench: Bow instantly completes 主C #1 essential Guinsoo -> MUST rank #1 over Belt/Vest!
+        hints_early = craftable_and_carousel(
+            {"stage": "2-4", "level": 4, "inventory_components": {"DA_Component_NeedlesslyLargeRod": 1}},
+            details,
+            self.catalog,
+        )
+        self.assertEqual(hints_early["carousel_components"][0]["id"], "DA_Component_RecurveBow")
+        self.assertEqual(hints_early["carousel_components"][0]["instant_item"], "鬼索的狂暴之刃")
+
+        # Stage 5-4 completed-item carousel: 主C #1 essential Guinsoo MUST rank #1 ahead of Tank Warmogs!
+        hints_late = craftable_and_carousel(
+            {"stage": "5-4", "level": 8, "inventory_components": {}},
+            details,
+            self.catalog,
+        )
+        self.assertEqual(hints_late["carousel_mode"], "completed")
+        self.assertEqual(hints_late["carousel_components"][0]["id"], "DA_GuinsoosRageblade")

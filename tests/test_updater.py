@@ -691,6 +691,165 @@ class UpdaterTests(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_probe_ranks_high_throughput_higher_ttfb_above_throttled_low_ttfb_proxy(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pkg = root / "probe_sample.zip"
+            with zipfile.ZipFile(pkg, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("TDE/TDE.exe", b"B" * (300 * 1024))
+            pkg_bytes = pkg.read_bytes()
+
+            class ProbeHandler(BaseHTTPRequestHandler):
+                def log_message(self, fmt, *args):
+                    pass
+
+                def do_GET(self):
+                    rng = self.headers.get("Range")
+                    start, end = 0, len(pkg_bytes) - 1
+                    if rng and rng.startswith("bytes="):
+                        s, e = rng[6:].split("-", 1)
+                        start = int(s)
+                        end = min(int(e) if e else end, len(pkg_bytes) - 1)
+                    body = pkg_bytes[start:end + 1]
+                    if self.path == "/github_direct.zip":
+                        # High TTFB (simulating GitHub 302 redirect + TLS), very fast body throughput
+                        time.sleep(0.45)
+                        self.send_response(206)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{len(pkg_bytes)}")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                    elif self.path == "/throttled_proxy.zip":
+                        # Low TTFB, throttled ~280 KB/s body throughput
+                        time.sleep(0.02)
+                        self.send_response(206)
+                        self.send_header("Content-Type", "application/zip")
+                        self.send_header("Content-Range", f"bytes {start}-{end}/{len(pkg_bytes)}")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        for off in range(0, len(body), 32768):
+                            time.sleep(0.11)
+                            try:
+                                self.wfile.write(body[off:off + 32768])
+                                self.wfile.flush()
+                            except OSError:
+                                break
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), ProbeHandler)
+            port = srv.server_port
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                cands = [
+                    ("国内加速节点 3", f"http://127.0.0.1:{port}/throttled_proxy.zip"),
+                    ("GitHub 官方源", f"http://127.0.0.1:{port}/github_direct.zip"),
+                ]
+                ranked = rank_download_candidates(cands, probe_timeout=3.5, probe_bytes=262144)
+                self.assertEqual(ranked[0][0], "GitHub 官方源")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_parallel_chunk_download_triggers_low_speed_failover(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pkg = root / "parallel_failover.zip"
+            with zipfile.ZipFile(pkg, "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("TDE/TDE.exe", b"Q" * (2 * 1024 * 1024 + 4096))
+            pkg_bytes = pkg.read_bytes()
+            pkg_sha = compute_file_sha256(pkg)
+            hits = {"slow_full": 0, "fast": 0}
+
+            class ParallelFailoverHandler(BaseHTTPRequestHandler):
+                def log_message(self, fmt, *args):
+                    pass
+
+                def do_GET(self):
+                    rng = self.headers.get("Range")
+                    start, end = 0, len(pkg_bytes) - 1
+                    is_range = bool(rng and rng.startswith("bytes="))
+                    if is_range:
+                        s, e = rng[6:].split("-", 1)
+                        start = int(s)
+                        end = min(int(e) if e else end, len(pkg_bytes) - 1)
+                    body = pkg_bytes[start:end + 1]
+                    if self.path == "/slow206.zip":
+                        if not is_range:
+                            hits["slow_full"] += 1
+                        self.send_response(206 if is_range else 200)
+                        self.send_header("Content-Type", "application/zip")
+                        if is_range:
+                            self.send_header("Content-Range", f"bytes {start}-{end}/{len(pkg_bytes)}")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        for off in range(0, len(body), 65536):
+                            time.sleep(0.16)
+                            try:
+                                self.wfile.write(body[off:off + 65536])
+                                self.wfile.flush()
+                            except OSError:
+                                break
+                    elif self.path == "/fast206.zip":
+                        hits["fast"] += 1
+                        self.send_response(206 if is_range else 200)
+                        self.send_header("Content-Type", "application/zip")
+                        if is_range:
+                            self.send_header("Content-Range", f"bytes {start}-{end}/{len(pkg_bytes)}")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), ParallelFailoverHandler)
+            port = srv.server_port
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                info = {
+                    "size": len(pkg_bytes),
+                    "sha256": pkg_sha,
+                    "download_urls": [
+                        f"http://127.0.0.1:{port}/slow206.zip",
+                        f"http://127.0.0.1:{port}/fast206.zip",
+                    ],
+                }
+                # Force parallel path on slow206 first by patching _probe_download_candidate to return slow206 first
+                with patch(
+                    "tft_assistant.updater._probe_download_candidate",
+                    side_effect=lambda lbl, u, **kw: (
+                        True,
+                        2_000_000.0 if "slow206" in u else 1_000_000.0,
+                        lbl,
+                        u,
+                        True,
+                        len(pkg_bytes),
+                    ),
+                ):
+                    dest = root / "out_parallel_failover.zip"
+                    res = download_release_zip(
+                        info,
+                        dest,
+                        min_bytes=1024,
+                        patch_mode=True,
+                        race=True,
+                        min_speed_bps=2 * 1024 * 1024,
+                        slow_check_after=0.15,
+                        parallel_chunks=True,
+                    )
+                self.assertEqual(res["sha256"], pkg_sha)
+                self.assertGreater(hits["fast"], 0)
+                # Slow mirror must fail over directly to the next node rather than retrying single-thread on slow206!
+                self.assertEqual(hits["slow_full"], 0)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

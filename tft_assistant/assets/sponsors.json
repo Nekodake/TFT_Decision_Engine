@@ -1,11 +1,15 @@
 {
   "aifadian_url": "https://ifdian.net/a/NekodakeRise",
   "qq_group": "1051977533",
-  "updated_at": "2026-12-28",
-  "anonymous_count": 2,
+  "updated_at": "2026-12-29",
+  "anonymous_count": 3,
   "sponsors": [
     {
       "name": "馒头",
+      "note": ""
+    },
+    {
+      "name": "包子",
       "note": ""
     },
     {

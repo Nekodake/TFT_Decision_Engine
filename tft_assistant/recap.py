@@ -466,9 +466,10 @@ class RecapRecognizer:
         boxes, error = portrait_rows(image, client_mode=mode)
         rows = [self.match(image, box, client_mode=mode) for box in boxes]
         from .visual_attributes import read_recap_stars
+        source = "统计头像上方星标" if mode == "jcc" else "统计头像下方星标"
         for row in rows:
-            stars = read_recap_stars(image, row["bbox"]) if row.get("status") == "matched" else None
-            row.update(stars=stars, stars_known=stars is not None, stars_source="统计头像下方星标" if stars else "星标未确认")
+            stars = read_recap_stars(image, row["bbox"], client_mode=mode) if row.get("status") == "matched" else None
+            row.update(stars=stars, stars_known=stars is not None, stars_source=source if stars else "星标未确认")
         result = {"scope": "combat_recap", "side": side if side in ("self", "opponent") else "unknown",
                   "side_source": "用户指定统计面板归属" if side != "unknown" else "未确认",
                   "observed_at": observed_at or now(), "season": self.catalog.season, "snapshot": self.catalog.snapshot,

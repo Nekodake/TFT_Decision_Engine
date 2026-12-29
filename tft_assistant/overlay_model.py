@@ -24,6 +24,7 @@ from .s19_mechanics import (
     build_collab_transition_plans,
     build_comp_tactical_tips,
     build_smeech_95_template,
+    compute_comp_smeech_helpers,
     detect_sona_track,
     evaluate_board_traits,
     evaluate_collab_group,
@@ -947,6 +948,7 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
     role_gear = list(core_gear(details.get("gear") or []))
     prio_profile = _comp_item_priority_profile(details, role_gear, catalog)
     desired = []
+    carry_slot_rank: dict[str, int] = {}
     role_alt_pool = {}
     lotus_replaced_any = False
     for role, group in role_gear:
@@ -963,7 +965,7 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
             base_item_id(it["id"]) for it in item_list[:3]
             if it.get("id") and "Component_" not in it["id"]
         }
-        for it in item_list[:3]:
+        for slot_idx, it in enumerate(item_list[:3]):
             if it.get("id") and "Component_" not in it["id"]:
                 iid = it["id"]
                 inm = it.get("name") or catalog.name(iid)
@@ -978,6 +980,8 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
                             unit_picked_ids.add(base_item_id(iid))
                         else:
                             continue
+                if role == "主C":
+                    carry_slot_rank[iid] = min(carry_slot_rank.get(iid, 9), slot_idx)
                 desired.append((iid, inm, unit_obj.get("name", ""), role))
     existing_desired_ids = {row[0] for row in desired}
     for sub_iid, sub_nm, sub_unm in prio_profile["sub_anchor_items"]:
@@ -1349,8 +1353,19 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
             seen_pick.add(iid or nm)
             completed_picks.append({"id": iid or "", "name": nm, "need": 1})
 
-        # 1. Missing core completed items in comp-priority role order
-        for item_id, item_name, _, _ in ordered_missing:
+        # 1. Missing core completed items: always prioritize unbuilt 主C essential items (slot #0, then #1..#2)
+        #    ahead of generic tank/secondary completed items on Stage 5+ carousels.
+        late_missing = sorted(
+            ordered_missing,
+            key=lambda row: (
+                0 if (row[3] == "主C" and carry_slot_rank.get(row[0], 9) == 0) else (
+                    1 if row[3] == "主C" else 2
+                ),
+                carry_slot_rank.get(row[0], 9) if row[3] == "主C" else 9,
+                role_order.get(row[3], 9),
+            ),
+        )
+        for item_id, item_name, _, _ in late_missing:
             _push_pick(item_id, item_name)
         # 2. Key conditional emblems for this comp (only emblems matching comp's actual traits, not random 1-off picks)
         all_comp_traits, major_comp_traits = _comp_trait_name_sets(details, catalog)
@@ -1393,21 +1408,28 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
         weights = prio_profile["weights"]
         p_bonus = prio_profile["pair_bonus"]
         instant_slam_map: dict[str, tuple[int, str]] = {}
+        carry_essential_parts: set[str] = set()
+        carry_instant_essential: set[str] = set()
         _ROLE_SLAM_BONUS = {"主C": 1.85, "主坦": 1.10, "副C": 0.75, "副坦": 0.65}
         _ROLE_SLAM_PRIO = {"主C": 0, "主坦": 1, "副C": 2, "副坦": 3}
 
-        def _mark_instant(cid_need: str, role_lbl: str, item_lbl: str):
-            pr = _ROLE_SLAM_PRIO.get(role_lbl, 9)
+        def _mark_instant(cid_need: str, role_lbl: str, item_lbl: str, *, essential: bool = False):
+            pr = -1 if essential else _ROLE_SLAM_PRIO.get(role_lbl, 9)
             prev_m = instant_slam_map.get(cid_need)
             if prev_m is None or pr < prev_m[0]:
                 instant_slam_map[cid_need] = (pr, item_lbl)
+            if essential:
+                carry_instant_essential.add(cid_need)
 
         for item_id, item_name, _, role in ordered_missing:
             recipe = recipes.get(item_id) or []
             if len(recipe) != 2:
                 continue
-            w_role = weights.get(role, 1.0)
-            pb = max(p_bonus.get(role, 0.3), _ROLE_SLAM_BONUS.get(role, 0.65))
+            c_rank = carry_slot_rank.get(item_id, 9) if role == "主C" else 9
+            is_carry_essential = (role == "主C" and c_rank == 0)
+            essential_bonus = 1.15 if c_rank == 0 else (0.55 if c_rank == 1 else 0.0)
+            w_role = weights.get(role, 1.0) + essential_bonus
+            pb = max(p_bonus.get(role, 0.3), _ROLE_SLAM_BONUS.get(role, 0.65)) + (0.45 if is_carry_essential else 0.0)
             c1, c2 = recipe[0], recipe[1]
             if c1 == c2:
                 if avail[c1] >= 2:
@@ -1415,9 +1437,13 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
                 elif avail[c1] == 1:
                     avail[c1] -= 1
                     part_scores[c1] += w_role + pb
-                    _mark_instant(c1, role, item_name)
+                    if is_carry_essential:
+                        carry_essential_parts.add(c1)
+                    _mark_instant(c1, role, item_name, essential=is_carry_essential)
                 else:
                     part_scores[c1] += w_role * 2.0
+                    if is_carry_essential:
+                        carry_essential_parts.add(c1)
             else:
                 has1, has2 = avail[c1] > 0, avail[c2] > 0
                 if has1 and has2:
@@ -1426,14 +1452,21 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
                 elif has1 and not has2:
                     avail[c1] -= 1
                     part_scores[c2] += w_role + pb
-                    _mark_instant(c2, role, item_name)
+                    if is_carry_essential:
+                        carry_essential_parts.add(c2)
+                    _mark_instant(c2, role, item_name, essential=is_carry_essential)
                 elif has2 and not has1:
                     avail[c2] -= 1
                     part_scores[c1] += w_role + pb
-                    _mark_instant(c1, role, item_name)
+                    if is_carry_essential:
+                        carry_essential_parts.add(c1)
+                    _mark_instant(c1, role, item_name, essential=is_carry_essential)
                 else:
                     part_scores[c1] += w_role
                     part_scores[c2] += w_role
+                    if is_carry_essential:
+                        carry_essential_parts.add(c1)
+                        carry_essential_parts.add(c2)
 
         # Extra scarcity priority when 主C strictly needs >=2 copies of the same component (e.g. 2-3 BF Swords),
         # unless the comp is explicitly tank-first with no instant carry slam ready on bench.
@@ -1455,7 +1488,13 @@ def craftable_and_carousel(scan, details, catalog, *, owned_augments=None):
         prio_rank = {cid: idx for idx, cid in enumerate(ref_carousel)}
         ranked_parts = sorted(
             [(cid, cnt) for cid, cnt in deficit.items() if cnt > 0 and "Component_" in cid],
-            key=lambda pair: (-round(part_scores.get(pair[0], 0.0), 3), -pair[1], prio_rank.get(pair[0], 99), catalog.name(pair[0])),
+            key=lambda pair: (
+                0 if pair[0] in carry_instant_essential else (1 if pair[0] in carry_essential_parts else 2),
+                -round(part_scores.get(pair[0], 0.0), 3),
+                -pair[1],
+                prio_rank.get(pair[0], 99),
+                catalog.name(pair[0]),
+            ),
         )
         # Backfill up to 3 priority components when main Carry+Tank deficit has <3 components
         # (e.g., Stage 4 when Carry is already 3-itemed and Tank only lacks 1 Belt).
@@ -2638,7 +2677,7 @@ def _unlocked_unit_ids_from_scan(scan) -> set[str]:
     return out
 
 
-def build_comp_unlock_hints(units, catalog, *, early_board=None, stage=None, carry_id=None, tank_id=None, unlocked_ids=None) -> list[dict]:
+def build_comp_unlock_hints(units, catalog, *, early_board=None, stage=None, level=None, carry_id=None, tank_id=None, unlocked_ids=None) -> list[dict]:
     """Return concise S19 unlock condition & retention reminders for STILL-LOCKED unlockable champions in a comp."""
     if not catalog:
         return []
@@ -2649,11 +2688,13 @@ def build_comp_unlock_hints(units, catalog, *, early_board=None, stage=None, car
 
     ordered_ids: list[str] = []
     seen: set[str] = set()
-    for src in (
-        units or [],
-        (early_board or {}).get("early_units") or [],
-        (early_board or {}).get("mid_units") or [],
-    ):
+    current_level = level if isinstance(level, int) else 0
+    sources = [units or []]
+    if (stage_num or 0) < 3 and current_level < 6:
+        sources.append((early_board or {}).get("early_units") or [])
+    if (stage_num or 0) < 4 and current_level < 8:
+        sources.append((early_board or {}).get("mid_units") or [])
+    for src in sources:
         for item in src:
             uid = item.get("id") if isinstance(item, dict) else item
             if uid and uid not in seen:
@@ -3266,14 +3307,14 @@ def _infer_board_ids(scan, *, preferred_ids=None) -> set[str]:
         mech_u = load_s19_mechanics()
         traits_u = mech_u.get("traits") or {}
         champs_u = mech_u.get("champions") or {}
-        # Filter phantom recap_units (e.g. recording_mode pinned-detail panel portraits scanned on far right)
-        # whenever an exact non-overflow trait solution exists and the extra unit has traits absent from the rail!
-        if recap_ids and solved.get("mode") in ("exact", "inactive_2of3", "kda_star") and solved_inferred:
+        # A scrolling rail cannot disprove a confirmed portrait.
+        if (len(all_trait_ids) < 8 and recap_ids and solved_inferred
+                and solved.get("mode") in ("exact", "inactive_2of3", "kda_star")):
             for ruid in list(recap_ids):
                 if ruid in solved_inferred:
                     continue
                 ct = [t for t in ((champs_u.get(ruid) or {}).get("traits") or ()) if t in traits_u and t != "DA_Collab19"]
-                if ct and any(t not in all_trait_ids for t in ct):
+                if ct and all_trait_ids.isdisjoint(ct):
                     board_ids.discard(ruid)
         for tid_ex, cid_ex in _UNIQUE_TRAIT_EXTRA_CHAMPS.items():
             if tid_ex in all_trait_ids:
@@ -4188,6 +4229,7 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
     eff_tank_id = next((g["unit"]["id"] for r, g in role_gear if r == "主坦" and g.get("unit")), None)
     unlock_hints = build_comp_unlock_hints(
         units, catalog, early_board=early_board, stage=(scan or {}).get("stage"),
+        level=(scan or {}).get("level"),
         carry_id=eff_carry_id, tank_id=eff_tank_id, unlocked_ids=unlocked_now,
     )
     is_jcc_cat = bool(
@@ -4348,6 +4390,31 @@ def build_held_emblem_advice(held_emblems, details, scan, catalog, *, candidates
     return f"已持转职：{emb_names}{stat_tag} → 优先冲高{trait_list} / 对应变阵"
 
 
+def _comp_smeech_tags(roster_ids, held, catalog, champs_meta, live_tags):
+    """Select up to two individual options or the lowest-cost pair for the target comp."""
+    helpers = compute_comp_smeech_helpers(roster_ids)
+    options = helpers["options"]
+    if helpers["needed"] == 1:
+        selected = [uid for (uid,) in options if uid not in held][:2]
+        separator = "/"
+    elif helpers["needed"] == 2:
+        selected = options[0]
+        separator = "+"
+    else:
+        return {}, ""
+
+    tags = {}
+    for uid in selected:
+        if uid in held:
+            continue
+        label = "🔓 解史密奇"
+        if uid in live_tags:
+            label += " " + live_tags[uid][1].removeprefix("🔓 ")
+        tags[uid] = ("smeech_key", label)
+    additions = separator.join(f"{catalog.name(uid)}({champs_meta[uid]['cost']}费)" for uid in selected)
+    return tags, additions
+
+
 def build_sona_and_smeech_plan(
     scan,
     details,
@@ -4416,7 +4483,7 @@ def build_sona_and_smeech_plan(
         meta_t = traits_meta.get(tid) or {}
         if meta_t.get("is_unique"):
             active_unique_names.append(tname)
-        else:
+        elif meta_t.get("counts_for_smeech"):
             active_non_unique_names.append(tname)
 
     emblem_counts: dict[str, int] = {}
@@ -4581,7 +4648,18 @@ def build_sona_and_smeech_plan(
         else:
             live_cnt = len(active_non_unique_names) if active_non_unique_names else int(base_ev.get("smeech_count") or 0)
             uniq_list = active_unique_names
+        live_cnt = max(live_cnt, trait_gain["active_count"])
         raw_solutions = list((sol_res or {}).get("solutions") or [])
+        helper_summary = None
+        if live_cnt >= 9:
+            smeech_shop_tags.clear()
+        elif not is_95_smeech and ((stage_num or 0) >= 4 or (cur_lv or 0) >= 7 or phase_override == "smeech"):
+            held = owned_set | set(confirmed_board_now) | set(stars_now)
+            tags, additions = _comp_smeech_tags(roster_ids, held, catalog, champs_meta, smeech_shop_tags)
+            smeech_shop_tags.update(tags)
+            if additions and not snapshot_locked:
+                size = len(set(roster_ids) - {SMEECH_ID})
+                helper_summary = f"{details.get('name') or '阵容'} {size}人+{additions} 凑 9/9 解史密奇"
         min_add_count = (sol_res or {}).get("min_add_count")
         best_sol = raw_solutions[0] if raw_solutions else None
         add_ids = list(best_sol.get("add_units") or []) if isinstance(best_sol, dict) else []
@@ -4627,6 +4705,8 @@ def build_sona_and_smeech_plan(
             drop_part = (f"下{'/'.join(drop_names)}，" if drop_names else "空位直补 ")
             cost_s = f"（{best_sol['gold_cost']}金）" if isinstance(best_sol, dict) and best_sol.get("gold_cost") else ""
             summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · {drop_part}{' + '.join(add_names)}{cost_s} 即凑 9/9"
+        elif helper_summary:
+            summary = helper_summary
         elif live_cnt in (7, 8):
             near_part = (f"（差1张亮：{'、'.join(near_list[:3])}）" if near_list else "")
             summary = f"史密奇 {live_cnt}/9 非单人{near_part} · 商店见「🔓 +2羁绊」直接拿即可凑 9/9"
@@ -4657,12 +4737,14 @@ def build_sona_and_smeech_plan(
             "add_units": add_ids,
             "drop_units": drop_ids,
             "summary": summary,
+            "helper_summary": helper_summary,
             "unique_ignored": uniq_list[:3],
             "near_traits": near_list[:4],
             "template_95": template_95,
             "shop_tags": smeech_shop_tags,
             "show_on_card": bool(
                 is_sona
+                or helper_summary
                 or (is_95_smeech and ((cur_lv is not None and cur_lv >= 7) or (stage_num is not None and stage_num >= 4)))
                 or (cur_lv is not None and cur_lv >= 8)
             ),
@@ -5224,7 +5306,7 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                     for uid in sona_plan["phase_shop_ids"]:
                         if uid not in early_shop_ids:
                             early_shop_ids.append(uid)
-            if smeech_live and smeech_live.get("show_on_card") and smeech_live.get("add_units"):
+            if smeech_live and smeech_live["count"] < 9 and smeech_live.get("show_on_card") and smeech_live.get("add_units"):
                 for uid in smeech_live["add_units"]:
                     if uid and uid not in smeech_special_tags:
                         smeech_special_tags[uid] = ("smeech", "🔓 史密奇")
@@ -5369,7 +5451,8 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
             ) if actionable_unlocks else None
             if smeech_live and smeech_live.get("show_on_card") and not sona_plan:
                 shown_ids = {h.get("id") for h in actionable_unlocks[:2]}
-                if SMEECH_ID in shown_ids or not actionable_unlocks:
+                has_space = len(actionable_unlocks) < 2 and smeech_live.get("helper_summary")
+                if SMEECH_ID in shown_ids or not actionable_unlocks or has_space:
                     non_smeech = [h for h in actionable_unlocks[:2] if h.get("id") != SMEECH_ID]
                     if non_smeech:
                         unlock_line = "需解锁：" + " · ".join([non_smeech[0]["summary"], smeech_live["summary"]])

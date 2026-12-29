@@ -520,6 +520,54 @@ class V210RankAndWeightsTests(unittest.TestCase):
         finally:
             dlg.close()
 
+    def test_xayah_early_and_midgame_guofeng_boost_with_ap_conflict_guard(self):
+        # 1) Stage 3-2 early Xayah on board + Guinsoo strongly boosts Guofeng into #1
+        scan_early = {
+            "stage": "3-2", "level": 5, "gold": 30, "hp": 86,
+            "recap_units": [{"id": "DA_Xayah19", "stars": 1}, {"id": "DA_Illaoi19", "stars": 2}],
+            "traits": [{"id": "DA_Heavenscale19", "name": "国风", "count": 1, "active": False}],
+            "equipped_items": ["DA_GuinsoosRageblade"],
+            "inventory_items": ["DA_BFSword"],
+            "shop_units": [],
+        }
+        res_early = recommend_directions(scan_early, self.catalog, goal="win")
+        top_early = res_early["candidates"][0]
+        self.assertIn("国风", top_early["name"])
+        self.assertTrue(any("霞" in r for r in top_early["reasons"]))
+
+        # 2) Stage 4-2 2* Xayah + Wukong + Janna on board with AD items must rank Guofeng #1
+        scan_mid = {
+            "stage": "4-2", "level": 8, "gold": 30, "hp": 65,
+            "recap_units": [
+                {"id": "DA_Xayah19", "stars": 2},
+                {"id": "DA_Wukong19", "stars": 2},
+                {"id": "DA_Janna19", "stars": 2},
+                {"id": "DA_Illaoi19", "stars": 2},
+            ],
+            "traits": [
+                {"id": "DA_Heavenscale19", "name": "国风", "count": 3, "active": True},
+                {"id": "DA_Hitmaker19", "name": "音乐制作人", "count": 2, "active": True},
+            ],
+            "equipped_items": ["DA_GuinsoosRageblade", "DA_LastWhisper", "DA_InfinityEdge"],
+            "inventory_items": [],
+            "shop_units": [],
+        }
+        res_mid = recommend_directions(scan_mid, self.catalog, goal="win")
+        self.assertIn("国风", res_mid["candidates"][0]["name"])
+        self.assertGreaterEqual(res_mid["candidates"][0]["score"], 85.0)
+
+        # 3) Pure AP items (Blue Buff + JG) with Xayah only in shop must NOT force Guofeng to #1
+        scan_ap_shop = {
+            "stage": "3-2", "level": 6, "gold": 30, "hp": 80,
+            "recap_units": [{"id": "DA_19_Ahri", "stars": 1}, {"id": "DA_Leona19", "stars": 1}],
+            "traits": [{"id": "DA_KDA19", "name": "K/DA", "count": 3, "active": True}],
+            "equipped_items": ["DA_BlueBuff", "DA_JeweledGauntlet"],
+            "inventory_items": [],
+            "shop_units": ["DA_Xayah19", None, None, None, None],
+        }
+        res_ap = recommend_directions(scan_ap_shop, self.catalog, goal="win")
+        self.assertNotIn("国风", res_ap["candidates"][0]["name"])
+
 
 if __name__ == "__main__":
     unittest.main()

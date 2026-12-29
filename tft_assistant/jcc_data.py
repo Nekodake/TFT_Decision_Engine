@@ -187,6 +187,20 @@ def save_local_jcc_snapshot(snapshot: dict, season: int = 19, *, path: Path | No
     return target
 
 
+def _guide_counts(guides):
+    comps = (guides or {}).get("comps") or []
+    return {
+        "guides_total": len(comps),
+        "guides_with_positions": sum(1 for comp in comps if comp.get("position_units")),
+        "guides_with_early": sum(1 for comp in comps if comp.get("early_units")),
+    }
+
+
+def restore_cached_guides(snapshot, guides):
+    snapshot["guides"] = deepcopy(guides)
+    snapshot.setdefault("diagnostics", {}).update(_guide_counts(guides), guides_source="cached")
+
+
 def load_local_jcc_snapshot(season: int = 19, *, data_dir: Path | None = None) -> dict | None:
     """Load newest valid JCC snapshot from user data/jcc/ or bundled assets/."""
     cand_local = _read_gzip_json(local_jcc_snapshot_path(season, data_dir=data_dir))
@@ -205,13 +219,15 @@ def load_local_jcc_snapshot(season: int = 19, *, data_dir: Path | None = None) -
         for fallback in cands[1:]:
             fb_guides = fallback.get("guides")
             if isinstance(fb_guides, dict) and fb_guides.get("comps"):
-                chosen["guides"] = deepcopy(fb_guides)
-                fb_diag = fallback.get("diagnostics") or {}
-                ch_diag = chosen.setdefault("diagnostics", {})
-                for dk, dv in fb_diag.items():
-                    if str(dk).startswith("guides_") and dv and not ch_diag.get(dk):
-                        ch_diag[dk] = dv
+                restore_cached_guides(chosen, fb_guides)
                 break
+    else:
+        # Older local snapshots retained guides after a fetch failure but stored zero counts.
+        diag = chosen.setdefault("diagnostics", {})
+        counts = _guide_counts(chosen["guides"])
+        if diag.get("guides_error") and not diag.get("guides_total"):
+            diag["guides_source"] = "cached"
+        diag.update(counts)
     return chosen
 
 
@@ -734,13 +750,7 @@ def fetch_dataj_snapshot(
         "hero_portraits_count": len(hero_portraits),
         "augments_resolved": len(flat_tiers),
         "augments_unresolved_count": len(set(unresolved_augments)),
-        "guides_total": len((guides_payload or {}).get("comps") or []),
-        "guides_with_positions": sum(
-            1 for c in ((guides_payload or {}).get("comps") or []) if c.get("position_units")
-        ),
-        "guides_with_early": sum(
-            1 for c in ((guides_payload or {}).get("comps") or []) if c.get("early_units")
-        ),
+        **_guide_counts(guides_payload),
     }
     if guides_error:
         diag["guides_error"] = guides_error

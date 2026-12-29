@@ -81,8 +81,55 @@ def pixel_box(box, image):
     return tuple(round(v * size / 1000) for v, size in zip(box, [image.width, image.height, image.width, image.height]))
 
 
-def read_recap_stars(image, box):
-    """Read marks actually drawn below a recap portrait; never infer from identity."""
+def _read_jcc_recap_stars(image, box):
+    """Read the centered badge row. The last portrait may be clipped, so scale by width."""
+    x, y, w, _ = box
+    if w < 10:
+        return None
+    patch = image.crop((x, y - round(w*.18), x+w, y + round(w*.08)))
+    r, g, b = np.asarray(patch.convert("RGB"), dtype=np.int16).transpose(2, 0, 1)
+    silver = (r > 140) & (g > 150) & (b > 165) & (b >= r - 12)
+    warm = (r > 130) & (g > 65) & (g < r) & (b < g*.82)
+
+    def marks(mask):
+        _, _, stats, centers = cv2.connectedComponentsWithStats(mask.astype(np.uint8))
+        return sorted((cx / w, cy, area, mw)
+                      for (_, _, mw, mh, area), (cx, cy) in zip(stats[1:], centers[1:])
+                      if .10*w <= mw <= .30*w and .09*w <= mh <= .26*w
+                      and .008*w*w <= area <= .047*w*w
+                      and .14*w <= cx <= .86*w and .08*w <= cy <= .22*w)
+
+    def single_star(group):
+        # Allow one pixel of centroid quantization at the top edge of a 55 px portrait.
+        top = [(x, y, area) for x, y, area, mw in group if y <= .17*w + 1 and mw <= .28*w]
+        primary = max((area for x, _, area in top if abs(x - .5) <= .07), default=0)
+        return primary > 0 and sum(y <= .14*w or area >= .45 * primary for _, y, area in top) == 1
+
+    def is_pair(xs):
+        return len(xs) == 2 and abs(xs[0] - .34) <= .065 and abs(xs[1] - .66) <= .065
+
+    # Multi-star patterns remain identifiable when the damage panel reorders its rows.
+    bright = marks(silver)
+    if is_pair([x for x, _, _, mw in bright if mw <= .28*w]):
+        return 2
+    # Compression may join a badge to portrait highlights. Accept a wider
+    # component only for a level pair at the top edge.
+    top = [(x, y) for x, y, _, _ in bright if y <= .17*w + 1]
+    if is_pair([x for x, _ in top]) and abs(top[0][1] - top[1][1]) <= .025*w:
+        return 2
+    copper = marks(warm)
+    triple = [x for x, _, _, mw in copper if mw <= .28*w]
+    if len(triple) == 3 and all(abs(a-b) <= .08 for a, b in zip(triple, (.2, .5, .8))):
+        return 3
+    if single_star(bright) or single_star(copper):
+        return 1
+    return None
+
+
+def read_recap_stars(image, box, *, client_mode="tft"):
+    """Read the client's visible recap badges independently of portrait identity."""
+    if client_mode == "jcc":
+        return _read_jcc_recap_stars(image, box)
     x, y, w, h = box
     left, right = max(0, round(x + w*.13)), min(image.width, round(x + w*.87))
     top, bottom = max(0, round(y + h*.77)), min(image.height, round(y + h*1.08))
@@ -216,6 +263,39 @@ def normalized_box(rect, image):
     return [float(round(float(value)/size*1000, 2)) for value, size in zip(rect, [image.width, image.height, image.width, image.height])]
 
 
+def _recover_jcc_inventory(image, icons, output):
+    """Recover missing contours along the packed JCC inventory column."""
+    height = image.height
+    pitch = height * .05
+    first = height * .204
+    half = round(height * .020)
+    centers = [(.5 * (x0 + x1), .5 * (y0 + y1))
+               for row in output if row["status"] == "matched"
+               for x0, y0, x1, y1 in [pixel_box(row["bbox"], image)]]
+    # Contours may cover only the inner artwork. Limit drift from the calibrated column.
+    med_cx = np.median([x for x, _ in centers]) if centers else height * .0472
+    cx = round(np.clip(med_cx, height * .0465, height * .0475))
+    occupied = {round((y - first) / pitch) for _, y in centers}
+    # A confirmed top slot can seed recovery when all square contours are fragmented.
+    last = max(occupied, default=-1)
+    for index in range(10):
+        if index in occupied:
+            continue
+        cy = round(first + index * pitch)
+        box = normalized_box((cx-half, cy-half, cx+half, cy+half), image)
+        row = icons.identify(image, box)
+        # Grid probes lack contour evidence. Require a stronger icon match to
+        # exclude low-contrast arena textures beyond the last occupied slot.
+        if row["status"] != "matched" or row["score"] < .84 or row["margin"] < .16:
+            if index > last:
+                break
+            continue
+        output[:] = [old for old in output if old["status"] == "matched"
+                     or abs(sum(old["bbox"][1::2]) * height / 2000 - cy) > pitch * .45]
+        output.append(row)
+    output.sort(key=lambda row: row["bbox"][1])
+
+
 def scan_inventory(image, icons, client_mode="tft"):
     width, height = image.size
     is_jcc = str(client_mode or "tft").strip().lower() == "jcc"
@@ -264,6 +344,8 @@ def scan_inventory(image, icons, client_mode="tft"):
             output.append({"status": "empty", "bbox": normalized_box(box, image)})
         else:
             output.append(icons.identify(image, normalized_box(box, image)))
+    if is_jcc and output:
+        _recover_jcc_inventory(image, icons, output)
     # In JCC, left-rail items pack strictly from the top slot (~y=180..275/1000) downward.
     # An isolated "Emblem" hit floating below y=300/1000 with zero matched items above it is arena background noise.
     if is_jcc and output:
@@ -286,34 +368,63 @@ def scan_inventory(image, icons, client_mode="tft"):
 def scan_unit_slots(image, icons):
     """Locate own-color health bars, then verify the three equipment positions."""
     width, height = image.size
+    is_jcc = (getattr(getattr(icons, "catalog", None), "pack", None) or {}).get("client_mode") == "jcc"
     # Apply the channel ratios only to possible bar pixels, keeping the board in uint8.
     x0, y0 = round(width*.13), round(height*.18)
     board = image.crop((x0, y0, round(width*.885), round(height*.80)))
     frame = np.asarray(board if board.mode == "RGB" else board.convert("RGB"))
-    mask = cv2.inRange(frame, (0, 151, 0), (139, 255, 154))
+    mask = cv2.inRange(frame, (0, 151, 0), (185, 255, 190))
     pixels = cv2.findNonZero(mask)
     if pixels is None:
         return []
     cols, rows = pixels.reshape(-1, 2).T
-    r, g, b = frame[rows, cols].T
-    mask[rows, cols] = (g > r*1.4) & (g > b*1.25)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, max(10, round(height*.012))), np.uint8),
+    r, g, b = frame[rows, cols].T.astype(np.int16)
+    mask[rows, cols] = (g > r*1.28) & (g > b*1.22) & (g-r >= 35) & (g-b >= 35)
+    # Bridge dark HP ticks before filtering short runs. An odd kernel keeps the icon anchor centered.
+    tick_width = max(3, round(height*.0028) | 1)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, tick_width), np.uint8))
+    # JCC can show just a sliver of HP in combat. Verify the full-width dark rail below it.
+    run = max(3, round(height*.002)) if is_jcc else max(10, round(height*.012))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, run), np.uint8),
                             borderType=cv2.BORDER_CONSTANT, borderValue=0)
     _, _, components, _ = cv2.connectedComponentsWithStats(mask)
+
+    def is_bar(x, y, w, h):
+        if not is_jcc:
+            return height*.015 <= w <= height*.10 and 2 <= h <= height*.012 and w/h > 3
+        if not (run <= w <= height*.07 and 2 <= h <= height*.006):
+            return False
+        rail_width = round(height*.056)
+        rail = frame[y+round(height*.005):y+round(height*.0083), x:x+rail_width]
+        # The mana portion can be blue, but neither red nor green should be bright.
+        return (rail.size and rail.shape[1] == rail_width
+                and np.mean((rail[:, :, 0] < 70) & (rail[:, :, 1] < 145)) > .75)
+
     bars = sorted([(x0+int(x), y0+int(y), int(w), int(h)) for x, y, w, h, _ in components[1:]
-                   if height*.015 <= w <= height*.10 and 2 <= h <= height*.012 and w/max(1, h) > 3], key=lambda rect: (rect[1], rect[0]))
+                   if is_bar(x, y, w, h)], key=lambda rect: (rect[1], rect[0]))
     merged = []
+    max_width = height * (.075 if is_jcc else .11)
     for bar in bars:
-        if merged and abs(bar[1]-merged[-1][1]) <= height*.003 and 0 <= bar[0]-(merged[-1][0]+merged[-1][2]) <= height*.008:
-            old = merged[-1]
-            merged[-1] = (old[0], min(old[1], bar[1]), bar[0]+bar[2]-old[0], max(old[3], bar[3]))
+        x, y, w, h = bar
+        for i, (ox, oy, ow, oh) in enumerate(merged):
+            if abs(y - oy) > height*.004:
+                continue
+            left, right = min(x, ox), max(x+w, ox+ow)
+            gap = max(x, ox) - min(x+w, ox+ow)
+            if gap <= height*.045 and right-left <= max_width:
+                merged[i] = (left, min(y, oy), right-left, max(h, oh))
+                break
         else:
             merged.append(bar)
     output = []
     for x, y, w, h in merged[:23]:
-        size = round(height*.0250)
-        step = round(height*.0232)
-        start_x, start_y = x-round(height*.0116), y+round(height*.0098)
+        if is_jcc:
+            # Anchor to the bar center even when compression trims its top and bottom.
+            size, step = round(height*.023), round(height*.0236)
+            start_x, start_y = x-round(height*.0111), y+h//2+round(height*.0104)
+        else:
+            size, step = round(height*.0250), round(height*.0232)
+            start_x, start_y = x-round(height*.0116), y+round(height*.0098)
         equipment = []
         left, top = max(0, start_x-5), max(0, start_y-5)
         region = np.asarray(image.crop((left, top, min(width, start_x+size*3+6), min(height, start_y+size+6))).convert("RGB"))
@@ -346,6 +457,11 @@ def scan_unit_slots(image, icons):
         def _accept_unit_match(m, *, strict_first: bool = False) -> bool:
             if m.get("status") != "matched" or is_consumable(m.get("id")):
                 return False
+            if is_jcc:
+                # A flat blue floor can correlate with Tear in RGB but has no icon texture.
+                patch = image.crop(pixel_box(m["bbox"], image)).convert("L")
+                if np.std(np.asarray(patch)) < 18:
+                    return False
             sc = float(m.get("score") or 0.0)
             mg = float(m.get("margin") or 0.0)
             if strict_first:
@@ -362,6 +478,9 @@ def scan_unit_slots(image, icons):
             xx = start_x + index*step
             box = (xx, start_y, xx+size, start_y+size)
             match = icons.identify(image, normalized_box(box, image))
+            if is_jcc and previous_matched and match.get("status") != "matched" and step > size:
+                box = (xx, start_y, xx+step, start_y+step)
+                match = icons.identify(image, normalized_box(box, image))
             previous_matched = _accept_unit_match(match, strict_first=(detected_count == 0 and index == 0))
             if previous_matched:
                 matches.append(match)
@@ -394,7 +513,7 @@ def scan_unit_slots(image, icons):
                 min(width, x+max(w, round(height*.064))+round(height*.035)), min(round(height*.82), y+round(height*.13)))
         output.append({"slot": len(output), "location": "bench" if y > height*.66 else "board", "bbox": normalized_box(body, image),
                        "healthbar": normalized_box((x, y, x+w, y+h), image), "items": [item["id"] for item in equipment],
-                       "item_count": detected_count or None, "item_evidence": equipment})
+                       "item_count": (len(equipment) if is_jcc else detected_count) or None, "item_evidence": equipment})
     return output
 
 

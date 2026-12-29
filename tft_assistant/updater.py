@@ -56,7 +56,9 @@ PARALLEL_WORKERS = 4
 PARALLEL_MIN_BYTES = 2 * 1024 * 1024      # Enable 4-thread Range chunks for files >= 2 MB
 DEFAULT_MIN_ZIP_BYTES = 10 * 1024 * 1024  # 10 MB guard against HTML error pages for full portable zip
 DEFAULT_MIN_PATCH_BYTES = 512 * 1024      # 512 KB guard for incremental patch zip
-DEFAULT_MIN_SPEED_BPS = 100 * 1024        # 100 KB/s low-speed failover threshold when backup mirrors remain
+DEFAULT_MIN_SPEED_BPS = 200 * 1024        # 200 KB/s low-speed failover threshold when backup mirrors remain
+DEFAULT_PROBE_BYTES = 256 * 1024          # 256 KB probe window to expose proxy throttling beyond TCP IW10
+DEFAULT_PROBE_TIMEOUT = 3.5               # Enough for GitHub 302+TLS handshake while failing fast if unreachable
 RUNTIME_BINARY_EXTS = frozenset({".dll", ".pyd", ".onnx", ".so"})
 
 
@@ -66,6 +68,10 @@ class UpdateError(RuntimeError):
 
 class UpdateCancelledError(UpdateError):
     """Raised when the user cancels an active update download."""
+
+
+class _SlowMirrorError(UpdateError):
+    """Internal signal that a mirror is throttled and should fail over directly to the next node."""
 
 
 def is_frozen_portable() -> bool:
@@ -456,11 +462,17 @@ def _probe_download_candidate(
     label: str,
     url: str,
     *,
-    timeout: float = 2.6,
-    probe_bytes: int = 65536,
+    timeout: float = DEFAULT_PROBE_TIMEOUT,
+    probe_bytes: int = DEFAULT_PROBE_BYTES,
+    reference_bytes: int = 16 * 1024 * 1024,
 ) -> tuple[bool, float, str, str, bool, int]:
-    """Probe a candidate URL with a tiny ranged GET (64 KB) to measure throughput, Range support & total size."""
-    t0 = time.monotonic()
+    """Probe a candidate URL with a ranged GET (default 256 KB) and score effective transfer throughput.
+
+    Measures body transfer speed separately from connection/302-redirect TTFB so high-bandwidth
+    direct sources (e.g. GitHub Releases with a ~1s 302 redirect) are not outranked by heavily
+    throttled proxies that respond faster on the first byte.
+    """
+    t_start = time.monotonic()
     try:
         req = urllib.request.Request(
             url,
@@ -470,13 +482,22 @@ def _probe_download_candidate(
             },
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
+            t_headers = time.monotonic()
             status = getattr(resp, "status", 200) or 200
             if status >= 400:
                 return False, 0.0, label, url, False, 0
             ctype = str(resp.headers.get("Content-Type") or "").lower()
             if "text/html" in ctype:
                 return False, 0.0, label, url, False, 0
-            data = resp.read(probe_bytes)
+            chunks: list[bytes] = []
+            got = 0
+            while got < probe_bytes:
+                part = resp.read(min(65536, probe_bytes - got))
+                if not part:
+                    break
+                chunks.append(part)
+                got += len(part)
+            data = b"".join(chunks)
             if not data or data[:2] != b"PK":
                 return False, 0.0, label, url, False, 0
             supports_range = (status == 206)
@@ -486,8 +507,12 @@ def _probe_download_candidate(
                 tail = crange.rsplit("/", 1)[-1].strip()
                 if tail.isdigit():
                     total_size = int(tail)
-            elapsed = max(0.02, time.monotonic() - t0)
-            return True, len(data) / elapsed, label, url, supports_range, total_size
+            ttfb = max(0.0, t_headers - t_start)
+            body_elapsed = max(0.015, time.monotonic() - t_headers)
+            body_bps = len(data) / body_elapsed
+            ref_size = max(4 * 1024 * 1024, min(int(reference_bytes or 16 * 1024 * 1024), 32 * 1024 * 1024))
+            effective_bps = ref_size / (ttfb + (ref_size / max(1.0, body_bps)))
+            return True, effective_bps, label, url, supports_range, total_size
     except Exception:
         return False, 0.0, label, url, False, 0
 
@@ -495,8 +520,9 @@ def _probe_download_candidate(
 def rank_download_candidates(
     candidates: list[tuple[str, str]],
     *,
-    probe_timeout: float = 2.6,
-    probe_bytes: int = 65536,
+    probe_timeout: float = DEFAULT_PROBE_TIMEOUT,
+    probe_bytes: int = DEFAULT_PROBE_BYTES,
+    reference_bytes: int = 16 * 1024 * 1024,
 ) -> list[tuple[str, str]]:
     """Concurrently race all download nodes and sort fastest reachable mirrors first."""
     if len(candidates) <= 1:
@@ -505,7 +531,14 @@ def rank_download_candidates(
     rest: list[tuple[int, str, str]] = []
     with ThreadPoolExecutor(max_workers=min(10, len(candidates))) as pool:
         fut_map = {
-            pool.submit(_probe_download_candidate, lbl, u, timeout=probe_timeout, probe_bytes=probe_bytes): (idx, lbl, u)
+            pool.submit(
+                _probe_download_candidate,
+                lbl,
+                u,
+                timeout=probe_timeout,
+                probe_bytes=probe_bytes,
+                reference_bytes=reference_bytes,
+            ): (idx, lbl, u)
             for idx, (lbl, u) in enumerate(candidates)
         }
         for fut in as_completed(fut_map):
@@ -533,6 +566,9 @@ def _download_parallel_chunks(
     timeout: float = 7.0,
     progress_cb=None,
     cancel_event=None,
+    min_speed_bps: float = 0.0,
+    slow_check_after: float = 4.0,
+    has_fallback: bool = False,
 ) -> tuple[int, str]:
     """Download a 206-capable URL in parallel HTTP Range chunks, then assemble & compute SHA-256."""
     import threading as _threading
@@ -549,7 +585,8 @@ def _download_parallel_chunks(
 
     chunk_files = [part_path.with_name(f"{part_path.name}.c{i}") for i, _, _ in ranges]
     lock = _threading.Lock()
-    state = {"downloaded": 0, "last_emit": 0.0}
+    abort_event = _threading.Event()
+    state = {"downloaded": 0, "last_emit": 0.0, "slow_msg": ""}
     t0 = time.monotonic()
 
     def _fetch_range(idx: int, start: int, end: int) -> None:
@@ -559,6 +596,8 @@ def _download_parallel_chunks(
         for attempt in range(2):
             if cancel_event is not None and cancel_event.is_set():
                 raise UpdateCancelledError("已取消下载")
+            if abort_event.is_set():
+                raise _SlowMirrorError(state["slow_msg"] or "并发下载过慢")
             cur_start = start + got
             req = urllib.request.Request(
                 url,
@@ -577,6 +616,8 @@ def _download_parallel_chunks(
                         while True:
                             if cancel_event is not None and cancel_event.is_set():
                                 raise UpdateCancelledError("已取消下载")
+                            if abort_event.is_set():
+                                raise _SlowMirrorError(state["slow_msg"] or "并发下载过慢")
                             buf = resp.read(CHUNK_SIZE)
                             if not buf:
                                 break
@@ -588,17 +629,34 @@ def _download_parallel_chunks(
                             with lock:
                                 state["downloaded"] += len(buf)
                                 now_t = time.monotonic()
+                                elapsed = max(0.05, now_t - t0)
+                                spd = state["downloaded"] / elapsed
+                                if (
+                                    has_fallback
+                                    and min_speed_bps > 0
+                                    and elapsed >= slow_check_after
+                                    and spd < min_speed_bps
+                                    and state["downloaded"] < total_size * 0.75
+                                ):
+                                    kb_s = spd / 1024.0
+                                    if not state["slow_msg"]:
+                                        state["slow_msg"] = f"并发下载过慢（{kb_s:.0f} KB/s）"
+                                        if progress_cb:
+                                            progress_cb(0, total_size, 0.0, f"{label} 较慢（{kb_s:.0f} KB/s），自动切换下一个节点...")
+                                    abort_event.set()
+                                    raise _SlowMirrorError(state["slow_msg"])
                                 if progress_cb and (now_t - state["last_emit"] >= 0.12 or state["downloaded"] >= total_size):
-                                    spd = state["downloaded"] / max(0.05, now_t - t0)
                                     progress_cb(state["downloaded"], total_size, spd, f"正在并发加速从 {label} 下载...")
                                     state["last_emit"] = now_t
                             if got >= expected_len:
                                 break
                 if got >= expected_len:
                     return
-            except UpdateCancelledError:
+            except (UpdateCancelledError, _SlowMirrorError):
                 raise
             except Exception:
+                if abort_event.is_set():
+                    raise _SlowMirrorError(state["slow_msg"] or "并发下载过慢")
                 if attempt >= 1 or got == 0:
                     raise
                 time.sleep(0.35)
@@ -722,7 +780,14 @@ def download_release_zip(
         probed_rest: list[tuple[int, str, str]] = []
         with ThreadPoolExecutor(max_workers=min(10, len(candidates))) as pool:
             fut_map = {
-                pool.submit(_probe_download_candidate, lbl, u, timeout=2.6, probe_bytes=65536): (idx, lbl, u)
+                pool.submit(
+                    _probe_download_candidate,
+                    lbl,
+                    u,
+                    timeout=DEFAULT_PROBE_TIMEOUT,
+                    probe_bytes=DEFAULT_PROBE_BYTES,
+                    reference_bytes=expected_size or 16 * 1024 * 1024,
+                ): (idx, lbl, u)
                 for idx, (lbl, u) in enumerate(candidates)
             }
             for fut in as_completed(fut_map):
@@ -771,10 +836,12 @@ def download_release_zip(
                         label, url, part_path, known_range_total,
                         workers=PARALLEL_WORKERS, timeout=timeout,
                         progress_cb=progress_cb, cancel_event=cancel_event,
+                        min_speed_bps=min_speed_bps, slow_check_after=slow_check_after,
+                        has_fallback=has_fallback,
                     )
                     total = known_range_total
                     used_parallel = True
-                except UpdateCancelledError:
+                except (UpdateCancelledError, _SlowMirrorError):
                     raise
                 except Exception:
                     used_parallel = False

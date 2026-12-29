@@ -42,7 +42,7 @@ from ..data import (
 from ..hotkeys import CaptureHotkey, load_hotkey_config
 from ..jcc_data import (
     JCC_GUIDE_PROVIDER, JCC_PROVIDER, apply_jcc_snapshot, fetch_dataj_snapshot,
-    fetch_jcc_rankings_mirror, load_local_jcc_snapshot, save_local_jcc_snapshot,
+    fetch_jcc_rankings_mirror, load_local_jcc_snapshot, restore_cached_guides, save_local_jcc_snapshot,
 )
 from ..lookup import compare_augments, find_comp
 from ..match_history import (
@@ -195,6 +195,21 @@ def is_new_match_transition(prev_scan, new_scan):
     return False
 
 
+def _diagnostic_match_id(reason=None):
+    log = debug.get_log()
+    if log is None:
+        return None
+    if reason is not None:
+        log.new_match(reason)
+    return log.match_id
+
+
+def _upgrade_from_copies(copies):
+    if copies >= 9:
+        return 3
+    return 2 if copies >= 3 else 0
+
+
 class QtApp(QMainWindow):
     """Main PySide6 window hosting Frosted Obsidian Glass quick lookup & in-game overlay."""
 
@@ -283,7 +298,7 @@ class QtApp(QMainWindow):
         self.scan_stabilizer = BoardScanStabilizer()
         self.direction_stabilizer = DirectionStabilizer()
         self.match_history = MatchHistoryStore()
-        self.match_recorder = MatchSessionRecorder(client_mode=self.game_client)
+        self.match_recorder = MatchSessionRecorder(client_mode=self.game_client, match_id=_diagnostic_match_id())
         self.last_augment_comparison = None
         self._active_aug_session = None
         self._last_auto_aug_round = None
@@ -871,7 +886,7 @@ class QtApp(QMainWindow):
         mode = "jcc" if str(mode or "").strip().lower() == "jcc" else "tft"
         if getattr(self, "game_client", None) and self.game_client != mode:
             self._archive_current_match(end_reason="client_switch", status="incomplete")
-            self.match_recorder.reset(client_mode=mode)
+            self.match_recorder.reset(client_mode=mode, match_id=_diagnostic_match_id("client_switch"))
         self.game_client = mode
         if hasattr(self, "client_switch") and self.client_switch.value() != mode:
             self.client_switch.set_value(mode, emit=False)
@@ -1017,7 +1032,7 @@ class QtApp(QMainWindow):
                 if isinstance(snap, dict) and not (isinstance(snap.get("guides"), dict) and snap["guides"].get("comps")):
                     prev_snap = load_local_jcc_snapshot(season)
                     if prev_snap and isinstance(prev_snap.get("guides"), dict) and prev_snap["guides"].get("comps"):
-                        snap["guides"] = prev_snap["guides"]
+                        restore_cached_guides(snap, prev_snap["guides"])
                 save_local_jcc_snapshot(snap, season=season)
                 self.jcc_sync_results.put((snap, None))
             except Exception as err:
@@ -1199,6 +1214,10 @@ class QtApp(QMainWindow):
             age = time.time() - float(payload.get("updated_at") or 0.0)
             if age < 0 or age > 45 * 60:
                 return
+            if self.match_recorder.restore_active_state(payload.get("match_recorder")):
+                log = debug.get_log()
+                if log is not None:
+                    log.match = self.match_recorder.match_id
             valid_augs = (self.catalog.entities.get("augments") or {})
             restored = [aid for aid in (payload.get("owned_augments") or ()) if aid in valid_augs][:4]
             if restored:
@@ -1214,8 +1233,6 @@ class QtApp(QMainWindow):
             saved_stage = _parse_stage_tuple(payload.get("stage"))
             if saved_stage is not None:
                 self._match_peak_stage = saved_stage
-            if isinstance(payload.get("match_recorder"), dict):
-                self.match_recorder.restore_active_state(payload["match_recorder"])
         except (OSError, ValueError, TypeError, AttributeError):
             pass
 
@@ -2236,25 +2253,20 @@ class QtApp(QMainWindow):
                 ext[uid] = 1
 
     def _track_match_shop_purchases(self, shop_units, shop_upgrade_ready=None):
-        """Full-match zero-false-positive 2★/3★ inference via shop purchase counting + external copies."""
-        cur = list((shop_units or [])[:5])
-        if len(cur) < 5:
-            cur.extend([None] * (5 - len(cur)))
-        if not any(cur):
+        """Infer upgrades from purchased and external copies. Click flashes can mimic upgrade glows."""
+        if not shop_units:
             return False
-
+        cur = list(shop_units[:5])
+        cur.extend([None] * (5 - len(cur)))
         base = getattr(self, "_prev_match_shop", None)
-        if base is None or len(base) != 5:
-            self._prev_match_shop = list(cur)
-            self._prev_match_upgrade_slots = [False] * 5
-            self._match_counted_slots = {}
-            self._match_flickered_slots = set()
-            self._match_pending_vanish = {}
-            return False
-
-        # Brand-new shop roll appeared -> reset baseline
-        replaced_new = sum(1 for a, b in zip(base, cur) if b is not None and a is not None and a != b)
-        if replaced_new >= 1:
+        if not any(cur):
+            # The baseline retains previously purchased slots for flicker rollback.
+            # Only a complete observation of the last one or two cards can empty the shop.
+            remaining = sum(1 for i, uid in enumerate(base or ()) if uid and i not in self._match_counted_slots)
+            if len(shop_units) < 5 or not 1 <= remaining <= 2:
+                return False
+        # A replacement indicates a new roll, even if other slots also vanished.
+        if not base or len(base) != 5 or any(a and b and a != b for a, b in zip(base, cur)):
             self._prev_match_shop = list(cur)
             self._prev_match_upgrade_slots = [False] * 5
             self._match_counted_slots = {}
@@ -2266,10 +2278,6 @@ class QtApp(QMainWindow):
         for idx, (a, b) in enumerate(zip(base, cur)):
             if a is None and b is not None:
                 base[idx] = b
-
-        kept_same = sum(1 for a, b in zip(base, cur) if a and b and a == b)
-        if kept_same < 1:
-            return False
 
         changed_stars = False
         flickered = getattr(self, "_match_flickered_slots", None)
@@ -2286,25 +2294,26 @@ class QtApp(QMainWindow):
             if cur[idx] is not None:
                 pending_vanish.pop(idx, None)
 
-        # Self-healing rollback if an OCR flicker falsely counted a slot that immediately reappeared
+        # Recompute after rollback because two identical cards can reappear in either order.
+        ext_copies = getattr(self, "external_unit_copies", None) or {}
         for idx in list(self._match_counted_slots):
-            uid, _, prev_inf = self._match_counted_slots[idx]
+            uid = self._match_counted_slots[idx]
             if cur[idx] == uid:
                 rem = self.match_bought_counts.get(uid, 0) - 1
                 if rem <= 0:
                     self.match_bought_counts.pop(uid, None)
                 else:
                     self.match_bought_counts[uid] = rem
-                if prev_inf == 0:
+                inferred = _upgrade_from_copies(rem + int(ext_copies.get(uid, 0) or 0))
+                if inferred == 0:
                     self.inferred_unit_stars.pop(uid, None)
                 else:
-                    self.inferred_unit_stars[uid] = prev_inf
+                    self.inferred_unit_stars[uid] = inferred
                 del self._match_counted_slots[idx]
                 # Quarantine this slot on the current roll so repeated single-frame OCR flickers require 2 frames
                 flickered.add(idx)
                 changed_stars = True
 
-        ext_copies = getattr(self, "external_unit_copies", None) or {}
         # Count newly bought (vanished) shop slots at most once per roll
         for idx, (a, b) in enumerate(zip(base, cur)):
             if a and b is None and idx not in self._match_counted_slots:
@@ -2314,16 +2323,11 @@ class QtApp(QMainWindow):
                         continue
                     pending_vanish.pop(idx, None)
                 prev_inf = int(self.inferred_unit_stars.get(a, 0) or 0)
-                self._match_counted_slots[idx] = (a, False, prev_inf)
+                self._match_counted_slots[idx] = a
                 new_cnt = self.match_bought_counts.get(a, 0) + 1
                 self.match_bought_counts[a] = new_cnt
                 ext_n = int(ext_copies.get(a, 0) or 0)
-                total_cnt = new_cnt + ext_n
-                new_star = prev_inf
-                if total_cnt >= 9:
-                    new_star = max(new_star, 3)
-                elif total_cnt >= 3:
-                    new_star = max(new_star, 2)
+                new_star = _upgrade_from_copies(new_cnt + ext_n)
                 if new_star > prev_inf:
                     self.inferred_unit_stars[a] = new_star
                     changed_stars = True
@@ -3308,7 +3312,8 @@ class QtApp(QMainWindow):
         if self.unlocked_champions:
             stabilized["unlocked_units"] = sorted(self.unlocked_champions)
         self._track_stage1_shop_purchases(stabilized.get("stage"), stabilized.get("shop_units"))
-        self._track_match_shop_purchases(stabilized.get("shop_units"), stabilized.get("shop_upgrade_ready"))
+        if not (stabilized.get("augment_choices") or stabilized.get("armory_choices")):
+            self._track_match_shop_purchases(stabilized.get("shop_units"), stabilized.get("shop_upgrade_ready"))
         self._record_external_board_copies(stabilized)
         self._inject_unit_star_overrides(stabilized)
         st_s = str(stabilized.get("stage") or "")
@@ -3554,6 +3559,7 @@ class QtApp(QMainWindow):
             stabilized, catalog=catalog, target_comp=target_name, top_comp=top, owned_augments=self.owned_augments
         )
         if trigger != "image":
+            previous_peak = self.match_recorder.peak_stage
             self.match_recorder.observe_scan(
                 raw_scan_snapshot,
                 stabilized,
@@ -3568,6 +3574,9 @@ class QtApp(QMainWindow):
                 season=catalog.season if catalog else None,
                 patch=catalog.patch if catalog else None,
             )
+            peak = self.match_recorder.peak_stage
+            if peak is not None and peak[0] >= 2 and peak != previous_peak:
+                self._save_active_match_state()
         self.set_status(f"盘面扫描完成（{elapsed:.0f}ms）· {rec['headline']}（首选：{top}）")
         debug.record("board.scan_completed", trigger=trigger, elapsed_ms=elapsed, stage=stabilized.get("stage"),
                      level=stabilized.get("level"), gold=stabilized.get("gold"), hud_raw=stabilized.get("hud_raw"),
@@ -4490,7 +4499,8 @@ class QtApp(QMainWindow):
                         QTimer.singleShot(120, self._trigger_armory_fast_scan)
                 self._track_stage1_shop_purchases(self.last_board_scan.get("stage"), shop_units)
                 prev_bought = dict(getattr(self, "match_bought_counts", None) or {})
-                stars_changed = self._track_match_shop_purchases(shop_units, shop_upgrade_ready)
+                modal = self.last_board_scan.get("armory_choices") or getattr(self, "_active_aug_session", None)
+                stars_changed = False if modal else self._track_match_shop_purchases(shop_units, shop_upgrade_ready)
                 self._inject_unit_star_overrides(self.last_board_scan)
                 cur_bought = getattr(self, "match_bought_counts", None) or {}
                 if stars_changed or cur_bought != prev_bought:
@@ -4572,6 +4582,7 @@ class QtApp(QMainWindow):
         """Reset per-match state (target comp, owned augments, excluded comps, collab, timeline)."""
         self._archive_current_match(end_reason=reason, status="completed")
         self.match_recorder.reset(
+            match_id=_diagnostic_match_id(reason),
             client_mode=self.game_client,
             season=self.catalog.season if self.catalog else None,
             patch=self.catalog.patch if self.catalog else None,
@@ -4643,8 +4654,6 @@ class QtApp(QMainWindow):
         self.quick_lookup_overlay.panel.refresh_target()
         if reason in ("auto_new_match", "new_game_window"):
             self.set_status("检测到新对局开始，已自动解锁上局锁阵并重置本局状态。")
-        if debug.get_log():
-            debug.get_log().new_match(reason)
 
     def new_state(self):
         self.capture_generation += 1

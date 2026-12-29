@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0_(No_Claude)-d9b36c?style=flat-square" alt="License: MITNC-1.0" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.1.0-5cc8ff?style=flat-square" alt="Version: v2.1.0" />
+  <img src="https://img.shields.io/badge/Version-v2.1.1-5cc8ff?style=flat-square" alt="Version: v2.1.1" />
   <img src="https://img.shields.io/badge/Platform-云顶之弈_PC_%7C_金铲铲之战_PC-48c78e?style=flat-square" alt="Platforms" />
 </p>
 
@@ -15,13 +15,17 @@
   无付费 API 依赖 · 不读取内存 · 不模拟键鼠操作 · 100% 绿色合规<br/>
   <strong>官方玩家交流与反馈 QQ 群：<code>1051977533</code></strong><br/>
   <strong><a href="https://ifdian.net/a/NekodakeRise">爱发电随缘支持（永久免费开源 · 纯自愿赞助）</a></strong><br/>
-  <sub>特别鸣谢赞助者：<strong>馒头</strong>、<strong>六百个提莫</strong>、<strong>淡墨</strong>、<strong>oyenne</strong>、<strong>波奇</strong>、<strong>黑山老妖</strong>、<strong>乐乐乐乐乐</strong>、<strong>AAA直升机批发科比</strong>（以及 2 位不留名支持者 · 发电后欢迎私信或进群补充署名）</sub>
+  <sub>特别鸣谢赞助者：<strong>馒头</strong>、<strong>包子</strong>、<strong>六百个提莫</strong>、<strong>淡墨</strong>、<strong>oyenne</strong>、<strong>波奇</strong>、<strong>黑山老妖</strong>、<strong>乐乐乐乐乐</strong>、<strong>AAA直升机批发科比</strong>（以及 3 位不留名支持者 · 发电后欢迎私信或进群补充署名）</sub>
 </p>
 
 ---
 
-## v2.0.0 重磅亮点
+## v2.1.1 & v2.1.0 最新亮点
 
+- **v2.1.1 实机深度修复（金铲铲全链路视觉加固 + 选秀/史密奇优化 + 更新测速与海克斯修复）**：
+  - 修复海克斯 **「蘑菇大礼包」误认「大百宝袋」** 及「拥抱Ⅰ / 纵深Ⅰ / 盲盒Ⅰ」识别；升级更新器为 **256 KB 真实吞吐量探针 + 并发分片低速秒切**，可直连 GitHub 或高速 CDN 时不再被低速代理抢位；
+  - 金铲铲输出统计新增 **顶边星标识别**（修复二星核心卡仍提示购买）、**2★ 青绿血条装备扫描**、独立乐队萨勒芬妮模板、黑底羁绊对齐自愈与商店/血量/金币防抖；
+  - 选秀推荐优先 **主C刚需散件/成装**，所有含史密奇阵容在 8/9 级自动标注 **最少 1~2 张解锁工具卡**，并按装备方向为高费霞动态提升国风权重。
 - **v2.1.0 重磅升级（分段位榜单 + 动态定阵权重 + 阵容码互导 + 本地对局历史复盘看板）**：
   - 云顶端支持一键切换 **全分段 / 翡翠+ / 钻石+ / 大师+ / 宗师+** MetaTFT 统计榜单（自适应样本平滑并同步打包进国内 CDN 镜像，免代理秒切）；
   - 定阵推荐升级为 **阶段动态权重**（前期 54% 装备主导、羁绊压缩至 10%，中后期 48% 英雄 + 40% 装备），叠加 **速升/经济海克斯双向调权** 与 **物/法成装方向冲突降权**；
@@ -196,6 +200,7 @@ TFT_Decision_Engine/
 
 ### 特别鸣谢赞助者
 - **馒头**
+- **包子**
 - **六百个提莫**
 - **淡墨**
 - **oyenne**
@@ -203,7 +208,7 @@ TFT_Decision_Engine/
 - **黑山老妖**
 - **乐乐乐乐乐**
 - **AAA直升机批发科比**
-- 以及 **2 位默默支持的不留名赞助者**（随时欢迎私信或进群补充署名）
+- 以及 **3 位默默支持的不留名赞助者**（随时欢迎私信或进群补充署名）
 
 ---
 

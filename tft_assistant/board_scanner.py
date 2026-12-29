@@ -76,6 +76,8 @@ _TRAIT_OCR_ALIASES = {
     "非王流": "非主流",
     "独立音乐": "独立音乐人",
     "自乐制作人": "音乐制作人",
+    "主率": "主宰",
+    "算者": "舞者",
     "主接": "主宰",
     "克典乐": "古典乐",
     "进击鼓手": "迅击鼓手",
@@ -89,6 +91,7 @@ def _parse_trait(text, confidence, catalog, *, count_hint=None):
     raw = str(text).strip()
     # Strip leading/trailing frame-edge artifacts (e.g. '」独立音乐人', '。离子火花', '法师1', '迅击鼓手1')
     raw = re.sub(r"^[」】\]|｜。·•.,，、:;_~`\-—]+", "", raw).strip()
+    raw = re.sub(r"(?<=[\u4e00-\u9fff])[/／]\d+$", "", raw)
     explicit_count = 0
     # Detect border-line + digit glue like '12 经纪人' (vertical frame border read as '1' before '2').
     # No S19 trait activates past 10 units, so leading '1[2-9]' followed by non-digit is always the second digit.
@@ -112,6 +115,11 @@ def _parse_trait(text, confidence, catalog, *, count_hint=None):
             if name in _TRAIT_OCR_ALIASES:
                 name = _TRAIT_OCR_ALIASES[name]
         identifier = catalog.resolve(name, "traits")
+    if not identifier and re.search(r"[\u4e00-\u9fff][a-z]$", name):
+        prefix = _TRAIT_OCR_ALIASES.get(name[:-1], name[:-1])
+        identifier = catalog.resolve(prefix, "traits")
+        if identifier:
+            name = prefix
     if not identifier and len(name) >= 3 and confidence >= .70:
         # Check exact-length/1-edit distance against official trait names BEFORE substring match_ocr
         # so 1-char OCR errors on '音乐制作人' (e.g. '自乐制作人') NEVER get hijacked by TW alias '制作人' (Sona)!
@@ -339,6 +347,10 @@ _AUG_OCR_ALIASES: dict[str, str] = {
 # Known RapidOCR character confusions for Traditional Chinese shop names containing rare CJK glyphs
 # absent from RapidOCR's default zh_CN dictionary (e.g. '犽' -> '狂'/'冴'/'牙').
 _SHOP_OCR_ALIASES: dict[str, str] = {
+    "烟": "DA_Jhin19",
+    "译丽": "DA_Zeri19",
+    "荷尔": "DA_Rell19",
+    "满尔": "DA_Rell19",
     "狂凝": "DA_Yone19",
     "冴凝": "DA_Yone19",
     "牙凝": "DA_Yone19",
@@ -615,6 +627,26 @@ def _resolve_shop_champion(text, catalog):
     return None
 
 
+def _read_shop_label(text, score, label, catalog, client_mode):
+    if not text or score < .50:
+        return None
+    if score >= .58:
+        return _resolve_shop_champion(text, catalog)
+    # Only relax confidence for a visible JCC card with contrasting text on a dark strip.
+    if client_mode != "jcc" or not label.size:
+        return None
+    # Purple cards have a saturated blue channel even in the background.
+    value = label.min(axis=2)
+    if np.mean(value < 125) < .45 or np.count_nonzero(value > 145) < 10:
+        return None
+    name = str(text).strip().rstrip("：:。，,.")
+    if not re.fullmatch(r"[\u4e00-\u9fff]+", name) or len(name) == 2:
+        return None
+    if len(name) == 1:
+        return catalog.resolve(name, "champions")
+    return _resolve_shop_champion(name, catalog)
+
+
 def _detect_shop_upgrade_ready(rgb_strip, ox_px, oy_px, cw, ch, shop_dx, shop_dy, shop_sc):
     """Detect TFT's native 2-star / 3-star upgrade-ready silver-white glow on each of the 5 shop slots (~0.05ms).
 
@@ -727,7 +759,7 @@ def _find_player_hp_crops(image, client_mode="tft"):
     if str(client_mode or "tft").strip().lower() == "jcc":
         # Golden Spatula PC right HP rail: 8 rows at y=0.165..0.640, x=w-0.180*h..w-0.072*h.
         # The local player's row has a larger vertically-centered italic HP digit with NO username text below it
-        # and NO crossed-swords icon to its left. Use relative brightness so dimmed augment modals work too.
+        # and no crossed-swords icon to its left.
         x0 = max(0, round(w - 0.178 * h))
         x1 = min(w, round(w - 0.072 * h))
         y0 = max(0, round(0.164 * h))
@@ -761,7 +793,12 @@ def _find_player_hp_crops(image, client_mode="tft"):
             h_row = ry1 - ry0
             # Own HP digits are centered vertically (0.20..0.72) on the right side (0.48..0.96),
             # with NO username text in the bottom strip (0.72..0.94) and NO sword icon in the mid-left (0.20..0.46).
-            mid_hp = float(bright[int(h_row * 0.22):int(h_row * 0.72), int(rw * 0.48):int(rw * 0.96)].mean())
+            hp_region = gray[int(h_row * 0.22):int(h_row * 0.72), int(rw * 0.48):int(rw * 0.96)]
+            # Under the augment veil, digit highlights fall below 120 and names disappear.
+            # Require a visible white digit core before comparing sidebar rows.
+            if (hp_region > 155).mean() < .04:
+                continue
+            mid_hp = float((hp_region > max(95.0, bg_med + 42.0)).mean())
             bot_name = float(bright[int(h_row * 0.70):int(h_row * 0.94), int(rw * 0.12):int(rw * 0.96)].mean())
             left_ico = float(bright[int(h_row * 0.16):int(h_row * 0.56), int(rw * 0.18):int(rw * 0.44)].mean())
             if mid_hp >= 0.06:
@@ -833,62 +870,8 @@ def _find_player_hp_crops(image, client_mode="tft"):
     return out
 
 
-def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft"):
-    """Use relative HUD slots (optionally shifted by user calibration). All crops go through one BGR batch."""
+def _trait_offset(image, g, trait_dx, client_mode):
     w, h = image.size
-    g = get_geometry(client_mode)
-    cal = calibration if calibration is not None else load_calibration(client_mode=client_mode)
-    hud_dx, hud_dy = cal["hud_dx"], cal["hud_dy"]
-    shop_dx, shop_dy, shop_sc = cal["shop_dx"], cal["shop_dy"], cal["shop_w_scale"]
-    aug_dy, trait_dx = cal["aug_dy"], cal["trait_dx"]
-
-    def crop(x0, y0, x1, y1):
-        rect = max(0, round(x0*w)), max(0, round(y0*h)), min(w, round(x1*w)), min(h, round(y1*h))
-        return cv2.cvtColor(np.asarray(image.crop(rect)), cv2.COLOR_RGB2BGR)
-
-    def hcrop(cx0, y0, cx1, y1):
-        # Bottom HUD and centered modals scale with client height across 16:9 / 16:10 / 21:9 windows.
-        rect = (max(0, round(w / 2 + cx0 * h)), max(0, round(y0 * h)),
-                min(w, round(w / 2 + cx1 * h)), min(h, round(y1 * h)))
-        return cv2.cvtColor(np.asarray(image.crop(rect)), cv2.COLOR_RGB2BGR)
-
-    st_r = g["stage_rect"]
-    lv_r = g["level_hrect"]
-    gd_r = g["gold_hrect"]
-    crops = {
-        "stage": _trim_title_crop(crop(*st_r)),
-        "level": _trim_hud_text(hcrop(lv_r[0] + hud_dx, lv_r[1] + hud_dy, lv_r[2] + hud_dx, lv_r[3] + hud_dy), gold=False),
-        "gold": _trim_hud_text(hcrop(gd_r[0] + hud_dx, gd_r[1] + hud_dy, gd_r[2] + hud_dx, gd_r[3] + hud_dy), gold=True),
-    }
-    stage_alt_raw = crop(*g["stage_alt_rect"])
-    if _has_bright_text(stage_alt_raw):
-        crops["stage_alt"] = _trim_title_crop(stage_alt_raw)
-    # Stage 1 (1-1~1-4) top bar only has 4 round pips and is center-aligned, shifting "1-2"/"1-3" rightward.
-    stage_s1_raw = crop(*g["stage_s1_rect"])
-    if _has_bright_text(stage_s1_raw):
-        crops["stage_s1"] = _trim_title_crop(stage_s1_raw)
-    lva = g["level_alt_hrect"]
-    level_alt_raw = hcrop(lva[0] + hud_dx, lva[1] + hud_dy, lva[2] + hud_dx, lva[3] + hud_dy)
-    if _has_bright_text(level_alt_raw):
-        crops["level_alt"] = _trim_hud_text(level_alt_raw, gold=False)
-
-    step_h = g["shop_step_h"] * shop_sc
-    start_cx = g["shop_center_cx"] - (2.0 * step_h + (g["shop_card_w_h"] / 2.0) * shop_sc)
-    dx_px = shop_dx * w
-    y0_shop = max(0, round((g["shop_name_y0"] + shop_dy) * h))
-    y1_shop = min(h, round((g["shop_name_y1"] + shop_dy) * h))
-    for i in range(5):
-        cx0 = start_cx + i * step_h
-        x0 = max(0, round(w / 2.0 + cx0 * h + dx_px))
-        x1 = min(w, round(w / 2.0 + (cx0 + g["shop_name_w_h"] * shop_sc) * h + dx_px))
-        label = cv2.cvtColor(np.asarray(image.crop((x0, y0_shop, x1, y1_shop))), cv2.COLOR_RGB2BGR)
-        enhanced = _enhance_shop_label(label)
-        crops[f"shop_{i+1}"] = enhanced if enhanced.size else label
-
-    # The left rail scales with client height. Inactive grey traits start further left (~0.090*h/w)
-    # than active traits because they lack a count box, so start label at trait_x0_h*h/w to capture full
-    # inactive names, while dedicated full-height tcnt_i captures authoritative active counts (e.g. '3', '9').
-    tdy0, tdy1 = g.get("trait_label_dy", (-0.0155, 0.0065))
     trait_dy = 0.0
     if client_mode == "jcc":
         # Golden Spatula's trait rail shifts vertically (~+0.010*h) when scrolled to page 2 (11+ traits, '^' arrow).
@@ -921,6 +904,21 @@ def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft"):
             # Only shift off calibrated Page-1 y0 when Page-2 scroll produces a clear dark-plate jump
             if best_score > 0.60 and (best_score - zero_score) >= 0.80:
                 trait_dy = best_dy
+    return trait_dy
+
+
+def _trait_crops(image, g, trait_dx, trait_dy):
+    w, h = image.size
+    crops = {}
+
+    def crop(x0, y0, x1, y1):
+        rect = max(0, round(x0*w)), max(0, round(y0*h)), min(w, round(x1*w)), min(h, round(y1*h))
+        return cv2.cvtColor(np.asarray(image.crop(rect)), cv2.COLOR_RGB2BGR)
+
+    # The left rail scales with client height. Inactive grey traits start further left (~0.090*h/w)
+    # than active traits because they lack a count box, so start label at trait_x0_h*h/w to capture full
+    # inactive names, while dedicated full-height tcnt_i captures authoritative active counts (e.g. '3', '9').
+    tdy0, tdy1 = g.get("trait_label_dy", (-0.0155, 0.0065))
     for i in range(10):
         y = g["trait_y0"] + g["trait_step_y"] * i + trait_dy
         label = crop(g["trait_x0_h"]*h/w + trait_dx, y + tdy0, g["trait_x1_h"]*h/w + trait_dx, y + tdy1)
@@ -930,6 +928,88 @@ def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft"):
             # Active trait count badges have crisp bright white digits (min_rgb > 160); grey inactive names do not.
             if np.mean(cnt_box.min(axis=2) > 160) >= .018:
                 crops[f"tcnt_{i}"] = cnt_box
+
+    return crops
+
+
+def _parse_trait_rows(readings, catalog):
+    traits = {}
+    hints = {}
+    for field, (text, score) in readings.items():
+        if field.startswith("tcnt_") and text and score >= .72:
+            digits = re.sub(r"[^0-9]", "", text)
+            if len(digits) == 2 and digits.startswith("1") and digits != "10":
+                digits = digits[-1]
+            if digits and 1 <= int(digits) <= 10:
+                hints[field[5:]] = int(digits)
+    for field, (text, score) in readings.items():
+        if field.startswith("trait_"):
+            trait = _parse_trait(text, score, catalog, count_hint=hints.get(field[6:]))
+            if trait:
+                traits.setdefault(trait["id"], trait)
+    return traits
+
+
+def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft", *, trait_dy=None):
+    """Use relative HUD slots (optionally shifted by user calibration). All crops go through one BGR batch."""
+    w, h = image.size
+    g = get_geometry(client_mode)
+    cal = calibration if calibration is not None else load_calibration(client_mode=client_mode)
+    hud_dx, hud_dy = cal["hud_dx"], cal["hud_dy"]
+    shop_dx, shop_dy, shop_sc = cal["shop_dx"], cal["shop_dy"], cal["shop_w_scale"]
+    aug_dy, trait_dx = cal["aug_dy"], cal["trait_dx"]
+
+    def crop(x0, y0, x1, y1):
+        rect = max(0, round(x0*w)), max(0, round(y0*h)), min(w, round(x1*w)), min(h, round(y1*h))
+        return cv2.cvtColor(np.asarray(image.crop(rect)), cv2.COLOR_RGB2BGR)
+
+    def hcrop(cx0, y0, cx1, y1):
+        # Bottom HUD and centered modals scale with client height across 16:9 / 16:10 / 21:9 windows.
+        rect = (max(0, round(w / 2 + cx0 * h)), max(0, round(y0 * h)),
+                min(w, round(w / 2 + cx1 * h)), min(h, round(y1 * h)))
+        return cv2.cvtColor(np.asarray(image.crop(rect)), cv2.COLOR_RGB2BGR)
+
+    st_r = g["stage_rect"]
+    lv_r = g["level_hrect"]
+    gd_r = g["gold_hrect"]
+    gold_crop = hcrop(gd_r[0] + hud_dx, gd_r[1] + hud_dy, gd_r[2] + hud_dx, gd_r[3] + hud_dy)
+    if client_mode == "jcc":
+        # Exclude the animated coin, upper sparkle, and diagonal right bezel.
+        gh, gw = gold_crop.shape[:2]
+        gold_crop = gold_crop[round(gh*.25):round(gh*.79), round(gw*.13):round(gw*.555)]
+    crops = {
+        "stage": _trim_title_crop(crop(*st_r)),
+        "level": _trim_hud_text(hcrop(lv_r[0] + hud_dx, lv_r[1] + hud_dy, lv_r[2] + hud_dx, lv_r[3] + hud_dy), gold=False),
+        "gold": _trim_hud_text(gold_crop, gold=True),
+    }
+    stage_alt_raw = crop(*g["stage_alt_rect"])
+    if _has_bright_text(stage_alt_raw):
+        crops["stage_alt"] = _trim_title_crop(stage_alt_raw)
+    # Stage 1 (1-1~1-4) top bar only has 4 round pips and is center-aligned, shifting "1-2"/"1-3" rightward.
+    stage_s1_raw = crop(*g["stage_s1_rect"])
+    if _has_bright_text(stage_s1_raw):
+        crops["stage_s1"] = _trim_title_crop(stage_s1_raw)
+    lva = g["level_alt_hrect"]
+    level_alt_raw = hcrop(lva[0] + hud_dx, lva[1] + hud_dy, lva[2] + hud_dx, lva[3] + hud_dy)
+    if _has_bright_text(level_alt_raw):
+        crops["level_alt"] = _trim_hud_text(level_alt_raw, gold=False)
+
+    step_h = g["shop_step_h"] * shop_sc
+    start_cx = g["shop_center_cx"] - (2.0 * step_h + (g["shop_card_w_h"] / 2.0) * shop_sc)
+    dx_px = shop_dx * w
+    y0_shop = max(0, round((g["shop_name_y0"] + shop_dy) * h))
+    y1_shop = min(h, round((g["shop_name_y1"] + shop_dy) * h))
+    for i in range(5):
+        cx0 = start_cx + i * step_h
+        x0 = max(0, round(w / 2.0 + cx0 * h + dx_px))
+        x1 = min(w, round(w / 2.0 + (cx0 + g["shop_name_w_h"] * shop_sc) * h + dx_px))
+        label = cv2.cvtColor(np.asarray(image.crop((x0, y0_shop, x1, y1_shop))), cv2.COLOR_RGB2BGR)
+        enhanced = _enhance_shop_label(label)
+        crops[f"shop_{i+1}"] = enhanced if enhanced.size else label
+
+    if trait_dy is None:
+        trait_dy = _trait_offset(image, g, trait_dx, client_mode)
+    crops.update(_trait_crops(image, g, trait_dx, trait_dy))
 
     # Include augment title slots only when needed (skipping ~9 OCR crops on non-augment rounds saves ~40% OCR time).
     if scan_augments:
@@ -1012,16 +1092,18 @@ class FastBoardScanner:
         return _timed(self._recognize, [np.zeros((32, 72, 3), np.uint8)])[1]
 
     def _read_text(self, image, calibration=None, scan_augments=True):
-        crops = _text_crops(image, calibration=calibration, scan_augments=scan_augments, client_mode=self.client_mode)
+        cal = calibration if calibration is not None else load_calibration(client_mode=self.client_mode)
+        geometry = get_geometry(self.client_mode)
+        trait_dy = _trait_offset(image, geometry, cal["trait_dx"], self.client_mode)
+        crops = _text_crops(image, cal, scan_augments, self.client_mode, trait_dy=trait_dy)
         batch = self._recognize(list(crops.values()))
         values = {"stage": None, "level": None, "gold": None, "hp": None}
         stage_alt_val = None
         stage_s1_val = None
         level_alt_val = None
         hud_raw = {}
-        shop, shop_raw, traits = [None] * 5, [""] * 5, {}
-        trait_cnt_hints = {}
-        trait_raw_rows = []
+        shop, shop_raw = [None] * 5, [""] * 5
+        rail = {}
         raw_choices = {}
         for field, text, score in zip(crops, batch.txts, batch.scores):
             if field in values or field in ("level_alt", "stage_alt", "stage_s1"):
@@ -1041,14 +1123,8 @@ class FastBoardScanner:
                             hud_raw["hp"] = {"text": clean_hp, "score": round(float(score or 0), 3)}
             if field.startswith("shop_"):
                 shop_raw[int(field[-1]) - 1] = text or ""
-            if field.startswith("tcnt_") and text and float(score or 0) >= 0.72:
-                cdig = re.sub(r"[^\d]", "", str(text))
-                if cdig.isdigit():
-                    cv = int(cdig[-1] if (len(cdig) == 2 and cdig.startswith("1") and cdig != "10") else cdig)
-                    if 1 <= cv <= 10:
-                        trait_cnt_hints[int(field.split("_")[1])] = cv
-            elif field.startswith("trait_"):
-                trait_raw_rows.append((int(field.split("_")[1]), text, float(score or 0)))
+            if field.startswith(("tcnt_", "trait_")):
+                rail[field] = (text, float(score or 0))
             elif field.startswith("choice_"):
                 slot = int(field.split("_")[1])
                 identifier, quality = _resolve_augment_ocr_detailed(text, float(score or 0), self.catalog)
@@ -1076,16 +1152,22 @@ class FastBoardScanner:
                     level_alt_val = _parse_hud_number(text, "level", client_mode=self.client_mode)
             elif field in ("level", "gold") and text and score >= .78:
                 values[field] = _parse_hud_number(text, field, client_mode=self.client_mode)
-            elif field.startswith("shop_") and text and score >= .58:
-                resolved_u = _resolve_shop_champion(text, self.catalog)
-                if resolved_u and (score >= .72 or len(resolved_u) > 0):
-                    shop[int(field[-1])-1] = resolved_u
+            elif field.startswith("shop_"):
+                shop[int(field[-1])-1] = _read_shop_label(text, score, crops[field], self.catalog, self.client_mode)
             elif field == "stage" and text and score >= .80:
                 values[field] = _parse_hud_number(text, field, client_mode=self.client_mode)
-        for row_idx, t_text, t_score in trait_raw_rows:
-            trait = _parse_trait(t_text, t_score, self.catalog, count_hint=trait_cnt_hints.get(row_idx))
-            if trait:
-                traits.setdefault(trait["id"], trait)
+        traits = _parse_trait_rows(rail, self.catalog)
+        if trait_dy and len(traits) < 2:
+            breakpoints = sum(
+                bool(re.fullmatch(r"\D*\d+(?:\s*[/／]\s*\d+)+\s*", text or ""))
+                for field, (text, _) in rail.items() if field.startswith("trait_")
+            )
+            if breakpoints >= 3:
+                default = _trait_crops(image, geometry, cal["trait_dx"], 0.0)
+                retry = self._recognize(list(default.values()))
+                alternate = _parse_trait_rows(dict(zip(default, zip(retry.txts, retry.scores))), self.catalog)
+                if len(alternate) > len(traits):
+                    traits = alternate
         if values["stage"] is None and stage_s1_val is not None:
             values["stage"] = stage_s1_val
         if values["stage"] is None and stage_alt_val is not None:
@@ -1116,10 +1198,9 @@ class FastBoardScanner:
                 values["level"] = None
         aug_raw = {str(k): {"raw": v["raw"], "score": round(v["confidence"], 3), "id": v["id"]}
                    for k, v in raw_choices.items() if v.get("raw")}
-        cal_u = calibration if calibration is not None else load_calibration(client_mode=self.client_mode)
         shop_upgrade_ready = _detect_shop_upgrade_ready(
             np.asarray(image.convert("RGB")), 0, 0, image.size[0], image.size[1],
-            cal_u["shop_dx"], cal_u["shop_dy"], cal_u["shop_w_scale"],
+            cal["shop_dx"], cal["shop_dy"], cal["shop_w_scale"],
         )
         return {**values, "hud_raw": hud_raw, "aug_raw": aug_raw, "shop_units": shop, "shop_raw": shop_raw,
                 "shop_upgrade_ready": shop_upgrade_ready,
@@ -1279,10 +1360,9 @@ class FastBoardScanner:
         shop, raw_texts = [None] * 5, [""] * 5
         if items:
             batch = self._recognize([it[1] for it in items])
-            for (idx, _), text, score in zip(items, batch.txts, batch.scores):
+            for (idx, label), text, score in zip(items, batch.txts, batch.scores):
                 raw_texts[idx] = text or ""
-                if text and score >= 0.58:
-                    shop[idx] = _resolve_shop_champion(text, self.catalog)
+                shop[idx] = _read_shop_label(text, score, label, self.catalog, self.client_mode)
 
         shop_upgrade_ready = _detect_shop_upgrade_ready(
             np.asarray(strip_image), ox_px, oy_px, cw, ch, shop_dx, shop_dy, shop_sc,
@@ -1328,6 +1408,11 @@ class FastBoardScanner:
             slots, timings["slots_ms"] = slots_job.result()
             recap, timings["recap_ms"] = recap_job.result()
 
+        if (self.client_mode == "jcc" and result.get("stage") is None and result.get("hp") is None
+                and not result.get("traits") and not any(result.get("shop_units") or ())):
+            slots = []
+            result.update(level=None, gold=None)
+
         raw_inv = list(inventory.get("items") or [])
         has_reforger = any("reforger" in str(item).casefold() for item in raw_inv)
         has_salvager = any("salvager" in str(item).casefold() for item in raw_inv)
@@ -1356,8 +1441,10 @@ class FastBoardScanner:
             and result.get("gold") is None
             and not any(result.get("shop_units") or ())
             and not (result.get("traits") or ())
-            and items
-            and all("Emblem" in str(it) for it in items)
+            and len(items) == 1
+            and "Emblem" in items[0]
+            and not any(row.get("id") == items[0] and row.get("score", 0) >= .84
+                        and row.get("margin", 0) >= .25 for row in inventory.get("evidence", ()))
         ):
             items = []
         if st_str == "1-1":

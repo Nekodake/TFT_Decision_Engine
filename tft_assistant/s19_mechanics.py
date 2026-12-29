@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
 from typing import Any
@@ -204,6 +205,59 @@ def _candidate_pool_for_smeech(
         })
     pool.sort(key=lambda x: (x["is_unlock"], x["cost"], -len(x["nu_traits"]), x["id"]))
     return pool
+
+
+def compute_comp_smeech_helpers(roster_ids, *, mechanics=None, max_add=2):
+    """Return minimal additions as groups of champion IDs, or needed=None if none qualify."""
+    roster = tuple(sorted(set(roster_ids) - {SMEECH_ID}))
+    if mechanics is None:
+        needed, options = _cached_comp_smeech_helpers(roster, max_add)
+    else:
+        needed, options = _comp_smeech_helpers(roster, max_add, mechanics)
+    return {"needed": needed, "options": list(options)}
+
+
+@lru_cache(maxsize=256)
+def _cached_comp_smeech_helpers(roster, max_add):
+    return _comp_smeech_helpers(roster, max_add, load_s19_mechanics())
+
+
+def _comp_smeech_helpers(roster, max_add, mechanics):
+    base = evaluate_board_traits(list(roster), mechanics=mechanics)
+    if base["smeech_ready"]:
+        return 0, ()
+    if max_add < 1:
+        return None, ()
+    traits = mechanics["traits"]
+    pool = _candidate_pool_for_smeech(set(roster) | {SONA_ID}, mechanics["champions"], traits, set())
+    # A pair can activate a trait missing two copies only if both cards supply it.
+    missing = {tid: meta["min_units"] - base["counts"].get(tid, 0)
+               for tid, meta in traits.items() if meta.get("counts_for_smeech") and not meta.get("is_unique")}
+    candidates = {}
+    for card in pool:
+        uid = card["id"]
+        if card["cost"] > 5 or has_akali_conflict(uid, roster):
+            continue
+        one = {t for t in card["nu_traits"] if missing.get(t) == 1}
+        two = {t for t in card["nu_traits"] if missing.get(t) == 2}
+        if one or two:
+            candidates[uid] = (card["cost"], one, two)
+    target = base["missing_count"]
+    singles = sorted((-len(one), cost, uid) for uid, (cost, one, _) in candidates.items()
+                     if len(one) >= target)
+    if singles:
+        return 1, tuple((uid,) for _, _, uid in singles)
+    if max_add < 2:
+        return None, ()
+    pairs = []
+    for a, b in combinations(sorted(candidates), 2):
+        cost_a, one_a, two_a = candidates[a]
+        cost_b, one_b, two_b = candidates[b]
+        if not has_akali_conflict(a, [b]) and len(one_a | one_b) + len(two_a & two_b) >= target:
+            pairs.append((cost_a + cost_b, a, b))
+    if pairs:
+        return 2, tuple((a, b) for _, a, b in sorted(pairs)[:3])
+    return None, ()
 
 
 def _score_added_card(

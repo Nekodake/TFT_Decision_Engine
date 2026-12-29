@@ -1090,6 +1090,7 @@ class QtQuickLookupPanel(QWidget):
         unlock_hints = build_comp_unlock_hints(
             details.get("units"), self.catalog,
             early_board=early, stage=(self.board_scan or {}).get("stage"),
+            level=(self.board_scan or {}).get("level"),
             carry_id=carry_preview, unlocked_ids=_unlocked_unit_ids_from_scan(self.board_scan),
         )
         if unlock_hints:
