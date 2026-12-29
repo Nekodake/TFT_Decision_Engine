@@ -1,28 +1,28 @@
 {
-  "version": "2.1.1",
-  "tag": "v2.1.1",
-  "name": "云铲决策助手 TDE v2.1.1",
+  "version": "2.1.2",
+  "tag": "v2.1.2",
+  "name": "云铲决策助手 TDE v2.1.2",
   "published_at": "2026-12-29",
-  "size": 157259943,
-  "sha256": "58f740913cd34eeee13ab0f7ba9314d0383830a98048a321c738283dff467988",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.1",
+  "size": 156538974,
+  "sha256": "eff2ddc453811d52bc0a839d6f18091ffdfe99a5c3be98add6d67c0d9803d727",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.2",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.1/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.2/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "d076bc03fb6bc740",
-    "size": 9605177,
-    "sha256": "b890c9460c23c46216e81d0c46f111011c023061678cac93f3e75df16bb73be5",
+    "size": 9623177,
+    "sha256": "bc2870444a7bccddc85ff96733cdbd71298a5b795d6ee9fdf63904c69feacb1c",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.1/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.1/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.1/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.1/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.1/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.2/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.2/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.2/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.2/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.2/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 【修复海克斯「蘑菇大礼包」被误识别为「大百宝袋」及 I 阶后缀未识别】为海克斯目录新增唯一基干回退与显式 I/Ⅰ 后缀剥离：游戏内无后缀名「蘑菇大礼包」「暴击符文」「手气不错」不再漏掉目录中的「蘑菇大礼包 II / 暴击符文+ / 手气不错+」或被子串误判为台服别名「大礼包（大百宝袋）」；同步修复「拥抱Ⅰ」「纵深Ⅰ」「盲盒Ⅰ」等带 I 阶后缀海克斯的准确识别。\n2. 【修复可直连 GitHub 时更新器误选低速国内代理节点的问题】升级下载节点测速探针：将探测窗口提升至 256 KB 并将响应体持续吞吐量与建连/302 重定向 TTFB 分离估算等效下载速度，避免 GitHub 官方源因 302 首跳延迟被 0.3 MB/s 限速代理反超；同步为 4 线程并发分片下载补齐低速自动故障切换（阈值提升至 200 KB/s，触发后直接切换下一节点不再死磕慢源）。\n3. 【金铲铲输出统计星级、2★ 血条装备与独立乐队萨勒芬妮全面修复】① 输出统计新增金铲铲头像顶边星标专用识别（适配第 8 行截断与高光头像，实机 13 局录像二星召回率 98.4%+），彻底修复已二星核心卡仍被反复提醒购买的问题；② 新增金铲铲 2★ 青绿色分格血条装备扫描、独立乐队萨勒芬妮专属模板与黑底界面左侧羁绊对齐自愈，修复 21 帧黑底羁绊全丢及 1-2 纹章漏检；③ 补齐金铲铲高频错字别名（烬/泽丽/芮尔/史密奇/主宰/舞者）与海克斯暗幕错读对手血量、金币单帧跳变、空备战帧/残缺盘面误删成装及光明/普通同名装备重复计数保护。\n4. 【主C刚需装备选秀置顶 + 史密奇阵容自动补 1~2 张解锁卡 + 国风霞加权】① 2–4 阶段选秀优先将主C第一槽缺失或可秒合刚需散件置顶，5 阶段+ 优先推荐主C缺失成装；② 所有含史密奇的非 95 阵容（如卡密95）在 8/9 级自动计算并高亮最少 1~2 张解史密奇工具卡（如 1 费凯隐 / 4 费永恩），并在 Stage 3/4+ 自动隐藏已过期的 1–2 费打工解锁提示；③ 商店刷出高费霞时按当前物法装备方向动态提升国风阵容推荐权重；④ 同步修复对局历史 match_id 同步、过阶段即时存档及 DataTFT 限流回退缓存时统计诊断计数清零问题。\n5. 【更新社区赞助致谢名单】特别鸣谢新增赞助老板：包子，以及第 3 位不留名支持者，已同步收录至应用内致谢页。"
+  "notes": "1. 【新增史密奇解锁牌商店高亮独立开关（设置页 + 悬浮窗一键切换）】在「设置 → 商店高亮与提醒开关」新增「🔓 史密奇解锁留牌（橙/金框）」持久化开关，并在游戏内悬浮窗史密奇工具条同步新增「🔓 亮史密奇:开/关」一键胶囊；拉九大搜时点一下即可隐藏史密奇工具牌高亮与核心卡羁绊尾标，让底部商店只清爽显示阵容核心卡，不再影响 D 牌节奏。\n2. 【史密奇多方案买牌自动剪枝与精准收窄商店高亮】商店购买追踪新增 150 秒近期已购滑窗：当多组 2 卡补齐方案并列（如「卡特+悠米 / 斯维因+佛耶戈 / 奎桑提+悠米」）时，只要从商店买下其中 1 张（如悠米），下一次 D 牌立即淘汰不兼容方案（不再高亮斯维因/佛耶戈，也不再重复亮已买的悠米），只精准高亮可配对卡（卡特琳娜/奎桑提，标注「🔓 配悠米」）；当场上已只需 1 张精确解即可 9/9 解锁时，同样自动收窄只亮精确解卡。\n3. 【修复海克斯手动更正后被石柱扫描幽灵复活并撑破 3 个上限】玩家点击切换更正本轮海克斯后，旧海克斯立即加入本局移除黑名单并将本轮锁定为人工确认；后台石柱同步严格执行阶段海克斯上限（2-1≤1 / 3-2≤2 / 4-2+≤3）并新增同轮 3 选 1 互斥保护，彻底杜绝已更正的误判海克斯 2 秒后被重新塞回第 4 格。\n4. 【修复拖棋子卖牌时商店穿透绿框残留遮挡「出售以获得 X」】商店快扫新增拖牌暗底遮罩 0.2ms 快速检测，拖起棋子覆盖商店出售区域时立即隐藏底部穿透高亮框，松手恢复商店后自动重画。\n5. 【自建阵容支持 6级/8级 动态阶段过渡与琴女多路线节奏适配】自定义阵容新增可选 mid_units（8 级稳血 4×7 站位）与动态阶段标签，配置 6/8 级过渡的自定义阵容在 7 级前/7–8 级/9–10 级自动同步切换悬浮窗头像墙、成型进度与站位页；同步适配非 K/DA 琴女阵容的 10 级节奏文案，并在海克斯识别日志中记录原始 OCR 文本便于排障。"
 }
