@@ -979,6 +979,7 @@ class QtSettingsDialog(QDialog):
                 ("shop_hl_priority", "★ 追三核心卡（亮金框）", "标记需要优先 D 三星的主C / 主坦卡（已三星自动停亮）"),
                 ("shop_hl_core", "阵容核心卡（翠绿框）", "标记目标阵容中尚未二星的核心棋子（已二星且无需追三自动停亮）"),
                 ("shop_hl_early", "1–3 阶段打工过渡卡（冰蓝框）", "阵容未成型前提示过渡打工卡，成型后自动隐藏"),
+                ("shop_hl_smeech", "🔓 史密奇解锁留牌（橙/金框）", "拉九搜卡时若核心卡与史密奇工具牌混在一起影响 D 牌节奏，可随时关闭此项"),
                 ("shop_sound", "刷到核心卡轻提示音", "刷出追三或核心卡时播放轻柔提示音（打工卡不响）"),
             ],
         )
@@ -1024,7 +1025,7 @@ class QtSettingsDialog(QDialog):
 
     def _sync_toggle_dependencies(self):
         hl_on = bool(self.pref_toggles["shop_highlight"].isChecked())
-        for k in ("shop_hl_priority", "shop_hl_core", "shop_hl_early"):
+        for k in ("shop_hl_priority", "shop_hl_core", "shop_hl_early", "shop_hl_smeech"):
             self.pref_toggles[k].setEnabled(hl_on)
         op_on = bool(self.pref_toggles["opener_enabled"].isChecked())
         for k in ("opener_pair", "opener_econ", "opener_holder", "opener_frontline"):

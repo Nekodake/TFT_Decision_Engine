@@ -313,6 +313,7 @@ class QtApp(QMainWindow):
         self._stage1_counted_slots = {}
         # Full-match instant 2-star / 3-star inference (shop buy counter + external board copies + manual click)
         self.match_bought_counts = {}
+        self.recent_bought_units = {}
         self.external_unit_copies = {}
         self.inferred_unit_stars = {}
         self.manual_unit_stars = {}
@@ -723,6 +724,7 @@ class QtApp(QMainWindow):
             on_edit_smeech_snapshot=self.open_smeech_snapshot_editor,
             on_clear_smeech_snapshot=self.clear_smeech_snapshot,
             on_toggle_smeech_unlocked=self.toggle_smeech_manual_unlocked,
+            on_toggle_shop_hl_smeech=self.toggle_shop_hl_smeech,
             on_toggle_sona_track=self.toggle_sona_track,
             on_set_sona_track=self.set_sona_track,
             on_exit_augment=self.exit_augment_view,
@@ -1737,6 +1739,15 @@ class QtApp(QMainWindow):
         self._last_shop_fingerprint = None
         self.update_overlay()
 
+    def toggle_shop_hl_smeech(self):
+        """Quick 1-click toggle for Smeech unlock helper shop highlights (persisted in overlay.json)."""
+        new_val = not bool(self.overlay_prefs.get("shop_hl_smeech", True))
+        self.overlay_prefs["shop_hl_smeech"] = new_val
+        save_overlay_prefs({"shop_hl_smeech": new_val})
+        self._last_shop_fingerprint = None
+        self.update_overlay()
+        self.set_status("已开启史密奇解锁牌商店高亮。" if new_val else "已关闭史密奇解锁牌商店高亮（仅高亮阵容核心卡）。")
+
     def open_smeech_snapshot_editor(self):
         catalog = self.ranking_catalog or self.catalog
         if not catalog:
@@ -1823,18 +1834,27 @@ class QtApp(QMainWindow):
                 return best[1]
         return None
 
-    def activate_sona_collab_plan(self, units, group_id=None):
+    def activate_sona_collab_plan(self, units, group_id=None, target_comp_id=None):
         self.active_collab_units = list(units or [])
         self.active_collab_group_id = group_id
         self.collab_shop_highlight = bool(self.active_collab_units)
         self.sona_phase_override = None
         self._last_shop_fingerprint = None
-        sona_cid = self._find_best_sona_comp_id()
-        if sona_cid:
+        catalog = self.ranking_catalog or self.catalog
+        chosen_cid = None
+        if target_comp_id and catalog and find_comp(catalog, str(target_comp_id)):
+            chosen_cid = str(target_comp_id)
+        if not chosen_cid:
+            chosen_cid = self._find_best_sona_comp_id()
+        if chosen_cid:
             self.overlay_force_list = False
-            self.set_target_comp(sona_cid)
+            self.set_target_comp(chosen_cid)
             gid = f"#{group_id} " if group_id else ""
-            self.set_status(f"已锁定琴女阵容并同步 {gid}合奏池，悬浮窗已启用四阶段动态路线指引。")
+            comp_obj = find_comp(catalog, chosen_cid) if catalog else None
+            if target_comp_id and comp_obj:
+                self.set_status(f"已锁定测试阵容「{comp_obj.get('name', chosen_cid)}」并同步 {gid}合奏池商店高亮。")
+            else:
+                self.set_status(f"已锁定琴女阵容并同步 {gid}合奏池，悬浮窗已启用四阶段动态路线指引。")
         else:
             self.update_overlay()
             self.set_status("已开启本局合奏池商店高亮。")
@@ -2168,6 +2188,9 @@ class QtApp(QMainWindow):
         catalog = self.ranking_catalog or self.catalog
         if not new_id or not catalog:
             return
+        if old_id and old_id != new_id:
+            self._user_removed_augments.add(old_id)
+        self._user_removed_augments.discard(new_id)
         if old_id in self.owned_augments:
             idx = self.owned_augments.index(old_id)
             self.owned_augments[idx] = new_id
@@ -2175,6 +2198,7 @@ class QtApp(QMainWindow):
             self.owned_augments.append(new_id)
         if isinstance(self._last_auto_aug_round, dict):
             self._last_auto_aug_round["picked"] = new_id
+            self._last_auto_aug_round["via"] = "manual"
         self.state.augments = list(self.owned_augments)
         if getattr(self, "match_recorder", None) is not None:
             self.match_recorder.sync_owned_augments(self.owned_augments, stage=(self.last_board_scan or {}).get("stage"))
@@ -2234,6 +2258,16 @@ class QtApp(QMainWindow):
             scan_dict["match_bought_counts"] = bought
         else:
             scan_dict.pop("match_bought_counts", None)
+        recent_map = getattr(self, "recent_bought_units", None) or {}
+        if recent_map:
+            now_m = time.monotonic()
+            fresh_recent = [uid for uid, ts in recent_map.items() if uid and (now_m - float(ts or 0.0)) <= 150.0]
+            if fresh_recent:
+                scan_dict["recent_bought_units"] = fresh_recent
+            else:
+                scan_dict.pop("recent_bought_units", None)
+        else:
+            scan_dict.pop("recent_bought_units", None)
 
     def _record_external_board_copies(self, scan_dict):
         """Credit 1 external copy (orb/carousel/augment) when a unit appears on board with 0 shop purchases."""
@@ -2302,6 +2336,8 @@ class QtApp(QMainWindow):
                 rem = self.match_bought_counts.get(uid, 0) - 1
                 if rem <= 0:
                     self.match_bought_counts.pop(uid, None)
+                    if hasattr(self, "recent_bought_units"):
+                        self.recent_bought_units.pop(uid, None)
                 else:
                     self.match_bought_counts[uid] = rem
                 inferred = _upgrade_from_copies(rem + int(ext_copies.get(uid, 0) or 0))
@@ -2326,6 +2362,8 @@ class QtApp(QMainWindow):
                 self._match_counted_slots[idx] = a
                 new_cnt = self.match_bought_counts.get(a, 0) + 1
                 self.match_bought_counts[a] = new_cnt
+                if hasattr(self, "recent_bought_units"):
+                    self.recent_bought_units[a] = time.monotonic()
                 ext_n = int(ext_copies.get(a, 0) or 0)
                 new_star = _upgrade_from_copies(new_cnt + ext_n)
                 if new_star > prev_inf:
@@ -2786,6 +2824,7 @@ class QtApp(QMainWindow):
         self._prev_stage1_shop = None
         self._stage1_counted_slots.clear()
         self.match_bought_counts.clear()
+        self.recent_bought_units.clear()
         self.external_unit_copies.clear()
         self.inferred_unit_stars.clear()
         self.manual_unit_stars.clear()
@@ -3398,7 +3437,8 @@ class QtApp(QMainWindow):
                 self.raise_()
             self.set_status(f"海克斯识别完成（{elapsed:.0f}ms）· {comparison['action']}")
             debug.record("board.augment_detected", trigger=trigger, elapsed_ms=elapsed, stage=stage,
-                         target=target, choices=choices, action=comparison["action"])
+                         target=target, choices=choices, aug_raw=stabilized.get("augment_raw"),
+                         action=comparison["action"])
             self.update_overlay()
             return
 
@@ -3698,10 +3738,16 @@ class QtApp(QMainWindow):
                                 "tag": "♪ 合奏",
                                 "priority": False,
                             })
-                if self.smeech_highlight_units and self.last_board_scan:
+                allow_smeech_hl_now = bool(self.overlay_prefs.get("shop_hl_smeech", True))
+                if allow_smeech_hl_now and self.smeech_highlight_units and self.last_board_scan:
                     cat = self.ranking_catalog or self.catalog
                     existing_slots = {s.get("slot") for s in slots}
-                    sm_set = set(self.smeech_highlight_units)
+                    now_m_hl = time.monotonic()
+                    recent_bought_hl = {
+                        uid for uid, ts in (getattr(self, "recent_bought_units", None) or {}).items()
+                        if (now_m_hl - float(ts or 0.0)) <= 150.0
+                    }
+                    sm_set = set(self.smeech_highlight_units) - recent_bought_hl
                     for idx, uid in enumerate((self.last_board_scan.get("shop_units") or [])[:5]):
                         if uid and uid in sm_set and idx not in existing_slots:
                             slots.append({
@@ -3715,7 +3761,7 @@ class QtApp(QMainWindow):
                 self.shop_highlight.update_highlights(
                     win_obj.handle if win_obj else None,
                     slots,
-                    enabled=self.shop_highlight_enabled or self.collab_shop_highlight or bool(self.smeech_highlight_units),
+                    enabled=self.shop_highlight_enabled or self.collab_shop_highlight or bool(allow_smeech_hl_now and self.smeech_highlight_units),
                     sound=self.shop_sound_enabled,
                     game_active=bool(active and self.overlay_enabled and not hiding_for_capture),
                     calibration=self._effective_calibration(),
@@ -4292,9 +4338,17 @@ class QtApp(QMainWindow):
                 debug.record("augment.pillar_replaced_hover", old=wrong_id, new=aid, owned=list(self.owned_augments))
                 changed = True
             else:
+                # Never append a losing sibling from the same 3-choice augment round once a pick is confirmed.
+                if (
+                    isinstance(self._last_auto_aug_round, dict)
+                    and self._last_auto_aug_round.get("via") != "hover_at_close"
+                    and self._last_auto_aug_round.get("picked") in self.owned_augments
+                    and aid in (self._last_auto_aug_round.get("choices") or ())
+                ):
+                    continue
                 # Standard TFT/JCC augment cap by exact stage round:
-                # 1-* -> 0, 2-1..3-1 -> 1, 3-2..4-1 -> 2, 4-2+ -> 3 (4 if from a live modal roll).
-                # Prevents full-library pillar fallback from injecting ghost augments at 3-1 or 4-1.
+                # 1-* -> 0, 2-1..3-1 -> 1, 3-2..4-1 -> 2, 4-2+ -> 3.
+                # Prevents full-library pillar fallback or stale modal siblings from injecting a 4th ghost augment.
                 st_cur = str((getattr(self, "last_board_scan", None) or {}).get("stage") or "")
                 if st_cur.startswith("1-"):
                     st_cap = 0
@@ -4304,8 +4358,7 @@ class QtApp(QMainWindow):
                     st_cap = 2
                 else:
                     st_cap = 3
-                max_slots = 4 if in_recent_modal else st_cap
-                if (not in_combat or in_recent_modal) and len(self.owned_augments) < max_slots:
+                if (not in_combat or in_recent_modal) and len(self.owned_augments) < st_cap:
                     self.owned_augments.append(aid)
                     debug.record("augment.pillar_synced", added=aid, owned=list(self.owned_augments))
                     changed = True
@@ -4370,6 +4423,14 @@ class QtApp(QMainWindow):
 
         # Per-slot fingerprint across 5 equal slices so buying a single card isn't diluted across all 5 slots.
         fp = np.asarray(strip_img.convert("L").resize((80, 10)), dtype=np.int16)
+        # Drag-to-sell dark veil guard: when the user drags a unit over the shop to sell it,
+        # all 5 slots collapse into a uniform dark overlay ("出售以获得 X"); hide stale green boxes immediately.
+        slot_means = [float(fp[:, i * 16:(i + 1) * 16].mean()) for i in range(5)]
+        if max(slot_means) < 58.0 and float(np.percentile(fp, 90)) < 72.0:
+            self._last_shop_fingerprint = fp
+            if self.shop_highlight is not None:
+                self.shop_highlight.update_highlights(None, [], enabled=False, game_active=False)
+            return
         if self._last_shop_fingerprint is not None and self._last_shop_fingerprint.shape == fp.shape:
             diff = np.abs(fp - self._last_shop_fingerprint)
             max_slot_diff = max(float(diff[:, i * 16:(i + 1) * 16].mean()) for i in range(5))
@@ -4621,6 +4682,7 @@ class QtApp(QMainWindow):
         self._prev_stage1_shop = None
         self._stage1_counted_slots.clear()
         self.match_bought_counts.clear()
+        self.recent_bought_units.clear()
         self.external_unit_copies.clear()
         self.inferred_unit_stars.clear()
         self.manual_unit_stars.clear()

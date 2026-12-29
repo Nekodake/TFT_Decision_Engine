@@ -41,6 +41,364 @@ JAZZ_TRAIT_ID = "DA_Jazz19"
 MOSHER_TRAIT_ID = "DA_Mosher19"
 STAR_COUNTED_TRAIT_IDS = frozenset({KDA_TRAIT_ID})
 
+# Optional local-test routing from official 40 collab pool IDs to user-authored custom:sona_* comps.
+# UI only renders a secondary test button when the corresponding custom comp exists locally.
+SONA_TEST_ROUTE_BY_GROUP: dict[int, str] = {
+    # 7 Ionic Spark 95 (drop Elise, keep Nunu for Disco synergy)
+    14: "custom:sona_ionic7",
+    18: "custom:sona_ionic7",
+    31: "custom:sona_ionic7",
+    37: "custom:sona_ionic7",
+    # 7 Pentakill Kayle + Mordekaiser
+    4: "custom:sona_pentakill7",
+    6: "custom:sona_pentakill7",
+    8: "custom:sona_pentakill7",
+    12: "custom:sona_pentakill7",
+    21: "custom:sona_pentakill7",
+    25: "custom:sona_pentakill7",
+    26: "custom:sona_pentakill7",
+    28: "custom:sona_pentakill7",
+    33: "custom:sona_pentakill7",
+    40: "custom:sona_pentakill7",
+    # 5 True Damage permanent 95 (pools with Senna)
+    1: "custom:sona_truedamage5",
+    11: "custom:sona_truedamage5",
+    22: "custom:sona_truedamage5",
+    29: "custom:sona_truedamage5",
+    # Heartsteel 95 (Sona takes Heartsteel Headliner)
+    3: "custom:sona_heartsteel95",
+    5: "custom:sona_heartsteel95",
+    7: "custom:sona_heartsteel95",
+    9: "custom:sona_heartsteel95",
+    10: "custom:sona_heartsteel95",
+    13: "custom:sona_heartsteel95",
+    15: "custom:sona_heartsteel95",
+    23: "custom:sona_heartsteel95",
+    30: "custom:sona_heartsteel95",
+    34: "custom:sona_heartsteel95",
+    35: "custom:sona_heartsteel95",
+    36: "custom:sona_heartsteel95",
+    38: "custom:sona_heartsteel95",
+    39: "custom:sona_heartsteel95",
+    # K/DA Smeech 17 (flexible physical / K/DA fallback pools)
+    2: "custom:sona_kda_smeech17",
+    16: "custom:sona_kda_smeech17",
+    17: "custom:sona_kda_smeech17",
+    19: "custom:sona_kda_smeech17",
+    20: "custom:sona_kda_smeech17",
+    24: "custom:sona_kda_smeech17",
+    27: "custom:sona_kda_smeech17",
+    32: "custom:sona_kda_smeech17",
+}
+
+
+def recommended_sona_test_comp_id(group_id: int | None) -> str | None:
+    """Return the local custom:sona_* test comp ID mapped to an official collab pool group ID."""
+    try:
+        gid = int(group_id) if group_id is not None else 0
+    except (TypeError, ValueError):
+        return None
+    return SONA_TEST_ROUTE_BY_GROUP.get(gid)
+
+
+_MELEE_NON_TANK_IDS = frozenset({
+    "DA_Camille19",
+    "DA_Kayn19",
+    "DA_Qiyana19",
+    "DA_Katarina19",
+    "DA_Ekko19",
+    "DA_Briar19",
+    "DA_Olaf19",
+    "DA_Viego19",
+    "DA_Gwen19",
+    "DA_Yasuo19",
+    "DA_Yone19",
+    "DA_Mordekaiser19",
+    "DA_Jax19",
+    "DA_Vi19",
+    "DA_Sett19",
+    "DA_KSante19",
+    "DA_DrMundo19",
+    "DA_Nunu19",
+    "DA_Shyvana19",
+    "DA_Leona19",
+    "DA_Yorick19",
+    "DA_Galio19",
+    "DA_Garen19",
+    "DA_Braum19",
+    "DA_Swain19",
+    "DA_Annie19",
+    "DA_Amumu19",
+    "DA_Tibbers19",
+    "DA_Evelynn19",
+})
+
+_SONA_ROUTE_PROFILES: dict[str, dict[str, Any]] = {
+    "custom:sona_ionic7": {
+        "trait": "DA_IonicSpark19",
+        "lv6_preferred_front": ("DA_Elise19", "DA_Briar19", "DA_Annie19", "DA_Gragas19", "DA_Taric19", "DA_Lillia19", "DA_Nasus19"),
+        "lv6_preferred_back": ("DA_Yunara19", "DA_Lux19", "DA_Ezreal19"),
+        "lv8_core": ("DA_Shyvana19", "DA_Leona19", "DA_Annie19", "DA_Jinx19", "DA_Aurora19", "DA_Gwen19", "DA_Briar19", "DA_Lux19"),
+        "carry_items": ["DA_GuinsoosRageblade", "DA_InfinityEdge"],
+        "ap_items": ["DA_BlueBuff", "DA_AdaptiveHelm"],
+    },
+    "custom:sona_pentakill7": {
+        "trait": "DA_Pentakill19",
+        "lv6_preferred_front": ("DA_Olaf19", "DA_Gragas19", "DA_Braum19", "DA_Lillia19", "DA_Swain19", "DA_Galio19"),
+        "lv6_preferred_back": ("DA_Gnar19", "DA_Karthus19"),
+        "lv8_core": ("DA_Yorick19", "DA_Mordekaiser19", "DA_Olaf19", "DA_Viego19", "DA_Kayle19", "DA_Gnar19", "DA_Karthus19", "DA_Mel19"),
+        "carry_items": ["DA_GuinsoosRageblade", "DA_TitansResolve"],
+        "ap_items": ["DA_JeweledGauntlet", "DA_AdaptiveHelm"],
+    },
+    "custom:sona_truedamage5": {
+        "trait": "DA_TrueDamage19",
+        "lv6_preferred_front": ("DA_Ekko19", "DA_Kennen19", "DA_Qiyana19", "DA_Taric19", "DA_Nasus19", "DA_Lillia19"),
+        "lv6_preferred_back": ("DA_Senna19", "DA_Ezreal19", "DA_Zoe19"),
+        "lv8_core": ("DA_Ekko19", "DA_Kennen19", "DA_Leona19", "DA_Yasuo19", "DA_Senna19", "DA_Mel19", "DA_Qiyana19", "DA_Ezreal19"),
+        "carry_items": ["DA_InfinityEdge", "DA_LastWhisper"],
+        "ap_items": ["DA_BlueBuff", "DA_AdaptiveHelm"],
+    },
+    "custom:sona_heartsteel95": {
+        "trait": "DA_Heartsteel19",
+        "lv6_preferred_front": ("DA_Sett19", "DA_KSante19", "DA_Kayn19", "DA_Illaoi19", "DA_Nasus19", "DA_Braum19", "DA_Galio19", "DA_Renekton19"),
+        "lv6_preferred_back": ("DA_Ezreal19", "DA_Zoe19", "DA_Yunara19", "DA_Bard19"),
+        "lv8_core": ("DA_Sett19", "DA_KSante19", "DA_Garen19", "DA_Leona19", "DA_DrMundo19", "DA_Nunu19", "DA_Mel19", "DA_TwistedFate19"),
+        "carry_items": ["DA_GuinsoosRageblade", "DA_JeweledGauntlet"],
+        "ap_items": ["DA_AdaptiveHelm", "DA_BlueBuff"],
+    },
+    "custom:sona_kda_smeech17": {
+        "trait": "DA_KDA19",
+        "lv6_preferred_front": ("DA_Lillia19", "DA_Renekton19", "DA_Galio19", "DA_Nasus19", "DA_Gragas19", "DA_KSante19", "DA_Annie19"),
+        "lv6_preferred_back": ("DA_Yunara19", "DA_Ezreal19", "DA_Bard19", "DA_Draven19"),
+        "lv8_core": ("DA_Leona19", "DA_Galio19", "DA_Jax19", "DA_Annie19", "DA_Bard19", "DA_Mel19", "DA_Jinx19", "DA_Lillia19"),
+        "carry_items": ["DA_GuinsoosRageblade", "DA_InfinityEdge"],
+        "ap_items": ["DA_BlueBuff", "DA_AdaptiveHelm"],
+    },
+}
+
+
+def _is_frontline_unit(uid: str, champs_meta: dict[str, Any]) -> bool:
+    if uid in _MELEE_NON_TANK_IDS:
+        return True
+    tr = set((champs_meta.get(uid) or {}).get("traits") or ())
+    return bool(tr & {"DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"})
+
+
+def build_sona_route_lv68_boards(
+    route_id: str,
+    collab_units: list[str] | None,
+    *,
+    mechanics: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Build match-specific Lv6 (6-unit, 3-Collab, 4-front+2-back) & Lv8 (8-unit, 3-Collab) boards for a custom Sona route."""
+    profile = _SONA_ROUTE_PROFILES.get(str(route_id or ""))
+    if not profile:
+        return None
+    mech = mechanics or load_s19_mechanics()
+    champs_meta: dict[str, Any] = mech.get("champions") or {}
+    traits_meta: dict[str, Any] = mech.get("traits") or {}
+    pool_units = list(dict.fromkeys(u for u in (collab_units or []) if u in champs_meta and u != SONA_ID))
+    if len(pool_units) < 3:
+        return None
+
+    target_trait = profile["trait"]
+    tank_traits = {"DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"}
+
+    # --- 1) Pick 3 accessible (<=3 cost, fallback <=4 cost) Collab units for Lv6 ---
+    low_pool = [u for u in pool_units if int((champs_meta[u] or {}).get("cost") or 1) <= 3]
+    if len(low_pool) < 3:
+        low_pool = [u for u in pool_units if int((champs_meta[u] or {}).get("cost") or 1) <= 4]
+
+    def _lv6_collab_score(uid: str) -> tuple[int, int, int]:
+        c = champs_meta[uid]
+        cost = int(c.get("cost") or 1)
+        tr = set(c.get("traits") or ())
+        sc = 0
+        if target_trait in tr:
+            sc += 45
+        if _is_frontline_unit(uid, champs_meta):
+            sc += 24 if (tr & tank_traits) else 14
+        if uid in ("DA_Yunara19", "DA_Gnar19", "DA_Senna19", "DA_Karthus19", "DA_Ezreal19", "DA_Zoe19", "DA_Lux19", "DA_Draven19", "DA_Bard19"):
+            sc += 18
+        if uid == "DA_Malzahar19":
+            sc -= 14  # Avoid fragile 3-cost Malzahar when better frontline/carries exist in pool
+        if cost <= 2:
+            sc += 12
+        return (sc, -cost, 1 if uid in profile["lv6_preferred_front"] or uid in profile["lv6_preferred_back"] else 0)
+
+    ranked_low = sorted(low_pool, key=_lv6_collab_score, reverse=True)
+    # Keep at most 2 backline units among the 3 Collab picks when frontline Collab units are available
+    lv6_collab: list[str] = []
+    back_cnt = 0
+    for u in ranked_low:
+        if len(lv6_collab) >= 3:
+            break
+        is_front = _is_frontline_unit(u, champs_meta)
+        if not is_front and back_cnt >= 2 and any(_is_frontline_unit(x, champs_meta) for x in ranked_low if x not in lv6_collab):
+            continue
+        lv6_collab.append(u)
+        if not is_front:
+            back_cnt += 1
+    for u in ranked_low:
+        if len(lv6_collab) >= 3:
+            break
+        if u not in lv6_collab:
+            lv6_collab.append(u)
+
+    # --- 2) Fill remaining 3 Lv6 slots aiming for 4 frontline (double frontline traits) + 2 backline + route trait ---
+    lv6_board = list(lv6_collab)
+    lv6_cands = [
+        cid for cid, c in champs_meta.items()
+        if cid not in (SONA_ID, SMEECH_ID)
+        and not c.get("unlock")
+        and 1 <= int(c.get("cost") or 1) <= 3
+    ]
+    while len(lv6_board) < 6:
+        front_now = sum(1 for u in lv6_board if _is_frontline_unit(u, champs_meta))
+        back_now = len(lv6_board) - front_now
+        slots_left = 6 - len(lv6_board)
+        need_front = front_now < 4 and (back_now >= 2 or (4 - front_now) >= slots_left)
+        need_back = back_now < 2 and not need_front
+
+        cur_ev = evaluate_board_traits(lv6_board, collab_units=pool_units, mechanics=mech)
+        cur_counts = cur_ev["counts"]
+        cur_active = {t["id"] for t in cur_ev["non_unique_active"]}
+
+        best_u = None
+        best_sc = -99999
+        for cid in lv6_cands:
+            if cid in lv6_board:
+                continue
+            is_front = _is_frontline_unit(cid, champs_meta)
+            if need_front and not is_front:
+                continue
+            if need_back and is_front:
+                continue
+            c = champs_meta[cid]
+            cost = int(c.get("cost") or 1)
+            tr = _resolve_unit_traits(cid, champs_meta, set(pool_units))
+            sc = 0
+            if target_trait in tr:
+                cur_t = cur_counts.get(target_trait, 0)
+                min_t = int((traits_meta.get(target_trait) or {}).get("min_units") or 3)
+                if cur_t < min_t and cur_t + slots_left >= min_t:
+                    sc += 58 if cur_t + 1 == min_t else 38
+                else:
+                    sc += 18
+            for tid in tr:
+                if tid == COLLAB_TRAIT_ID:
+                    continue
+                tm = traits_meta.get(tid) or {}
+                if not tm.get("counts_for_smeech"):
+                    continue
+                min_u = int(tm.get("min_units") or 2)
+                cur = cur_counts.get(tid, 0)
+                if tid in tank_traits:
+                    if tid not in cur_active and cur + 1 >= min_u:
+                        sc += 52  # Strongly reward activating 1st/2nd frontline trait
+                    elif tid not in cur_active and cur + 1 == min_u - 1 and slots_left >= 2:
+                        sc += 20
+                elif tid not in cur_active and cur + 1 >= min_u:
+                    sc += 26 if min_u >= 2 else 8
+            if is_front and cid in profile["lv6_preferred_front"]:
+                sc += 24 - 2 * profile["lv6_preferred_front"].index(cid)
+            if not is_front and cid in profile["lv6_preferred_back"]:
+                sc += 28 - 3 * profile["lv6_preferred_back"].index(cid)
+            if cid in pool_units:
+                sc += 6
+            sc += 4 if cost in (1, 2) else 2
+            if sc > best_sc:
+                best_sc = sc
+                best_u = cid
+        if not best_u:
+            # Relax role filter if pool was unusual
+            rem = [cid for cid in lv6_cands if cid not in lv6_board]
+            if not rem:
+                break
+            best_u = rem[0]
+        lv6_board.append(best_u)
+
+    # --- 3) Build Lv8 board (8 units): preserve 3 Collab (prefer higher-cost/route-matching pool units) + route Lv8 core ---
+    lv8_core = [u for u in profile["lv8_core"] if u in champs_meta]
+
+    def _lv8_collab_score(uid: str) -> tuple[int, int, int]:
+        c = champs_meta[uid]
+        cost = int(c.get("cost") or 1)
+        tr = set(c.get("traits") or ())
+        sc = 0
+        if uid in lv8_core:
+            sc += 70
+        if target_trait in tr:
+            sc += 45
+        if cost == 4:
+            sc += 24
+        elif cost == 3:
+            sc += 16
+        elif cost == 2:
+            sc += 8
+        if _is_frontline_unit(uid, champs_meta) and (tr & tank_traits):
+            sc += 12
+        if uid in lv6_collab:
+            sc += 6  # Smooth continuity from Lv6
+        return (sc, cost, 1 if uid in lv8_core else 0)
+
+    lv8_pool = [u for u in pool_units if int((champs_meta[u] or {}).get("cost") or 1) <= 4]
+    if len(lv8_pool) < 3:
+        lv8_pool = list(pool_units)
+    lv8_collab = sorted(lv8_pool, key=_lv8_collab_score, reverse=True)[:3]
+
+    lv8_board: list[str] = list(lv8_collab)
+    for u in lv8_core:
+        if len(lv8_board) >= 8:
+            break
+        if u not in lv8_board:
+            lv8_board.append(u)
+    if len(lv8_board) < 8:
+        for u in lv6_board:
+            if len(lv8_board) >= 8:
+                break
+            if u not in lv8_board:
+                lv8_board.append(u)
+
+    # --- 4) Assign clean transition items to main tank + main carry on Lv6 & Lv8 ---
+    def _equip_board(unit_ids: list[str], *, is_lv8: bool) -> list[dict[str, Any]]:
+        front_ids = [u for u in unit_ids if _is_frontline_unit(u, champs_meta)]
+        back_ids = [u for u in unit_ids if u not in front_ids]
+        front_ids.sort(key=lambda u: (
+            1 if (set(champs_meta[u].get("traits") or ()) & tank_traits) else 0,
+            int(champs_meta[u].get("cost") or 1),
+        ), reverse=True)
+        back_ids.sort(key=lambda u: int(champs_meta[u].get("cost") or 1), reverse=True)
+        tank_u = front_ids[0] if front_ids else None
+        ad_back = [u for u in back_ids if u in ("DA_Jinx19", "DA_Senna19", "DA_Yunara19", "DA_Gnar19", "DA_Ezreal19", "DA_Draven19", "DA_Xayah19", "DA_Kayle19", "DA_Vayne19", "DA_Jhin19")]
+        ap_back = [u for u in back_ids if u not in ad_back]
+        primary_ad = ad_back[0] if ad_back else (back_ids[0] if back_ids else None)
+        primary_ap = ap_back[0] if ap_back else (back_ids[1] if len(back_ids) > 1 else None)
+
+        rows: list[dict[str, Any]] = []
+        for uid in unit_ids:
+            items: list[str] = []
+            if uid == tank_u:
+                items = ["DA_GargoyleStoneplate", "DA_WarmogsArmor"]
+            elif uid == primary_ad:
+                items = list(profile["carry_items"])
+            elif uid == primary_ap:
+                items = list(profile["ap_items"])
+            rows.append({
+                "id": uid,
+                "stars": 2,
+                "items": items,
+                "board_index": None,
+            })
+        return rows
+
+    return {
+        "early_units": _equip_board(lv6_board, is_lv8=False),
+        "mid_units": _equip_board(lv8_board, is_lv8=True),
+        "lv6_collab": lv6_collab,
+        "lv8_collab": lv8_collab,
+    }
+
 
 def champion_slot_cost(unit_id: str) -> int:
     """Return S19 board population cost: Baron takes 2 slots, Sona takes 0, others take 1."""

@@ -997,9 +997,9 @@ class QtQuickLookupPanel(QWidget):
         has_mid = bool(early and (early.get("mid_cells") or early.get("mid_units")))
         tab_opts = {}
         if has_early:
-            tab_opts["early"] = "4级前期"
+            tab_opts["early"] = (early or {}).get("early_tab_label") or "4级前期"
         if has_mid:
-            tab_opts["mid"] = "6级中期"
+            tab_opts["mid"] = (early or {}).get("mid_tab_label") or "6级中期"
         if has_final:
             tab_opts["final"] = "最终大成"
 
@@ -1012,9 +1012,11 @@ class QtQuickLookupPanel(QWidget):
             if active_tab == "final" and has_final:
                 sec_title = board_info["source_label"]
             elif active_tab == "mid" and early:
-                sec_title = f"6级中期过渡（3 阶段） · {early['source_label']}"
+                mid_title = early.get("mid_phase_title") or "6级中期过渡（3 阶段）"
+                sec_title = f"{mid_title} · {early['source_label']}"
             else:
-                sec_title = f"4级前期过渡（2 阶段） · {early['source_label']}" if early else "站位"
+                early_title = early.get("early_phase_title") or "4级前期过渡（2 阶段）" if early else "站位"
+                sec_title = f"{early_title} · {early['source_label']}" if early else "站位"
             bsec = self._section_card(sec_title)
             if len(tab_opts) >= 2:
                 sw_row = QHBoxLayout()

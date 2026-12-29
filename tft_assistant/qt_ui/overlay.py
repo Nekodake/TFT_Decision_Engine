@@ -526,7 +526,11 @@ class QtDetailPopup(QWidget):
 
     def _render_early_board(self, parent_layout, early_board, phase="early"):
         is_mid = (phase == "mid") and bool(early_board.get("mid_cells") or early_board.get("mid_units"))
-        phase_title = "6级中期过渡（3 阶段）" if is_mid else "4级前期过渡（2 阶段）"
+        phase_title = (
+            early_board.get("mid_phase_title") or "6级中期过渡（3 阶段）"
+            if is_mid
+            else early_board.get("early_phase_title") or "4级前期过渡（2 阶段）"
+        )
         src_hint = early_board.get("source_label") or ""
         lbl = QLabel(f"{phase_title} · {src_hint}" if src_hint else phase_title)
         lbl.setStyleSheet(f"color: {GOLD_HEX}; font-size: 11px; font-weight: 700;")
@@ -718,9 +722,9 @@ class QtDetailPopup(QWidget):
 
         tab_opts = {}
         if has_early:
-            tab_opts["early"] = "4级前期"
+            tab_opts["early"] = (early_board or {}).get("early_tab_label") or "4级前期"
         if has_mid:
-            tab_opts["mid"] = "6级中期"
+            tab_opts["mid"] = (early_board or {}).get("mid_tab_label") or "6级中期"
         if has_final:
             tab_opts["final"] = "最终大成"
 
@@ -1162,6 +1166,7 @@ class QtAdviceOverlay(QWidget):
                  on_open_s19_tab=None, on_scale_changed=None,
                  on_capture_smeech_snapshot=None, on_edit_smeech_snapshot=None,
                  on_clear_smeech_snapshot=None, on_toggle_smeech_unlocked=None,
+                 on_toggle_shop_hl_smeech=None,
                  on_toggle_sona_track=None, on_set_sona_track=None,
                  on_disable_comp_pool=None, on_switch_client_mode=None,
                  compat_mode=None):
@@ -1211,6 +1216,7 @@ class QtAdviceOverlay(QWidget):
         self.on_edit_smeech_snapshot = on_edit_smeech_snapshot
         self.on_clear_smeech_snapshot = on_clear_smeech_snapshot
         self.on_toggle_smeech_unlocked = on_toggle_smeech_unlocked
+        self.on_toggle_shop_hl_smeech = on_toggle_shop_hl_smeech
         self.on_toggle_sona_track = on_toggle_sona_track
         self.on_set_sona_track = on_set_sona_track
         self.on_disable_comp_pool = on_disable_comp_pool
@@ -2489,6 +2495,14 @@ class QtAdviceOverlay(QWidget):
                                 tooltip="解除快照锁定，恢复自动识别",
                             ))
                     snap_row.addStretch(1)
+                    if self.on_toggle_shop_hl_smeech and not sm_unlocked:
+                        sm_hl_on = bool(payload.get("shop_hl_smeech", True))
+                        snap_row.addWidget(_mini_btn(
+                            "🔓 亮史密奇:开" if sm_hl_on else "🔓 亮史密奇:关",
+                            self.on_toggle_shop_hl_smeech,
+                            active=sm_hl_on,
+                            tooltip="一键开启/关闭底部商店的「史密奇解锁工具牌」高亮框（拉九大搜不想混在一起时可一键关闭）",
+                        ))
                     if self.on_toggle_smeech_unlocked:
                         snap_row.addWidget(_mini_btn(
                             "✓ 已解史密奇" if sm_unlocked else "标记已解史密奇",

@@ -108,23 +108,28 @@ def normalize_custom_comp(raw: dict, catalog=None) -> dict:
             seen_build_u.add(uid)
             builds.append({"unit": uid, "items": its})
 
-    # Early transition / item-holder units (optional, supports 4x7 board_index, stars & transition items)
-    early_units = []
-    seen_early = set()
-    used_early_cells = set()
-    for eu in (raw.get("early_units") or []):
-        uid = str(eu.get("id") if isinstance(eu, dict) else eu or "").strip()
-        if not uid or uid in seen_early or (valid_champs is not None and uid not in valid_champs):
-            continue
-        seen_early.add(uid)
-        e_items = [str(i) for i in (eu.get("items") or [])[:3] if i and (valid_items is None or str(i) in valid_items)] if isinstance(eu, dict) else []
-        e_stars = (3 if eu.get("stars") == 3 else (2 if eu.get("stars") == 2 else 1)) if isinstance(eu, dict) else 1
-        e_bidx = eu.get("board_index") if isinstance(eu, dict) else None
-        if isinstance(e_bidx, int) and 0 <= e_bidx < 28 and e_bidx not in used_early_cells:
-            used_early_cells.add(e_bidx)
-        else:
-            e_bidx = None
-        early_units.append({"id": uid, "stars": e_stars, "items": e_items, "board_index": e_bidx})
+    def _normalize_phase_units(raw_list):
+        out_units = []
+        seen_ids = set()
+        used_cells = set()
+        for eu in (raw_list or []):
+            uid = str(eu.get("id") if isinstance(eu, dict) else eu or "").strip()
+            if not uid or uid in seen_ids or (valid_champs is not None and uid not in valid_champs):
+                continue
+            seen_ids.add(uid)
+            e_items = [str(i) for i in (eu.get("items") or [])[:3] if i and (valid_items is None or str(i) in valid_items)] if isinstance(eu, dict) else []
+            e_stars = (3 if eu.get("stars") == 3 else (2 if eu.get("stars") == 2 else 1)) if isinstance(eu, dict) else 1
+            e_bidx = eu.get("board_index") if isinstance(eu, dict) else None
+            if isinstance(e_bidx, int) and 0 <= e_bidx < 28 and e_bidx not in used_cells:
+                used_cells.add(e_bidx)
+            else:
+                e_bidx = None
+            out_units.append({"id": uid, "stars": e_stars, "items": e_items, "board_index": e_bidx})
+        return out_units
+
+    # Early & optional Mid transition boards (4x7 board_index, stars & transition items)
+    early_units = _normalize_phase_units(raw.get("early_units"))
+    mid_units = _normalize_phase_units(raw.get("mid_units"))
 
     # Auto-evaluate active S19 traits from placed units
     traits = []
@@ -148,7 +153,7 @@ def normalize_custom_comp(raw: dict, catalog=None) -> dict:
 
     guide_text = notes or tempo_note or "玩家自建阵容：可在编辑器随时调整站位、装备与运营注释。"
 
-    return {
+    result = {
         "id": cid,
         "provider": CUSTOM_PROVIDER,
         "season": season,
@@ -167,6 +172,13 @@ def normalize_custom_comp(raw: dict, catalog=None) -> dict:
         "tier": "自建",
         "updated_at": datetime.now().isoformat(timespec="seconds"),
     }
+    if mid_units:
+        result["mid_units"] = mid_units
+    if raw.get("early_tab_label"):
+        result["early_tab_label"] = str(raw["early_tab_label"]).strip()
+    if raw.get("mid_tab_label"):
+        result["mid_tab_label"] = str(raw["mid_tab_label"]).strip()
+    return result
 
 
 def upsert_custom_comp(raw: dict, catalog=None, path=None) -> dict:

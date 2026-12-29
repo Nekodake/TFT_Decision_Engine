@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0_(No_Claude)-d9b36c?style=flat-square" alt="License: MITNC-1.0" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.1.1-5cc8ff?style=flat-square" alt="Version: v2.1.1" />
+  <img src="https://img.shields.io/badge/Version-v2.1.2-5cc8ff?style=flat-square" alt="Version: v2.1.2" />
   <img src="https://img.shields.io/badge/Platform-云顶之弈_PC_%7C_金铲铲之战_PC-48c78e?style=flat-square" alt="Platforms" />
 </p>
 
@@ -20,8 +20,12 @@
 
 ---
 
-## v2.1.1 & v2.1.0 最新亮点
+## v2.1.2 & v2.1.1 最新亮点
 
+- **v2.1.2 实战体验打磨（史密奇商店高亮一键开关 + 买牌动态剪枝 + 海克斯/卖牌绿框修复）**：
+  - 新增 **「🔓 史密奇解锁留牌」独立开关**（设置页持久化 + 悬浮窗一键 **`🔓 亮史密奇:开/关`**），拉九大搜时不再与核心卡混在一起影响 D 牌节奏；
+  - **史密奇多方案按刚买工具卡动态剪枝**：买下配对卡（如悠米）后自动淘汰不兼容方案，下次 D 牌只精准高亮可配对卡（标注 `🔓 配悠米`）；
+  - 修复海克斯手动更正后被石柱扫描幽灵复活撑破 3 槽上限，以及拖棋子到「出售以获得 X」时商店穿透绿框残留遮挡的问题。
 - **v2.1.1 实机深度修复（金铲铲全链路视觉加固 + 选秀/史密奇优化 + 更新测速与海克斯修复）**：
   - 修复海克斯 **「蘑菇大礼包」误认「大百宝袋」** 及「拥抱Ⅰ / 纵深Ⅰ / 盲盒Ⅰ」识别；升级更新器为 **256 KB 真实吞吐量探针 + 并发分片低速秒切**，可直连 GitHub 或高速 CDN 时不再被低速代理抢位；
   - 金铲铲输出统计新增 **顶边星标识别**（修复二星核心卡仍提示购买）、**2★ 青绿血条装备扫描**、独立乐队萨勒芬妮模板、黑底羁绊对齐自愈与商店/血量/金币防抖；

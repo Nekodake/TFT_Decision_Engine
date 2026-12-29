@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 from .localized import QComboBox, QDialog, QLabel, QLineEdit, QPushButton
 
+from ..custom_comps import load_custom_comps
 from ..s19_mechanics import (
     SMEECH_ID,
     SONA_ID,
@@ -24,6 +25,7 @@ from ..s19_mechanics import (
     list_unlockable_champions,
     load_s19_mechanics,
     match_collab_groups,
+    recommended_sona_test_comp_id,
     solve_smeech_unlock,
 )
 from ..team_planner import encode_team_code
@@ -1183,17 +1185,42 @@ class QtS19ToolsDialog(QDialog):
             btn.setText("✓ 已同步高亮")
             QTimer.singleShot(1400, lambda b=btn, t=orig: b.setText(t) if b and not b.isHidden() else None)
 
-    def _activate_sona_plan(self, units: list[str], group_id: int | None, btn: QPushButton | None = None):
+    def _activate_sona_plan(
+        self,
+        units: list[str],
+        group_id: int | None,
+        btn: QPushButton | None = None,
+        *,
+        target_comp_id: str | None = None,
+    ):
         self.collab_highlight_on = True
         self.smeech_collab_units = list(units or [])
         if self.on_activate_sona_plan:
-            self.on_activate_sona_plan(list(units or []), group_id)
+            if target_comp_id:
+                try:
+                    self.on_activate_sona_plan(list(units or []), group_id, target_comp_id)
+                except TypeError:
+                    self.on_activate_sona_plan(list(units or []), group_id)
+            else:
+                self.on_activate_sona_plan(list(units or []), group_id)
         elif self.on_set_collab_highlight:
             self.on_set_collab_highlight(list(units or []), True, group_id)
         if btn is not None:
-            btn.setText("✓ 已锁琴女并同步")
-            QTimer.singleShot(1600, lambda b=btn: b.setText("★ 一键锁琴女并同步悬浮窗") if b and not b.isHidden() else None)
+            orig_text = btn.text()
+            btn.setText("✓ 已锁定并同步")
+            QTimer.singleShot(1600, lambda b=btn, t=orig_text: b.setText(t) if b and not b.isHidden() else None)
         self._refresh_smeech_result()
+
+    def _find_local_test_sona_comp(self, group_id: int | None) -> dict | None:
+        """Return matching local custom:sona_* comp for this collab pool, or None if not installed locally."""
+        test_cid = recommended_sona_test_comp_id(group_id)
+        if not test_cid:
+            return None
+        season = getattr(self.catalog, "season", 19) if self.catalog else 19
+        for comp in load_custom_comps(season=season):
+            if str(comp.get("id") or "") == test_cid:
+                return comp
+        return None
 
     def _sync_collab_to_smeech(self, units: list[str]):
         self.smeech_collab_units = list(units)
@@ -1336,6 +1363,23 @@ class QtS19ToolsDialog(QDialog):
                 lambda _=False, us=list(report["units"]), gid=report.get("group_id"), b=lock_sona_btn: self._activate_sona_plan(us, gid, b)
             )
             abtn_row.addWidget(lock_sona_btn)
+
+            local_test_comp = self._find_local_test_sona_comp(report.get("group_id"))
+            if local_test_comp:
+                full_name = str(local_test_comp.get("name") or local_test_comp["id"])
+                short_name = full_name.split("（", 1)[0].replace("琴女·", "").strip() or full_name
+                test_btn = QPushButton(f"测试锁阵：{short_name}")
+                test_btn.setProperty("variant", "gold")
+                test_btn.setToolTip(
+                    f"锁定本地自建测试阵容「{full_name}」并同步开启本局合奏牌商店高亮\n"
+                    f"{local_test_comp.get('tempo_note') or ''}"
+                )
+                test_btn.clicked.connect(
+                    lambda _=False, us=list(report["units"]), gid=report.get("group_id"), b=test_btn, cid=local_test_comp["id"]: self._activate_sona_plan(
+                        us, gid, b, target_comp_id=cid
+                    )
+                )
+                abtn_row.addWidget(test_btn)
 
         hl_btn = QPushButton("✓ 商店已高亮合奏牌" if self.collab_highlight_on else "仅高亮合奏牌")
         hl_btn.setProperty("variant", "gold" if not self.collab_highlight_on else "ghost")

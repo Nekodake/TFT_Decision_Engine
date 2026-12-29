@@ -318,6 +318,44 @@ class TrackingTests(unittest.TestCase):
                     win.close()
                     log.close()
 
+    def test_switch_auto_augment_blocks_pillar_resurrection_and_enforces_3_cap(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.qt_ui.app import QtApp
+        from tft_assistant.overlay_model import pacing_advice
+
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "active_match_state.json"
+            with patch.object(QtApp, "_active_match_state_path", return_value=path):
+                win = QtApp(start_hotkeys=False)
+                try:
+                    win.last_board_scan = {"stage": "4-5", "level": 8}
+                    win.owned_augments = ["DA_BandOfThieves", "DA_TradeSectorPlus", "DA_CommerceCore"]
+                    win._recent_modal_choices = {"DA_MadScience", "DA_SweetTreats", "DA_CommerceCore"}
+                    win._last_auto_aug_round = {
+                        "picked": "DA_CommerceCore",
+                        "choices": ["DA_MadScience", "DA_SweetTreats", "DA_CommerceCore"],
+                        "via": "pillar",
+                    }
+                    # User manually corrects 4-2 augment from CommerceCore -> MadScience
+                    win.switch_auto_augment("DA_CommerceCore", "DA_MadScience")
+                    self.assertEqual(win.owned_augments, ["DA_BandOfThieves", "DA_TradeSectorPlus", "DA_MadScience"])
+                    self.assertIn("DA_CommerceCore", win._user_removed_augments)
+                    # Subsequent pillar sync seeing CommerceCore or SweetTreats must NEVER resurrect it or exceed 3 augments!
+                    for _ in range(3):
+                        win._sync_pillar_augments(["DA_BandOfThieves", "DA_TradeSectorPlus", "DA_CommerceCore", "DA_SweetTreats"], win.catalog, in_combat=False)
+                    self.assertEqual(win.owned_augments, ["DA_BandOfThieves", "DA_TradeSectorPlus", "DA_MadScience"])
+                finally:
+                    win.close()
+
+        hs_tip = pacing_advice("5-3", 10, 5, guide_title="琴女·3心钢95（瑟提奎桑提+琴女心钢天选）", units=["DA_Sona19"])
+        self.assertIn("心之钢天选", hs_tip)
+        self.assertNotIn("客串优先K/DA", hs_tip)
+        kda_tip = pacing_advice("5-3", 10, 5, guide_title="琴女17", units=["DA_Sona19"])
+        self.assertIn("客串优先K/DA", kda_tip)
+        app.processEvents()
+
 
 class RosterTests(unittest.TestCase):
     @classmethod
@@ -415,6 +453,190 @@ class RosterTests(unittest.TestCase):
         self.assertEqual(_resolve_augment_ocr_detailed("纵深Ⅰ", 0.90, self.catalog)[0], "DA_VerticalityI")
         self.assertEqual(_resolve_augment_ocr_detailed("DropⅠ", 0.90, self.catalog)[0], "DA_TheDrop")
         self.assertEqual(_resolve_augment_ocr_detailed("盲盒Ⅰ", 0.90, self.catalog)[0], "DA_VIPAccess")
+
+    def test_sona_collab_local_test_route_button_and_custom_overlay_isolation(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QPushButton
+        from tft_assistant.s19_mechanics import SONA_TEST_ROUTE_BY_GROUP, recommended_sona_test_comp_id
+        from tft_assistant.qt_ui.s19_tools import QtS19ToolsDialog
+
+        # All 40 official collab pools map cleanly to one of the 5 custom:sona_* test comp IDs.
+        self.assertEqual(set(SONA_TEST_ROUTE_BY_GROUP.keys()), set(range(1, 41)))
+        self.assertEqual(recommended_sona_test_comp_id(14), "custom:sona_ionic7")
+        self.assertEqual(recommended_sona_test_comp_id(21), "custom:sona_pentakill7")
+        self.assertEqual(recommended_sona_test_comp_id(1), "custom:sona_truedamage5")
+        self.assertEqual(recommended_sona_test_comp_id(30), "custom:sona_heartsteel95")
+        self.assertEqual(recommended_sona_test_comp_id(19), "custom:sona_kda_smeech17")
+
+        app = QApplication.instance() or QApplication([])
+        captured = []
+
+        # 1. Ordinary user (no local custom:sona_*): secondary test button must NOT appear.
+        with patch("tft_assistant.qt_ui.s19_tools.load_custom_comps", return_value=[]):
+            dlg = QtS19ToolsDialog(
+                self.catalog,
+                on_activate_sona_plan=lambda u, g, cid=None: captured.append((u, g, cid)),
+                initial_tab="collab",
+            )
+            dlg._select_collab_group(14)
+            btn_texts = [b.text() for b in dlg.findChildren(QPushButton)]
+            self.assertIn("★ 一键锁琴女并同步悬浮窗", btn_texts)
+            self.assertFalse(any("测试锁阵" in t for t in btn_texts))
+            dlg.close()
+
+        # 2. Local tester with custom:sona_ionic7: both normal Sona 17 and test button appear; clicking test locks custom ID.
+        fake_custom = [{
+            "id": "custom:sona_ionic7",
+            "season": 19,
+            "name": "琴女·7离子95（踢伊莉丝上努努）",
+            "tempo_note": "适用合奏池 #14/#18/#31/#37",
+            "units": ["DA_Shyvana19", "DA_Nunu19", "DA_Leona19", "DA_Annie19", "DA_Briar19", "DA_Gwen19", "DA_Lux19", "DA_Aurora19", "DA_Jinx19", "DA_Sona19"],
+            "early_units": [
+                {"id": "DA_Elise19", "board_index": 1, "stars": 2, "items": []},
+                {"id": "DA_Yunara19", "board_index": 26, "stars": 2, "items": []},
+            ],
+        }]
+        with patch("tft_assistant.qt_ui.s19_tools.load_custom_comps", return_value=fake_custom):
+            dlg2 = QtS19ToolsDialog(
+                self.catalog,
+                on_activate_sona_plan=lambda u, g, cid=None: captured.append((u, g, cid)),
+                initial_tab="collab",
+            )
+            dlg2._select_collab_group(14)
+            test_btns = [b for b in dlg2.findChildren(QPushButton) if b.text().startswith("测试锁阵：")]
+            self.assertEqual(len(test_btns), 1)
+            self.assertEqual(test_btns[0].text(), "测试锁阵：7离子95")
+            test_btns[0].click()
+            self.assertEqual(captured[-1][1], 14)
+            self.assertEqual(captured[-1][2], "custom:sona_ionic7")
+            dlg2.close()
+
+        # 3. Locking a non-Smeech custom Sona comp preserves its own 6/8-level boards and does not force Smeech-17 4-phase override.
+        fake_custom[0]["early_units"] = [
+            {"id": "DA_Elise19", "board_index": 1, "stars": 2, "items": []},
+            {"id": "DA_Gragas19", "board_index": 2, "stars": 2, "items": []},
+            {"id": "DA_Taric19", "board_index": 4, "stars": 2, "items": []},
+            {"id": "DA_Briar19", "board_index": 5, "stars": 2, "items": []},
+            {"id": "DA_Lux19", "board_index": 21, "stars": 2, "items": []},
+            {"id": "DA_Yunara19", "board_index": 26, "stars": 2, "items": []},
+        ]
+        fake_custom[0]["mid_units"] = [
+            {"id": "DA_Annie19", "board_index": 1, "stars": 2, "items": []},
+            {"id": "DA_Shyvana19", "board_index": 2, "stars": 2, "items": []},
+            {"id": "DA_Leona19", "board_index": 4, "stars": 2, "items": []},
+            {"id": "DA_Briar19", "board_index": 5, "stars": 2, "items": []},
+            {"id": "DA_Gwen19", "board_index": 8, "stars": 2, "items": []},
+            {"id": "DA_Lux19", "board_index": 21, "stars": 2, "items": []},
+            {"id": "DA_Aurora19", "board_index": 22, "stars": 2, "items": []},
+            {"id": "DA_Jinx19", "board_index": 26, "stars": 2, "items": []},
+        ]
+        with patch("tft_assistant.lookup.load_custom_comps", return_value=fake_custom), patch(
+            "tft_assistant.overlay_model.load_custom_comps", return_value=fake_custom
+        ), patch("tft_assistant.comp_library.load_custom_comps", return_value=fake_custom):
+            p_lv6 = build_overlay_payload(
+                {"stage": "3-2", "level": 6, "recap_units": [{"id": "DA_Yunara19"}]},
+                self.catalog,
+                target_comp="custom:sona_ionic7",
+                collab_units=["DA_Elise19", "DA_Gnar19", "DA_Jinx19"],
+            )
+            p_lv8 = build_overlay_payload(
+                {"stage": "4-2", "level": 8, "recap_units": [{"id": "DA_Jinx19"}]},
+                self.catalog,
+                target_comp="custom:sona_ionic7",
+                collab_units=["DA_Elise19", "DA_Gnar19", "DA_Jinx19"],
+            )
+            p_lv9 = build_overlay_payload(
+                {"stage": "5-1", "level": 9, "recap_units": [{"id": "DA_Sona19"}]},
+                self.catalog,
+                target_comp="custom:sona_ionic7",
+                collab_units=["DA_Elise19", "DA_Gnar19", "DA_Jinx19"],
+            )
+        self.assertIsNone(p_lv6.get("sona_plan"))
+        eb = (p_lv6.get("detail") or {}).get("early_board") or {}
+        self.assertEqual(eb.get("early_tab_label"), "6级过渡")
+        self.assertEqual(eb.get("mid_tab_label"), "8级稳血")
+        # <Lv7 -> 6-unit dynamic 3-Collab early roster + early default tab
+        self.assertEqual(len(p_lv6.get("roster") or []), 6)
+        self.assertIn("6级过渡", p_lv6.get("roster_progress_line") or "")
+        self.assertEqual((p_lv6.get("detail") or {}).get("default_board_tab"), "early")
+        self.assertEqual(len({"DA_Elise19", "DA_Gnar19", "DA_Jinx19"} & {u["id"] for u in p_lv6["roster"]}), 3)
+        self.assertTrue(any("合奏" in t for t in (eb.get("early_traits") or [])))
+        # Lv7-8 -> 8-unit dynamic 3-Collab mid roster + mid default tab
+        self.assertEqual(len(p_lv8.get("roster") or []), 8)
+        self.assertIn("8级稳血", p_lv8.get("roster_progress_line") or "")
+        self.assertEqual((p_lv8.get("detail") or {}).get("default_board_tab"), "mid")
+        self.assertEqual(len({"DA_Elise19", "DA_Gnar19", "DA_Jinx19"} & {u["id"] for u in p_lv8["roster"]}), 3)
+        self.assertTrue(any("合奏" in t for t in (eb.get("mid_traits") or [])))
+        self.assertNotIn("DA_Sona19", {u["id"] for u in p_lv8["roster"]})
+        # Lv9-10 -> 10-unit final roster + final default tab
+        self.assertEqual(len(p_lv9.get("roster") or []), 10)
+        self.assertIn("成型", p_lv9.get("roster_progress_line") or "")
+        self.assertEqual((p_lv9.get("detail") or {}).get("default_board_tab"), "final")
+        self.assertIn("DA_Sona19", {u["id"] for u in p_lv9["roster"]})
+        # All 40 official collab pools produce valid 6-unit & 8-unit boards with >=3 Collab active
+        from tft_assistant.s19_mechanics import build_sona_route_lv68_boards
+        mech_all = load_s19_mechanics()
+        for grp in mech_all["collab_groups"]:
+            pool_u = grp["units"]
+            dyn = build_sona_route_lv68_boards(recommended_sona_test_comp_id(grp["id"]), pool_u, mechanics=mech_all)
+            self.assertEqual(len(dyn["early_units"]), 6)
+            self.assertEqual(len(dyn["mid_units"]), 8)
+            self.assertGreaterEqual(len(set(pool_u) & {u["id"] for u in dyn["early_units"]}), 3)
+            self.assertGreaterEqual(len(set(pool_u) & {u["id"] for u in dyn["mid_units"]}), 3)
+        app.processEvents()
+
+    def test_shop_hl_smeech_toggle_and_bought_helper_solution_pruning(self):
+        # 1. shop_hl_smeech=False hides all Smeech helper shop highlights while keeping core cards highlighted.
+        scan = {
+            "stage": "5-1",
+            "level": 9,
+            "shop_units": ["DA_Mel19", "DA_Kayn19", "DA_Yone19", None, None],
+        }
+        p_on = build_overlay_payload(scan, self.catalog, source="metatft", target_comp="jcc_161", prefs={"shop_hl_smeech": True})
+        p_off = build_overlay_payload(scan, self.catalog, source="metatft", target_comp="jcc_161", prefs={"shop_hl_smeech": False})
+        ids_on = [s["id"] for s in (p_on.get("shop_highlight_slots") or [])]
+        ids_off = [s["id"] for s in (p_off.get("shop_highlight_slots") or [])]
+        self.assertIn("DA_Mel19", ids_on)
+        self.assertIn("DA_Kayn19", ids_on)
+        self.assertEqual(ids_off, ["DA_Mel19"])
+
+        # 2. Buying Yuumi from multi-pair solutions [(Katarina,Yuumi), (Swain,Viego), (K'Sante,Yuumi)]
+        #    prunes incompatible (Swain,Viego) and highlights ONLY Katarina & K'Sante (not Swain/Viego/Yuumi).
+        fake_sol_res = {
+            "base": {"smeech_count": 7, "unique_active": []},
+            "min_add_count": 2,
+            "solutions": [
+                {"add_units": ["DA_Katarina19", "DA_Yuumi19"], "drop_units": ["DA_Elise19"], "add_count": 2, "swap_count": 1, "gold_cost": 5, "shop_hits": 1, "new_traits": ["大触打击乐", "安可"]},
+                {"add_units": ["DA_Swain19", "DA_Viego19"], "drop_units": ["DA_Illaoi19"], "add_count": 2, "swap_count": 1, "gold_cost": 6, "shop_hits": 2, "new_traits": ["法师", "编舞师"]},
+                {"add_units": ["DA_KSante19", "DA_Yuumi19"], "drop_units": ["DA_Kayn19"], "add_count": 2, "swap_count": 1, "gold_cost": 7, "shop_hits": 1, "new_traits": ["大触打击乐", "护卫"]},
+            ],
+        }
+        scan_bought = {
+            "stage": "4-5",
+            "level": 9,
+            "recap_units": [{"id": "DA_DrMundo19"}, {"id": "DA_Leona19"}, {"id": "DA_Nunu19"}, {"id": "DA_Vi19"}, {"id": "DA_Galio19"}, {"id": "DA_Bard19"}, {"id": "DA_Jax19"}],
+            "shop_units": ["DA_Katarina19", "DA_Swain19", "DA_Viego19", "DA_KSante19", "DA_Yuumi19"],
+            "recent_bought_units": ["DA_Yuumi19"],
+        }
+        with patch("tft_assistant.overlay_model.solve_smeech_unlock", return_value=fake_sol_res):
+            p_pruned = build_overlay_payload(
+                scan_bought,
+                self.catalog,
+                source="metatft",
+                target_comp="jcc_150",
+                sona_phase_override="smeech",
+            )
+        sl = p_pruned.get("smeech_live") or {}
+        kept_add_sets = [{u["id"] for u in s["add_units"]} for s in (sl.get("solutions") or [])]
+        self.assertEqual(len(kept_add_sets), 2)
+        self.assertNotIn({"DA_Swain19", "DA_Viego19"}, kept_add_sets)
+        hl_ids = [s["id"] for s in (p_pruned.get("shop_highlight_slots") or [])]
+        self.assertIn("DA_Katarina19", hl_ids)
+        self.assertIn("DA_KSante19", hl_ids)
+        self.assertNotIn("DA_Swain19", hl_ids)
+        self.assertNotIn("DA_Viego19", hl_ids)
+        self.assertNotIn("DA_Yuumi19", hl_ids)
+        self.assertIn("配悠米", (sl.get("shop_tags") or {}).get("DA_Katarina19", ("", ""))[1])
 
     def test_best_pair_is_tagged_for_other_rosters(self):
         roster = [SMEECH_ID, "DA_TwistedFate19", "DA_Mel19", "DA_Yorick19", "DA_Vayne19",
