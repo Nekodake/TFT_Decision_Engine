@@ -160,11 +160,42 @@ def _is_untagged(row: dict) -> bool:
     return row.get("placement") is None and not row.get("excluded_from_tuning")
 
 
-def _find_choice_label(choices, target_id: str) -> str:
-    for choice in choices:
-        if choice.get("id") == target_id and choice.get("fit_tag"):
-            return str(choice["fit_tag"])
-    return target_id
+def _augment_round_slot(stage_lbl: str | None, owned_count: int) -> int:
+    """Map an augment round to a canonical slot (0/1/2, or 3 for rare 4-augment games)."""
+    if owned_count >= 3:
+        return owned_count
+    parsed = parse_stage_tuple(stage_lbl)
+    if parsed is not None:
+        major = parsed[0]
+        if major <= 2:
+            return 0
+        if major == 3:
+            return 1
+        return 2
+    return max(0, min(2, owned_count))
+
+
+def _dedupe_match_augment_rounds(rounds) -> list[dict]:
+    """Collapse duplicate records for the same picked augment within a single match."""
+    picked_index: dict[str, int] = {}
+    out: list[dict] = []
+    for rnd in rounds or ():
+        if not isinstance(rnd, dict):
+            continue
+        picked = rnd.get("picked")
+        if not picked:
+            out.append(rnd)
+            continue
+        pid = str(picked)
+        if pid not in picked_index:
+            picked_index[pid] = len(out)
+            out.append(rnd)
+            continue
+        prev_idx = picked_index[pid]
+        prev = out[prev_idx]
+        if prev.get("stage") == "unknown" or rnd.get("stage") != "unknown":
+            out[prev_idx] = rnd
+    return out
 
 
 def compute_ocr_rates(ocr: dict | None) -> dict:
@@ -538,9 +569,21 @@ class MatchSessionRecorder:
                 "fit_tag": cand.get("fit_tag"),
             })
 
-        # Merge single-slot rerolls within the same augment stage into one record.
-        cur = next((r for r in self.augment_rounds if r.get("stage") == st_lbl), None)
+        # Merge rerolls and dimmed "unknown"-stage frames within the same augment round slot.
+        owned_list = [str(a) for a in (owned_augments or ()) if a][:3]
+        slot = _augment_round_slot(st_lbl, len(owned_list))
+        cur = next(
+            (
+                r for r in self.augment_rounds
+                if _augment_round_slot(r.get("stage"), len(r.get("owned_before") or ())) == slot
+            ),
+            None,
+        )
         if cur is not None:
+            if cur.get("stage") == "unknown" and st_lbl != "unknown":
+                cur["stage"] = st_lbl
+            if not cur.get("owned_before") and owned_list:
+                cur["owned_before"] = owned_list
             prev_rec = cur.get("initial_recommended") or cur.get("recommended")
             prev_ids = {c["id"] for c in (cur.get("choices") or ())}
             new_ids = {c["id"] for c in choices}
@@ -557,7 +600,7 @@ class MatchSessionRecorder:
             "stage": st_lbl,
             "hp": _opt_int(hp),
             "target": _opt_str(target_id),
-            "owned_before": [str(a) for a in (owned_augments or ()) if a][:3],
+            "owned_before": owned_list,
             "initial_recommended": rec_id,
             "rerolled_recommended": False,
             "recommended": rec_id,
@@ -908,7 +951,7 @@ def summarize_history(matches: list[dict], *, client_mode: str | None = None) ->
                     "placement": plc,
                 })
 
-        for rnd in record.get("augment_rounds") or ():
+        for rnd in _dedupe_match_augment_rounds(record.get("augment_rounds") or ()):
             picked = rnd.get("picked")
             rec = rnd.get("recommended")
             if not picked or not rec:
@@ -923,9 +966,9 @@ def summarize_history(matches: list[dict], *, client_mode: str | None = None) ->
                 )
                 # Close-margin trap filter: skip obvious forced picks (margin > CLOSE_AUG_MARGIN).
                 if is_bot4 and len(scores) >= 2 and (scores[0] - scores[1]) <= CLOSE_AUG_MARGIN:
-                    aug_trap_bot4[_find_choice_label(choices, rec)] += 1
+                    aug_trap_bot4[str(rec)] += 1
             elif is_top4:
-                aug_override_top4[_find_choice_label(choices, picked)] += 1
+                aug_override_top4[str(picked)] += 1
 
     comp_rows = []
     for stats in comp_stats.values():

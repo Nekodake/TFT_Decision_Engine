@@ -232,6 +232,37 @@ class MatchHistoryStoreAndCLITests(unittest.TestCase):
         sm = summarize_history([m], client_mode="tft")
         self.assertEqual(sm["clues"]["aug_trap_bot4"], [])
 
+    def test_augment_unknown_stage_merges_by_round_slot_without_cross_round_collision(self):
+        rec = MatchSessionRecorder(match_id="slot-dedup", client_mode="tft")
+        for _ in range(5):
+            sc = {"stage": "4-1", "level": 7, "gold": 40, "hp": 52, "in_combat": False}
+            rec.observe_scan(sc, sc)
+        # Replay real dimmed-modal sequence: 1-4 -> unknown (round 0) -> 3-1 -> unknown (round 2) -> 4-1
+        r0 = _make_aug_comp("1-4", [("a1", "A", 3.0, None), ("a2", "A", 3.0, None), ("a3", "B", 2.0, None)], "a1")
+        r1 = _make_aug_comp("3-1", [("b1", "S", 4.0, None), ("b2", "A", 3.0, None), ("b3", "A", 2.4, None)], "b1")
+        r2 = _make_aug_comp("4-1", [("c1", "A", 3.55, "适配阵容"), ("c2", "A", 3.3, "适配阵容"), ("c3", "A", 3.0, None)], "c1")
+        rec.observe_augment_choices(r0, stage="1-4", hp=100, owned_augments=[])
+        rec.observe_augment_choices(r0, stage="unknown", hp=100, owned_augments=[])
+        rec.sync_owned_augments(["a1"])
+        rec.observe_augment_choices(r1, stage="3-1", hp=82, owned_augments=["a1"])
+        rec.sync_owned_augments(["a1", "b1"])
+        rec.observe_augment_choices(r2, stage="unknown", hp=41, owned_augments=["a1", "b1"])
+        rec.observe_augment_choices(r2, stage="4-1", hp=41, owned_augments=["a1", "b1"])
+        rec.sync_owned_augments(["a1", "b1", "c1"])
+
+        self.assertEqual(len(rec.augment_rounds), 3)
+        self.assertEqual([r["stage"] for r in rec.augment_rounds], ["1-4", "3-1", "4-1"])
+        self.assertFalse(any(r["rerolled_recommended"] for r in rec.augment_rounds))
+
+        # Legacy duplicate-picked records in stored JSONL must also collapse to 3 rounds / count=1
+        legacy = rec.build_record()
+        legacy["placement"] = 6
+        dup_round = dict(legacy["augment_rounds"][2], stage="unknown")
+        legacy["augment_rounds"].insert(1, dup_round)
+        sm = summarize_history([legacy], client_mode="tft")
+        self.assertEqual(sm["aug_rounds_total"], 3)
+        self.assertEqual(dict(sm["clues"]["aug_trap_bot4"]), {"a1": 1, "b1": 1, "c1": 1})
+
 
 class MatchAnalyticsI18nAndUITests(unittest.TestCase):
     def test_jcc_name_not_corrupted_to_spatula_in_tw_modes(self):
@@ -283,7 +314,31 @@ class MatchAnalyticsI18nAndUITests(unittest.TestCase):
             orig = get_language()
             try:
                 set_language("zh_CN", persist=False)
+                class _StubCatalog:
+                    def name(self, eid):
+                        return {"DA_ThreeFourTime": "四分之三拍"}.get(eid, eid)
+
+                rec_clue = MatchSessionRecorder(match_id="ui-m2", client_mode="tft", season=19, patch="19.2")
+                for _ in range(5):
+                    sc = {"stage": "2-1", "level": 3, "gold": 4, "hp": 100, "in_combat": False}
+                    rec_clue.observe_scan(sc, sc)
+                rec_clue.observe_augment_choices(
+                    _make_aug_comp("2-1", [("DA_ThreeFourTime", "A", 3.0, None), ("a2", "A", 3.0, None)], "DA_ThreeFourTime"),
+                    stage="2-1", hp=100,
+                )
+                rec_clue.sync_owned_augments(["DA_ThreeFourTime"])
+                built_clue = rec_clue.build_record()
+                built_clue["placement"] = 6
+                store.upsert(built_clue)
+
                 dlg = QtTimelineDialog(tl, history_store=store, client_mode="tft")
+                dlg.analytics_tab._catalog_getter = lambda: _StubCatalog()
+                dlg.analytics_tab._clues_expanded = True
+                dlg.analytics_tab.refresh()
+                from PySide6.QtWidgets import QLabel as _QL
+                clue_texts = [lbl.text() for lbl in dlg.analytics_tab.findChildren(_QL)]
+                self.assertTrue(any("四分之三拍×1" in t for t in clue_texts))
+                self.assertFalse(any("DA_ThreeFourTime" in t for t in clue_texts))
                 self.assertIsNotNone(dlg.tabs)
                 self.assertEqual(dlg.tabs.currentIndex(), 1)
                 self.assertEqual(dlg.tabs.tabText(0), "本局复盘")

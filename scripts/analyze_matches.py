@@ -7,7 +7,32 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tft_assistant.data import DataStore
 from tft_assistant.match_history import MatchHistoryStore, summarize_history
+
+
+def _load_local_catalog():
+    try:
+        return DataStore().load()
+    except Exception:
+        return None
+
+
+def _fmt_clue_items(items, catalog) -> str:
+    if not items:
+        return "暂无"
+    parts = []
+    for aid, count in items:
+        name = str(aid)
+        if catalog is not None:
+            try:
+                resolved = catalog.name(aid)
+                if resolved:
+                    name = str(resolved)
+            except Exception:
+                pass
+        parts.append(f"{name}×{count}")
+    return "、".join(parts)
 
 
 def _fmt_pct(val: float | None) -> str:
@@ -37,9 +62,11 @@ def _print_report(client_label: str, s: dict) -> None:
         ))
     if s["worst_bleed_stage"]:
         print(f"高频大掉血波次(已排除真实伤害/合奏): {s['worst_bleed_stage']}")
+    clues = s["clues"]
+    catalog = _load_local_catalog()
     print("\n--- 算法改进线索（透明计数） ---")
-    print("吃分局否决首选海克斯:", clues["aug_override_top4"] or "暂无")
-    print("掉分局胶着首选踩坑(<=1.2分差):", clues["aug_trap_bot4"] or "暂无")
+    print("吃分局否决首选海克斯:", _fmt_clue_items(clues["aug_override_top4"], catalog))
+    print("掉分局胶着首选踩坑(<=1.2分差):", _fmt_clue_items(clues["aug_trap_bot4"], catalog))
     print("吃分局锁榜外阵容(排除同行避让):", clues["dir_override_top4"] or "暂无")
 
 

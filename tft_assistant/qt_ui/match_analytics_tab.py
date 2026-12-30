@@ -76,6 +76,17 @@ def _placement_colors(place: int) -> tuple[str, str, str]:
     return _BAD_HEX, "rgba(242, 139, 130, 0.14)", "rgba(242, 139, 130, 0.40)"
 
 
+def _resolve_entity_name(entity_id: str, catalog=None) -> str:
+    if catalog and entity_id:
+        try:
+            resolved = catalog.name(entity_id)
+            if resolved:
+                return ui_text(str(resolved))
+        except Exception:
+            pass
+    return ui_text(str(entity_id))
+
+
 def _comp_display_name(match: dict, catalog=None) -> str:
     sm = match.get("summary") or {}
     cid = sm.get("final_comp")
@@ -282,7 +293,7 @@ class MatchAnalyticsTab(QWidget):
         self._add_quick_tag_bar(matches, catalog, accent)
         self._add_insights_card(summary)
         self._add_match_list(matches, catalog, accent, accent_bg, accent_border)
-        self._add_clues_drawer(summary)
+        self._add_clues_drawer(summary, catalog)
         self._body.addStretch(1)
 
     def _add_scope_bar(self, accent_border: str) -> None:
@@ -419,7 +430,7 @@ class MatchAnalyticsTab(QWidget):
             txt = "收起历史列表" if self._show_all_matches else f"展开全部 {len(matches)} 局"
             self._body.addWidget(_ghost_btn(txt, self._toggle_show_all))
 
-    def _add_clues_drawer(self, summary: dict) -> None:
+    def _add_clues_drawer(self, summary: dict, catalog=None) -> None:
         clues = summary["clues"]
         toggle_text = "收起算法改进线索 ▾" if self._clues_expanded else "展开算法改进线索 ▸"
         self._body.addWidget(
@@ -435,8 +446,14 @@ class MatchAnalyticsTab(QWidget):
         cly = QVBoxLayout(ccard)
         cly.setContentsMargins(12, 8, 12, 8)
         cly.setSpacing(4)
-        aug_over = "、".join(f"{ui_text(k)}×{v}" for k, v in clues["aug_override_top4"]) or "暂无"
-        aug_trap = "、".join(f"{ui_text(k)}×{v}" for k, v in clues["aug_trap_bot4"]) or "暂无"
+        aug_over = (
+            "、".join(f"{_resolve_entity_name(k, catalog)}×{v}" for k, v in clues["aug_override_top4"])
+            or "暂无"
+        )
+        aug_trap = (
+            "、".join(f"{_resolve_entity_name(k, catalog)}×{v}" for k, v in clues["aug_trap_bot4"])
+            or "暂无"
+        )
         lines = (
             f"吃分局否决首选海克斯：{aug_over}",
             f"掉分局胶着首选踩坑（≤1.2分差）：{aug_trap}",
