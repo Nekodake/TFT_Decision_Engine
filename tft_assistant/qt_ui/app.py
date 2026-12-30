@@ -31,7 +31,7 @@ from ..augment_pillar import (
 from ..autostart import is_autostart_enabled, set_autostart_enabled, sync_autostart_entry
 from ..board_directions import BoardScanStabilizer, DirectionStabilizer, recommend_directions
 from ..board_scanner import FastBoardScanner
-from ..calibration import load_calibration
+from ..calibration import DEFAULT_CALIBRATION, auto_calibrate_from_frame, load_calibration, shop_strip_rect, ui_scale
 from ..comp_library import CompLibrary
 from ..custom_comps import clone_from_existing_comp, delete_custom_comp, upsert_custom_comp
 from ..daily_update import DailyCompUpdater
@@ -72,7 +72,7 @@ from .dialogs import (
 from .overlay import QtAdviceOverlay
 from .quick_lookup import QUICK_LOOKUP_TITLE, QtQuickLookupOverlay, QtQuickLookupPanel
 from .s19_tools import QtS19ToolsDialog
-from .shop_highlight import QtShopHighlightOverlay
+from .shop_highlight import QtShopHighlightOverlay, _client_screen_rect
 from .theme import (
     APP_QSS, BG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_HEX,
     MENU_QSS, MUTED_HEX, SURFACE_HEX, app_icon, apply_dark_titlebar,
@@ -277,6 +277,7 @@ class QtApp(QMainWindow):
         self.item_icons = None
         self.board_scanner = None
         self.board_scanner_warming = False
+        self._auto_calibrations = {}
         self.board_scan_busy = False
         self.board_scan_results = queue.Queue()
         self.shop_scan_busy = False
@@ -1705,7 +1706,7 @@ class QtApp(QMainWindow):
         self.sona_track_override = track
         self._last_shop_fingerprint = None
         self.update_overlay()
-        lbl = "物理·泽丽轨（借合奏过渡泽丽95）" if track == "ad" else "法系·卡牌轨（9级卡牌+史密奇）"
+        lbl = "物理过渡（借合奏过渡泽丽95 → 10级琴女泽丽）" if track == "ad" else "法系过渡（法装打工过渡 → 9级泽丽+史密奇 → 10级琴女泽丽）"
         self.set_status(f"琴女路线已切换为「{lbl}」，站位、大成名单与商店高亮已同步更新。")
 
     def toggle_sona_track(self):
@@ -2486,7 +2487,7 @@ class QtApp(QMainWindow):
             return
         self.aug_reroll_busy = True
         generation = self.capture_generation
-        cal = dict(self._effective_calibration())
+        cal = dict(self._effective_calibration(win_obj))
         context = copy_context()
 
         def run():
@@ -2650,7 +2651,8 @@ class QtApp(QMainWindow):
             else:
                 return
             rx = (pt.x - cx) / float(cw)
-            ry = (pt.y - cy) / float(ch)
+            scale = ui_scale(cw, ch)
+            ry = .5 + (pt.y - cy - ch / 2) / scale
         except Exception:
             return
         now = time.monotonic()
@@ -2671,7 +2673,7 @@ class QtApp(QMainWindow):
         g_aug = get_geometry(getattr(self, "game_client", "tft"))
         centers = g_aug.get("aug_centers") or (-0.312, 0.0, 0.312)
         half_w = float(g_aug.get("aug_half_w") or 0.145) + 0.025
-        dx_h = (pt.x - (cx + cw / 2.0)) / float(max(ch, 1))
+        dx_h = (pt.x - (cx + cw / 2.0)) / scale
         slot = None
         best_dist = 1e9
         for s_idx, c_val in enumerate(centers[:3]):
@@ -3050,7 +3052,9 @@ class QtApp(QMainWindow):
 
         def run():
             try:
-                scan = self._get_board_scanner(catalog).scan(image, scan_augments=want_augs)
+                scanner = self._get_board_scanner(catalog)
+                cal = self._frame_calibration(image, scanner.client_mode, cache=trigger != "import")
+                scan = scanner.scan(image, calibration=cal, scan_augments=want_augs)
                 self.board_scan_results.put((scan, catalog, generation, restore, trigger, None))
             except Exception as err:
                 tb = traceback.format_exc()[-600:]
@@ -3064,8 +3068,27 @@ class QtApp(QMainWindow):
             return self.state.target_comp
         return None
 
-    def _effective_calibration(self):
-        return load_calibration(client_mode=getattr(self, "game_client", "tft"))
+    def _frame_calibration(self, image, mode, *, cache=True):
+        """Board worker only. Retry closed shops and keep imports out of the live cache."""
+        manual = load_calibration(client_mode=mode)
+        if manual != DEFAULT_CALIBRATION:
+            return manual
+        key = (mode, *image.size)
+        if cache and key in self._auto_calibrations:
+            return self._auto_calibrations[key]
+        measured = auto_calibrate_from_frame(image, mode)
+        if measured and cache:
+            self._auto_calibrations[key] = measured
+        return measured or manual
+
+    def _effective_calibration(self, window=None):
+        mode = getattr(self, "game_client", "tft")
+        manual = load_calibration(client_mode=mode)
+        if window and manual == DEFAULT_CALIBRATION:
+            rect = _client_screen_rect(window.handle)
+            if rect:
+                return self._auto_calibrations.get((mode, *rect[2:]), manual)
+        return manual
 
     def _track_stage1_shop_purchases(self, stage, shop_units):
         """Infer bought 1-2 cost bench/board units in Stage 1 via flicker-proof shop-slot diffs.
@@ -3437,7 +3460,8 @@ class QtApp(QMainWindow):
                 self.raise_()
             self.set_status(f"海克斯识别完成（{elapsed:.0f}ms）· {comparison['action']}")
             debug.record("board.augment_detected", trigger=trigger, elapsed_ms=elapsed, stage=stage,
-                         target=target, choices=choices, aug_raw=stabilized.get("augment_raw"),
+                         target=target, choices=choices,
+                         aug_raw=stabilized.get("aug_raw") or stabilized.get("augment_raw"),
                          action=comparison["action"])
             self.update_overlay()
             return
@@ -3764,7 +3788,7 @@ class QtApp(QMainWindow):
                     enabled=self.shop_highlight_enabled or self.collab_shop_highlight or bool(allow_smeech_hl_now and self.smeech_highlight_units),
                     sound=self.shop_sound_enabled,
                     game_active=bool(active and self.overlay_enabled and not hiding_for_capture),
-                    calibration=self._effective_calibration(),
+                    calibration=self._effective_calibration(win_obj),
                     client_mode=getattr(self, "game_client", "tft"),
                 )
         else:
@@ -4407,18 +4431,18 @@ class QtApp(QMainWindow):
         if not win_obj or not capture.is_foreground(win_obj):
             return
 
-        cal = self._effective_calibration()
-        shop_dy = cal["shop_dy"]
-        # Capture lower card artwork + bottom name bar so buying/rolling even 1 card triggers an immediate diff.
-        if self.game_client == "jcc":
-            rel_box = (0.18, max(0.0, 0.850 + shop_dy), 0.86, min(1.0, 0.998 + shop_dy))
-        else:
-            rel_box = (0.18, max(0.0, 0.875 + shop_dy), 0.82, min(1.0, 0.998 + shop_dy))
+        rect = _client_screen_rect(win_obj.handle)
+        if not rect:
+            return
+        w, h = rect[2:]
+        cal = self._effective_calibration(win_obj)
+        x, y, sw, sh = shop_strip_rect(0, 0, w, h, cal, client_mode=self.game_client)
+        rel_box = (x / w, y / h, (x + sw) / w, min(1., (y + sh) / h))
         try:
             strip_img, client_size = capture.capture_subrect(win_obj, rel_box)
         except Exception:
             return
-        if strip_img is None or not client_size:
+        if strip_img is None or client_size != (w, h):
             return
 
         # Per-slot fingerprint across 5 equal slices so buying a single card isn't diluted across all 5 slots.
@@ -4477,9 +4501,9 @@ class QtApp(QMainWindow):
                 if generation != self.capture_generation or self.closed or error or shop_units is None:
                     continue
                 # Fast D-roll anti-drift guard: verify the live shop strip hasn't changed while OCR ran.
-                # If the user already pressed D or bought a card, discard stale Shop-A results so old
-                # highlight boxes never flash onto Shop-B's cards.
-                if scan_meta is not None:
+                # Skip when the scanned shop is already empty (e.g. closed shop / combat / carousel) so moving
+                # board pixels behind a closed shop never trigger a 35ms stale-discard spin loop.
+                if scan_meta is not None and any(shop_units):
                     scanned_fp, scanned_win, scanned_rel_box = scan_meta
                     try:
                         if scanned_win is not None and capture.is_foreground(scanned_win):
@@ -4490,15 +4514,25 @@ class QtApp(QMainWindow):
                                     live_diff = np.abs(live_fp - scanned_fp)
                                     slot_diffs = [float(live_diff[:, i * 16:(i + 1) * 16].mean()) for i in range(5)]
                                     live_max = max(slot_diffs)
-                                    changed_slots = sum(1 for d in slot_diffs if d >= 10.0)
-                                    # Distinguish genuine D-roll (2+ slots changed) or card purchase (slot blanked >=22)
-                                    # from idle JCC card shimmer / mouse hover (1 slot diff 3.5..12).
+                                    changed_slots = sum(1 for d in slot_diffs if d >= 14.0)
+                                    # Distinguish genuine D-roll (2+ slots changed >=14) or card purchase (slot blanked >=22)
+                                    # from idle JCC 5-cost card shimmer / mouse hover.
                                     if changed_slots >= 2 or live_max >= 22.0:
-                                        if changed_slots >= 2 and self.last_board_scan is not None:
-                                            self.last_board_scan["shop_units"] = [None, None, None, None, None]
+                                        if self.last_board_scan is not None:
+                                            if changed_slots >= 2:
+                                                self.last_board_scan["shop_units"] = [None, None, None, None, None]
+                                            else:
+                                                # Single-slot purchase: immediately clear the blanked slot so no ghost
+                                                # green highlight lingers over the empty grey silhouette!
+                                                prev_sh = list(self.last_board_scan.get("shop_units") or [None] * 5)
+                                                for s_i, s_d in enumerate(slot_diffs):
+                                                    if s_d >= 22.0 and s_i < len(prev_sh):
+                                                        prev_sh[s_i] = None
+                                                self.last_board_scan["shop_units"] = prev_sh
+                                            self.update_overlay()
                                         self._last_shop_fingerprint = None
                                         debug.record("shop.stale_frame_discarded", live_max_diff=round(live_max, 2), changed_slots=changed_slots)
-                                        QTimer.singleShot(35, self.shop_tick)
+                                        QTimer.singleShot(55, self.shop_tick)
                                         continue
                     except Exception:
                         pass

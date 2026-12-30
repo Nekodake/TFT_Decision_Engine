@@ -1,10 +1,4 @@
-"""Local 2D detector for TFT 4-choice Artifact Anvil (Ornn Armory) modals.
-
-Pure 2D screenshot template matching against the 32 cached S19 Artifact icons
-(zero game memory access). Fast (<4ms on normal gameplay frames because it
-short-circuits immediately when no aligned horizontal row of 3-4 square armory
-icon frames exists in the central modal band).
-"""
+"""Local 2D armory detection for TFT PC and Golden Spatula PC Beta."""
 from __future__ import annotations
 
 import hashlib
@@ -207,6 +201,64 @@ def locate_anvil_icon_row(image: Image.Image) -> list[tuple[tuple[int, int, int,
     ]
 
 
+def _jcc_anvil_icon_row(image: Image.Image) -> list[tuple[tuple[int, int, int, int], np.ndarray]]:
+    """Locate four or five JCC cards by their shoulders and dark gutters."""
+    w, h = image.size
+    if w < 640 or h < 400 or w / h < 1.35:
+        return []
+
+    # At 1359p the row is centered 36px right of the client midpoint.
+    # A centered reference crop preserves this offset and the bottom anchor.
+    # Project the plain card faces between the icons and labels. Measuring
+    # the runs also handles a client resized directly to 16:9 (narrower pitch).
+    center = w / 2 + .026 * h
+    left, right = round(center - .5 * h), round(center + .5 * h)
+    band = image.crop((left, round(.913 * h), right, round(.930 * h))).convert("L")
+    profile = np.asarray(band).mean(axis=0)
+    bright = (profile > 36).astype(np.uint8)
+    # Bridge small breaks inside the gold outline of a hovered card.
+    kernel = np.ones((1, 2 * round(.004 * h) + 1), np.uint8)
+    faces = cv2.morphologyEx(bright[None, :], cv2.MORPH_CLOSE, kernel)[0]
+    edges = np.flatnonzero(np.diff(faces, prepend=0, append=0)).reshape(-1, 2)
+    cards = [(int(a), int(b)) for a, b in edges if .115 * h <= b - a <= .18 * h]
+    if len(cards) not in (4, 5):
+        return []
+    xs = [(a + b) / 2 for a, b in cards]
+    pitch = np.diff(xs)
+    if (abs(left + (xs[0] + xs[-1]) / 2 - center) > .04 * h
+            or min(pitch) < .145 * h or max(pitch) > .235 * h or max(pitch) > 1.06 * min(pitch)):
+        return []
+
+    # Require a continuous dark modal on both sides and between every
+    # card. Shop portraits and the uncovered board can also have bright runs.
+    gutters = [(0, cards[0][0]), (cards[-1][1], right - left)]
+    gutters.extend((prev[1], cur[0]) for prev, cur in zip(cards, cards[1:]))
+    pad = round(.004 * h)
+    for a, b in gutters:
+        if b - a < .014 * h:
+            return []
+        gap = image.crop((left + a + pad, round(.85 * h), left + b - pad, round(.97 * h)))
+        if (np.asarray(gap.convert("L")) < 45).mean() < .94:
+            return []
+
+    row = []
+    for x, (a, b) in zip(xs, cards):
+        # Hover lifts the entire card by 9px at 1359p. Its upper right
+        # shoulder is then visible above the normal card top (y=1172).
+        cx = left + x
+        shoulder = image.crop((round(cx + .039 * h), round(.854 * h),
+                               round(cx + .052 * h), round(.859 * h)))
+        raised = np.asarray(shoulder.convert("L")).mean() > 45
+        cy = h - (.125 if raised else .1185) * h
+        # 80px icon on a 189px card. The hover border adds a few pixels.
+        bw = round(min(.059 * h, .425 * (b - a)))
+        bh = round(.059 * h)
+        x0, y0 = round(cx - bw / 2), round(cy - bh / 2)
+        patch = image.crop((x0, y0, x0 + bw, y0 + bh)).convert("RGB")
+        row.append(((x0, y0, bw, bh), np.asarray(patch)))
+    return row
+
+
 class ArtifactAnvilRecognizer:
     """Pure 2D template matcher for S19 Armory modals (Artifact / Radiant / Completed / Component)."""
 
@@ -339,7 +391,8 @@ class ArtifactAnvilRecognizer:
         }
         if not self._banks:
             return empty_res
-        row = locate_anvil_icon_row(image)
+        jcc = self.catalog.pack.get("client_mode") == "jcc"
+        row = _jcc_anvil_icon_row(image) if jcc else locate_anvil_icon_row(image)
         if not row:
             return {**empty_res, "elapsed_ms": round((time.perf_counter() - started) * 1000, 1)}
 
@@ -353,17 +406,20 @@ class ArtifactAnvilRecognizer:
         cand_kinds = ("artifact", "component", "emblem", "radiant" if has_radiant_gold else "completed")
         evals: dict[str, tuple[list[dict], list[str], int, float, float]] = {}
         for kind in cand_kinds:
-            if kind not in self._banks:
+            if kind not in self._banks or (jcc and kind == "emblem"):
                 continue
             slots, matched = [], []
             for idx, (box, patch) in enumerate(row):
                 r = self._match_in_bank(patch, kind)
+                if jcc and not r["id"]:
+                    break
                 r["slot"] = idx
                 r["bbox"] = list(box)
                 slots.append(r)
                 matched.append(r["id"] or "")
             distinct = len({m for m in matched if m})
-            if distinct < 3:
+            # JCC cards must form a complete row of distinct items from one bank.
+            if distinct < (len(row) if jcc else 3):
                 continue
             mean_s = float(np.mean([s["score"] for s in slots if s["id"]]))
             mean_full = float(np.mean([s["full_score"] for s in slots if s["id"]]))

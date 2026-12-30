@@ -555,34 +555,46 @@ class RosterTests(unittest.TestCase):
         eb = (p_lv6.get("detail") or {}).get("early_board") or {}
         self.assertEqual(eb.get("early_tab_label"), "6级过渡")
         self.assertEqual(eb.get("mid_tab_label"), "8级稳血")
-        # <Lv7 -> 6-unit dynamic 3-Collab early roster + early default tab
-        self.assertEqual(len(p_lv6.get("roster") or []), 6)
+        # <Lv7 -> 5 fixed slots (3 Collab + 2 coupled optimal slots w/ trait notes) + 1 flex recommendation line
+        self.assertEqual(len(p_lv6.get("roster") or []), 5)
         self.assertIn("6级过渡", p_lv6.get("roster_progress_line") or "")
         self.assertEqual((p_lv6.get("detail") or {}).get("default_board_tab"), "early")
         self.assertEqual(len({"DA_Elise19", "DA_Gnar19", "DA_Jinx19"} & {u["id"] for u in p_lv6["roster"]}), 3)
         self.assertTrue(any("合奏" in t for t in (eb.get("early_traits") or [])))
-        # Lv7-8 -> 8-unit dynamic 3-Collab mid roster + mid default tab
+        self.assertTrue(bool(p_lv6["roster"][3].get("slot_note")))
+        self.assertTrue(bool(p_lv6["roster"][4].get("slot_note")))
+        self.assertIn("自由位（推荐：", p_lv6.get("phase_footer_line") or "")
+        # Lv7-8 -> 8-unit common Lv8 transition board with [Carry, Tank] first + viable-carry note
         self.assertEqual(len(p_lv8.get("roster") or []), 8)
         self.assertIn("8级稳血", p_lv8.get("roster_progress_line") or "")
         self.assertEqual((p_lv8.get("detail") or {}).get("default_board_tab"), "mid")
-        self.assertEqual(len({"DA_Elise19", "DA_Gnar19", "DA_Jinx19"} & {u["id"] for u in p_lv8["roster"]}), 3)
-        self.assertTrue(any("合奏" in t for t in (eb.get("mid_traits") or [])))
+        self.assertEqual(p_lv8["roster"][0]["id"], "DA_Jinx19")
+        self.assertEqual(p_lv8["roster"][0].get("slot_note"), "主C")
+        self.assertEqual(p_lv8["roster"][1]["id"], "DA_Shyvana19")
+        self.assertEqual(p_lv8["roster"][1].get("slot_note"), "主T")
+        self.assertIn("可主C：", p_lv8.get("phase_footer_line") or "")
         self.assertNotIn("DA_Sona19", {u["id"] for u in p_lv8["roster"]})
         # Lv9-10 -> 10-unit final roster + final default tab
         self.assertEqual(len(p_lv9.get("roster") or []), 10)
         self.assertIn("成型", p_lv9.get("roster_progress_line") or "")
         self.assertEqual((p_lv9.get("detail") or {}).get("default_board_tab"), "final")
         self.assertIn("DA_Sona19", {u["id"] for u in p_lv9["roster"]})
-        # All 40 official collab pools produce valid 6-unit & 8-unit boards with >=3 Collab active
+        # All 40 official collab pools produce valid 5-unit Lv6 (3 Collab + 2 coupled w/ notes + 2 flex) & 8-unit Lv8 ([Carry, Tank] first)
         from tft_assistant.s19_mechanics import build_sona_route_lv68_boards
         mech_all = load_s19_mechanics()
         for grp in mech_all["collab_groups"]:
             pool_u = grp["units"]
             dyn = build_sona_route_lv68_boards(recommended_sona_test_comp_id(grp["id"]), pool_u, mechanics=mech_all)
-            self.assertEqual(len(dyn["early_units"]), 6)
+            self.assertEqual(len(dyn["early_units"]), 5)
             self.assertEqual(len(dyn["mid_units"]), 8)
+            self.assertEqual(len(dyn["flex_units"]), 2)
             self.assertGreaterEqual(len(set(pool_u) & {u["id"] for u in dyn["early_units"]}), 3)
-            self.assertGreaterEqual(len(set(pool_u) & {u["id"] for u in dyn["mid_units"]}), 3)
+            self.assertTrue(bool(dyn["early_units"][3].get("slot_note")))
+            self.assertTrue(bool(dyn["early_units"][4].get("slot_note")))
+            self.assertEqual(dyn["mid_units"][0].get("slot_note"), "主C")
+            self.assertEqual(dyn["mid_units"][1].get("slot_note"), "主T")
+            self.assertIn("自由位（推荐：", dyn.get("lv6_flex_line") or "")
+            self.assertIn("可主C：", dyn.get("lv8_note") or "")
         app.processEvents()
 
     def test_shop_hl_smeech_toggle_and_bought_helper_solution_pruning(self):
@@ -701,3 +713,110 @@ class RosterTests(unittest.TestCase):
         )
         self.assertEqual(hints_late["carousel_mode"], "completed")
         self.assertEqual(hints_late["carousel_components"][0]["id"], "DA_GuinsoosRageblade")
+
+    def test_smeech_progress_never_inflates_from_bench_owned_units_or_obscured_plan(self):
+        from tft_assistant.s19_mechanics import load_s19_mechanics
+
+        mech = load_s19_mechanics()
+        g2_units = next(g["units"] for g in mech["collab_groups"] if g["id"] == 2)
+        # Real Lv7 prep frame: left rail has 4 active non-unique traits, recap is closed/empty,
+        # while owned_units contains 15 board+bench+bought champions whose combined union would trigger 12/9!
+        bench_polluted_owned = [
+            "DA_Gnar19", "DA_Camille19", "DA_Nasus19", "DA_Lillia19", "DA_Gragas19",
+            "DA_Olaf19", "DA_Karthus19", "DA_Swain19", "DA_KSante19", "DA_Galio19",
+            "DA_Bard19", "DA_Jax19", "DA_Vi19", "DA_Annie19", "DA_Mel19",
+        ]
+        scan_4_of_9 = {
+            "stage": "3-6",
+            "level": 7,
+            "gold": 44,
+            "traits": [
+                {"id": "DA_Swiftstriker19", "name": "迅击鼓手", "count": 3, "active": True},
+                {"id": "DA_Collab19", "name": "合奏", "count": 3, "active": True},
+                {"id": "DA_Jazz19", "name": "爵士乐", "count": 2, "active": True},
+                {"id": "DA_Frontman19", "name": "主唱", "count": 2, "active": True},
+            ],
+            "owned_units": bench_polluted_owned,
+            "recap_units": [],
+            "shop_units": ["DA_Mel19", "DA_Annie19", None, None, None],
+        }
+        pl = build_overlay_payload(
+            scan_4_of_9,
+            self.catalog,
+            target_comp="jcc_150",
+            collab_units=g2_units,
+            collab_group_id=2,
+        )
+        sl = pl.get("smeech_live") or {}
+        self.assertEqual(sl.get("count"), 4)
+        # Must NOT wipe Smeech shop highlights due to bogus >=9 inflation
+        hl_ids = {s["id"] for s in (pl.get("shop_highlight_slots") or [])}
+        self.assertIn("DA_Mel19", hl_ids)
+        self.assertIn("DA_Annie19", hl_ids)
+
+        # When left rail is obscured (traits=[]) and recap is empty, fallback to lv8_plan must NOT display fake 8/9!
+        scan_obscured = {
+            "stage": "4-1",
+            "level": 7,
+            "gold": 30,
+            "traits": [],
+            "owned_units": [],
+            "recap_units": [],
+            "shop_units": [None, None, None, None, None],
+        }
+        pl_obs = build_overlay_payload(
+            scan_obscured,
+            self.catalog,
+            target_comp="jcc_150",
+            collab_units=g2_units,
+            collab_group_id=2,
+        )
+        self.assertEqual((pl_obs.get("smeech_live") or {}).get("count"), 0)
+
+    def test_shop_curly_quote_cleanup_blind_box_tag_and_no_stale_owned_pruning(self):
+        from tft_assistant.board_scanner import _resolve_shop_champion
+        from tft_assistant.s19_mechanics import load_s19_mechanics
+
+        # 1) Chinese curly quotes / commas in shop OCR resolve cleanly (e.g. '芮尔，‘·，' -> DA_Rell19)
+        self.assertEqual(_resolve_shop_champion("芮尔，‘·，", self.catalog), "DA_Rell19")
+
+        # 2) Transform-on-pick Blind Box (DA_VIPAccessPlus) shows '随机换符文' instead of bare '无评级'
+        pl_aug = build_overlay_payload(
+            {
+                "stage": "3-2",
+                "level": 6,
+                "augment_choices": ["DA_VIPAccessPlus", "DA_ChampDeliveryPlus", "DA_Kingslayer"],
+            },
+            self.catalog,
+            target_comp="jcc_150",
+        )
+        blind_item = next((it for it in (pl_aug.get("items") or []) if it.get("id") == "DA_VIPAccessPlus"), None)
+        self.assertIsNotNone(blind_item)
+        self.assertIn("随机换符文", blind_item.get("tags") or [])
+        self.assertNotIn("无评级", blind_item.get("tags") or [])
+
+        # 3) At 8/9 without Output Stats recap, stale owned_units must NOT trigger bogus pruned '只找 ... 即凑 9/9'
+        mech = load_s19_mechanics()
+        g26 = next(g["units"] for g in mech["collab_groups"] if g["id"] == 26)
+        scan_8_no_recap = {
+            "stage": "4-5",
+            "level": 9,
+            "traits": [
+                {"id": "DA_EDM19", "name": "电子舞曲", "count": 2, "active": True},
+                {"id": "DA_Arcanist19", "name": "法师", "count": 3, "active": True},
+                {"id": "DA_Juggernaut19", "name": "主宰", "count": 2, "active": True},
+                {"id": "DA_Swiftstriker19", "name": "迅击鼓手", "count": 2, "active": True},
+                {"id": "DA_Jazz19", "name": "爵士乐", "count": 2, "active": True},
+                {"id": "DA_Frontman19", "name": "主唱", "count": 2, "active": True},
+                {"id": "DA_Heartsteel19", "name": "心之钢", "count": 1, "active": True},
+                {"id": "DA_RnB19", "name": "R&B", "count": 1, "active": True},
+            ],
+            "owned_units": ["DA_Lillia19", "DA_Lux19", "DA_Tibbers19", "DA_Annie19", "DA_Mel19", "DA_Bard19", "DA_Jax19", "DA_Vi19", "DA_Galio19"],
+            "recent_bought_units": ["DA_Leona19"],
+            "recap_units": [],
+            "shop_units": [None, None, None, None, None],
+        }
+        pl_8 = build_overlay_payload(scan_8_no_recap, self.catalog, target_comp="jcc_150", collab_units=g26, collab_group_id=26)
+        sm_sum = str((pl_8.get("smeech_live") or {}).get("summary") or "")
+        self.assertIn("8/9", sm_sum)
+        self.assertNotIn("只找", sm_sum)

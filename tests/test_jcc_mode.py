@@ -476,11 +476,11 @@ class TestJccMode(unittest.TestCase):
         self.assertNotIn("DA_Mel19", pl_a["smeech_live"]["drop_units"])
         self.assertNotIn("DA_Leona19", pl_a["smeech_live"]["drop_units"])
 
-        # 5) Manual Smeech unlocked at Lv9 shows 9-unit TF+Smeech bridge (highlighting TF!),
+        # 5) Manual Smeech unlocked at Lv9 shows 9-unit Zeri+Smeech bridge (highlighting Zeri, NOT TF!),
         #    and leveling to Lv10 auto-advances to ④10级 (full 10-unit Sona endgame)
         from tft_assistant.s19_mechanics import TF_ID, ZERI_ID, detect_sona_track
         pl_u9 = build_overlay_payload(
-            dict(scan_a, stage="5-1", level=9, shop_units=[TF_ID, None, None, None, None]),
+            dict(scan_a, stage="5-1", level=9, shop_units=[ZERI_ID, TF_ID, None, None, None]),
             jcc_cat, target_comp=sona_comp["id"],
             collab_units=g8_units, collab_group_id=8,
             smeech_manual_unlocked=True,
@@ -489,7 +489,13 @@ class TestJccMode(unittest.TestCase):
         self.assertEqual(pl_u9["sona_plan"]["track"], "ap")
         self.assertTrue(pl_u9["sona_plan"]["smeech_unlocked"])
         self.assertEqual(len(pl_u9["sona_plan"]["phase_roster"]), 9)
-        self.assertTrue(any(s["id"] == TF_ID for s in pl_u9["shop_highlight_slots"]))
+        self.assertIn(ZERI_ID, [u["id"] for u in pl_u9["sona_plan"]["phase_roster"]])
+        self.assertNotIn(TF_ID, [u["id"] for u in pl_u9["sona_plan"]["phase_roster"]])
+        self.assertTrue(any(s["id"] == ZERI_ID for s in pl_u9["shop_highlight_slots"]))
+        self.assertFalse(any(s["id"] == TF_ID for s in pl_u9["shop_highlight_slots"]))
+        self.assertIn("泽丽+史密奇", pl_u9["sona_plan"]["headline"])
+        self.assertNotIn("卡牌", pl_u9["sona_plan"]["headline"])
+        self.assertIn("若琴女装备无人可带可考虑暂上卡牌", pl_u9["sona_plan"]["tip"])
         self.assertIn("洛+佛耶戈", pl_u9["sona_plan"]["tip"])
 
         pl_u10 = build_overlay_payload(
@@ -502,23 +508,27 @@ class TestJccMode(unittest.TestCase):
         self.assertEqual(pl_u10["sona_plan"]["phase_roster"], [])
         self.assertIsNone(pl_u10["roster_progress_line"])
 
-        # 5b) Dual-track AD pool (#09 Yunara) auto-selects AD Zeri track, and #29/#31/#35 mark no_early_carry
+        # 5b) Dual-track AD pool (#09 Yunara) auto-selects AD opener track, and #29/#31/#35 mark no_early_carry;
+        #     both AP and AD tracks converge onto Zeri at Lv9 & Lv10.
         g9 = next(g for g in mech["collab_groups"] if g["id"] == 9)
         self.assertEqual(detect_sona_track(g9["units"]), "ad")
         self.assertEqual(detect_sona_track(g9["units"], completed_items=["DA_BlueBuff", "DA_JeweledGauntlet"]), "ap")
         p_ad9 = build_collab_transition_plans(g9["units"], track="ad", mechanics=mech)
+        p_ap9 = build_collab_transition_plans(g9["units"], track="ap", mechanics=mech)
         self.assertEqual(p_ad9["lv6"]["carry_name"], "芸阿娜")
         self.assertEqual(p_ad9["lv9"]["carry_id"], ZERI_ID)
+        self.assertEqual(p_ap9["lv9"]["carry_id"], ZERI_ID)
+        self.assertNotIn("卡牌", p_ap9["lv8"]["tip"])
+        self.assertIn("若琴女装备无人可带可考虑暂上卡牌", p_ap9["lv9"]["tip"])
         no_carry_ids = [
             g["id"] for g in mech["collab_groups"]
             if build_collab_transition_plans(g["units"], track=detect_sona_track(g["units"]), mechanics=mech)["lv6"]["no_early_carry"]
         ]
         self.assertEqual(no_carry_ids, [29, 31, 35])
 
-        # 5c) At Lv10 endgame, BOTH AP and AD tracks converge onto Zeri (keeping Swiftstriker active for Rakan+Viego 11-trait cap),
-        # while AP track explicitly warns that swapping Rakan in with TF instead of Zeri loses Swiftstriker!
+        # 5c) At Lv10 endgame, BOTH AP and AD opener tracks converge onto Zeri with zero TF recommendations!
         pl_ap10 = build_overlay_payload(
-            dict(scan_a, stage="5-6", level=10, recap_units=[{"id": SONA_ID}, {"id": TF_ID}]),
+            dict(scan_a, stage="5-6", level=10, recap_units=[{"id": SONA_ID}, {"id": ZERI_ID}]),
             jcc_cat, target_comp=sona_comp["id"],
             collab_units=g8_units, collab_group_id=8,
             smeech_manual_unlocked=True, sona_track_override="ap",
@@ -531,15 +541,17 @@ class TestJccMode(unittest.TestCase):
         self.assertIsNotNone(zeri_ap_cell)
         self.assertEqual((zeri_ap_cell["row"], zeri_ap_cell["col"]), (3, 4))
         self.assertNotIn(TF_ID, [c.get("id") for c in ap_pos_cells])
-        self.assertIn("若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊", (pl_ap10["detail"]["mini_board"] or {}).get("source_label", ""))
-        self.assertIn("若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊", (pl_ap10["sona_plan"] or {}).get("tip", ""))
+        self.assertIn("泽丽终局", (pl_ap10["detail"]["mini_board"] or {}).get("source_label", ""))
+        self.assertNotIn("卡牌", (pl_ap10["detail"]["mini_board"] or {}).get("source_label", ""))
+        self.assertNotIn("卡牌", (pl_ap10["sona_plan"] or {}).get("tip", ""))
         self.assertIn("解锁洛后，用洛+佛耶戈替换贾克斯+蔚", (pl_ap10["detail"]["late_cap"] or {}).get("flex_swap_line", ""))
-        self.assertIn("若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊", (pl_ap10["detail"]["late_cap"] or {}).get("flex_swap_line", ""))
+        self.assertNotIn("卡牌", (pl_ap10["detail"]["late_cap"] or {}).get("flex_swap_line", ""))
         self.assertTrue(any("解锁洛后，用洛+佛耶戈替换贾克斯+蔚" in t for t in (pl_ap10["detail"].get("tactical_tips") or [])))
         lv9_ap_tip = ((pl_ap10["sona_plan"] or {}).get("lv9_plan") or {}).get("tip", "")
+        self.assertIn("泽丽+史密奇", lv9_ap_tip)
         self.assertIn("2星梅尔", lv9_ap_tip)
-        self.assertIn("芮尔", lv9_ap_tip)
         self.assertIn("努努", lv9_ap_tip)
+        self.assertIn("若琴女装备无人可带可考虑暂上卡牌", lv9_ap_tip)
 
         pl_ad10 = build_overlay_payload(
             dict(scan_a, stage="5-6", level=10, recap_units=[{"id": SONA_ID}, {"id": ZERI_ID}]),
@@ -554,7 +566,7 @@ class TestJccMode(unittest.TestCase):
         zeri_cell = next((c for c in ad_pos_cells if c.get("id") == ZERI_ID), None)
         self.assertIsNotNone(zeri_cell)
         self.assertEqual((zeri_cell["row"], zeri_cell["col"]), (3, 4))
-        self.assertIn("泽丽轨", (pl_ad10["detail"]["mini_board"] or {}).get("source_label", ""))
+        self.assertIn("泽丽终局", (pl_ad10["detail"]["mini_board"] or {}).get("source_label", ""))
 
         # 6) Floating snapshot editor dialog opens non-modal & stay-on-top, prompts Output Stats, uses cost dropdown + portrait tiles
         app = QApplication.instance() or QApplication([])

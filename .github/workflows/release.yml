@@ -65,7 +65,7 @@ jobs:
       - name: Run unit tests before packaging
         shell: pwsh
         run: |
-          python -m unittest tests.test_item_intelligence tests.test_artifacts tests.test_early_and_unlocks tests.test_updater tests.test_match_audit_fixes tests.test_tray_and_hotfixes tests.test_auto_reset_guard tests.test_tw_simplified tests.test_jcc_mode tests.test_hp_badge tests.test_match_history tests.test_v210_rank_and_weights tests.test_jcc_recap_and_items_regression tests.test_jcc_match_regressions tests.test_sponsors -v
+          python -m unittest tests.test_item_intelligence tests.test_artifacts tests.test_early_and_unlocks tests.test_updater tests.test_match_audit_fixes tests.test_tray_and_hotfixes tests.test_auto_reset_guard tests.test_tw_simplified tests.test_jcc_mode tests.test_hp_badge tests.test_match_history tests.test_v210_rank_and_weights tests.test_jcc_recap_and_items_regression tests.test_jcc_match_regressions tests.test_sponsors tests.test_auto_resolution_calibration tests.test_jcc_anvil -v
 
       - name: Sync latest live S19 data pack for release packaging
         shell: pwsh

@@ -434,6 +434,8 @@ class TrayAndHotfixTests(unittest.TestCase):
     def test_auto_scan_skips_hide_when_reading_detail_and_restores_immediately_after_capture(self):
         from PIL import Image
         win = self._make_app()
+        win.recording_mode = False
+        win.overlay_compat_mode = False
         ov = win.overlay
         ov.excluded_from_capture = False
         ov.detail_pinned = False

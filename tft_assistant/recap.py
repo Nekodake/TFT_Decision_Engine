@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from . import diagnostics as debug
+from .calibration import ui_scale
 from .data import ASSETS, DATA, atomic_json
 from .models import now
 from .unit_identity import jcc_reference_directory, reference_directory
@@ -81,7 +82,7 @@ def _portrait_crops(image, box, *, client_mode="tft"):
             if size >= 8 and 0 <= left <= width - size and 0 <= top <= height - size:
                 crops.append(_resize_portrait(patch[top:top + size, left:left + size]))
         return crops
-    inner = min(width, height, round(image.height * .026))
+    inner = min(width, height, round(ui_scale(*image.size) * .026))
     step = max(1, round(inner / 36))
     variants = [
         (0, 0, min(width, height)),
@@ -112,6 +113,7 @@ def _jcc_recap_panel_open(img_rgb, width: int, height: int) -> tuple[bool, str |
     2. Bottom 3-tab icon strip (Damage / Tanked / Shield+Heal) at y=[0.594..0.621].
     3. Dual switcher directly underneath (Left=Combat Recap active gold border vs Right=HP leaderboard).
     """
+    height = ui_scale(width, height)
     bx0 = max(0, round(width - 0.186 * height))
     bx1 = min(width, round(width - 0.029 * height))
     if bx1 <= bx0 + 36 or height < 360:
@@ -176,6 +178,7 @@ def _jcc_portrait_rows(image):
     if not is_open:
         return [], err or "尚未确认输出统计面板已展开"
 
+    height = ui_scale(width, height)
     x0 = max(0, round(width - 0.1765 * height))
     size = max(18, round(0.0385 * height))
     bar_x0 = min(width - 4, x0 + size + 4)
@@ -221,10 +224,11 @@ def _jcc_portrait_rows(image):
 def portrait_rows(image, client_mode="tft"):
     """Find square portrait frames in the right recap column, excluding the shop."""
     width, height = image.size
-    if width / height < 1.4:
+    if width < height:
         return [], "当前窗口比例不在已支持的PC横屏范围"
     if str(client_mode or "tft").strip().lower() == "jcc":
         return _jcc_portrait_rows(image)
+    height = ui_scale(width, height)
     left, top = max(0, round(width - height * .20)), round(height * .28)
     right, bottom = round(width - height * .08), round(height * .84)
     min_w, max_w, min_h, max_h = .020 * height, .042 * height, .019 * height, .042 * height

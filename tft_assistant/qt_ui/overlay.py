@@ -58,9 +58,9 @@ class _TrackSlideSwitch(QFrame):
         self.setFixedWidth(max(48, round(58 * sc)))
         rad = max(9, round(11 * sc))
         self.setToolTip(
-            "左右滑动或点击切换路线：\n"
-            "• 物 = 物理·泽丽轨（借合奏过渡泽丽95 → 10级琴女泽丽）\n"
-            "• 法 = 法系·卡牌轨（9级卡牌+史密奇 → 10级琴女卡牌）"
+            "左右滑动或点击切换前期过渡方向：\n"
+            "• 物 = 物理过渡（前期物理装打工 → 9级泽丽+史密奇 → 10级琴女泽丽）\n"
+            "• 法 = 法系过渡（前期法装打工 → 9级泽丽+史密奇 → 10级琴女泽丽）"
         )
         self.setStyleSheet(
             f"_TrackSlideSwitch {{ background: rgba(14, 17, 24, 0.90); "
@@ -2686,17 +2686,51 @@ class QtAdviceOverlay(QWidget):
                             (lambda u=uid_cur, t=is_three: self.on_toggle_unit_star(u, t))
                             if (self.on_toggle_unit_star and uid_cur) else None
                         )
-                        grid.addWidget(
-                            ChampionPortrait(
-                                unit, self.icon_cache, size=self._portrait_px(40),
-                                is_star=is_three,
-                                stars=int(unit.get("stars") or 0),
-                                owned=owned, in_shop=in_shop, dim=dim, show_name=True,
-                                on_click=click_cb,
-                            ),
-                            r, c, Qt.AlignmentFlag.AlignCenter,
+                        portrait_w = ChampionPortrait(
+                            unit, self.icon_cache, size=self._portrait_px(40),
+                            is_star=is_three,
+                            stars=int(unit.get("stars") or 0),
+                            owned=owned, in_shop=in_shop, dim=dim, show_name=True,
+                            on_click=click_cb,
                         )
+                        slot_note = str(unit.get("slot_note") or "").strip()
+                        if slot_note:
+                            badge_h = max(15, round(16 * self.overlay_scale * self._font_scale))
+                            cell_box = QWidget()
+                            cell_box.setStyleSheet("background: transparent;")
+                            cell_box.setFixedSize(portrait_w.width(), portrait_w.height() + badge_h + 2)
+                            cell_lay = QVBoxLayout(cell_box)
+                            cell_lay.setContentsMargins(0, 0, 0, 0)
+                            cell_lay.setSpacing(2)
+                            cell_lay.addWidget(portrait_w, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+                            if slot_note == "主C":
+                                note_fg, note_bg = "#FFD27D", "rgba(255, 196, 86, 0.22)"
+                            elif slot_note == "主T":
+                                note_fg, note_bg = "#9ED4FF", "rgba(92, 200, 255, 0.20)"
+                            else:
+                                note_fg, note_bg = GOLD_BRIGHT_HEX, "rgba(229, 197, 122, 0.16)"
+                            note_lbl = QLabel(slot_note)
+                            note_lbl.setFixedHeight(badge_h)
+                            note_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                            note_lbl.setStyleSheet(
+                                f"color: {note_fg}; background: {note_bg}; border: none; "
+                                "border-radius: 4px; padding: 0px 4px; font-size: 9.5px; font-weight: 700;"
+                            )
+                            cell_lay.addWidget(note_lbl, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+                            grid.addWidget(cell_box, r, c, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+                        else:
+                            grid.addWidget(portrait_w, r, c, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
                     cl.addLayout(grid)
+
+            if payload.get("phase_footer_line"):
+                pf = QLabel(payload["phase_footer_line"])
+                pf.setWordWrap(True)
+                pf.setStyleSheet(
+                    f"color: {GOLD_BRIGHT_HEX}; background: rgba(229, 197, 122, 0.11); "
+                    "border: 1px solid rgba(229, 197, 122, 0.32); border-radius: 6px; "
+                    "padding: 3px 7px; font-size: 10px; font-weight: 600;"
+                )
+                cl.addWidget(pf)
 
             if payload.get("roster_progress_line"):
                 pr = QLabel(payload["roster_progress_line"])

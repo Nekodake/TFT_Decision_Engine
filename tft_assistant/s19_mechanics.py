@@ -49,14 +49,13 @@ SONA_TEST_ROUTE_BY_GROUP: dict[int, str] = {
     18: "custom:sona_ionic7",
     31: "custom:sona_ionic7",
     37: "custom:sona_ionic7",
-    # 7 Pentakill Kayle + Mordekaiser
+    # 7 Pentakill Kayle + Mordekaiser (strictly pools with Gnar or Karthus in Collab)
     4: "custom:sona_pentakill7",
     6: "custom:sona_pentakill7",
     8: "custom:sona_pentakill7",
     12: "custom:sona_pentakill7",
     21: "custom:sona_pentakill7",
     25: "custom:sona_pentakill7",
-    26: "custom:sona_pentakill7",
     28: "custom:sona_pentakill7",
     33: "custom:sona_pentakill7",
     40: "custom:sona_pentakill7",
@@ -87,6 +86,7 @@ SONA_TEST_ROUTE_BY_GROUP: dict[int, str] = {
     19: "custom:sona_kda_smeech17",
     20: "custom:sona_kda_smeech17",
     24: "custom:sona_kda_smeech17",
+    26: "custom:sona_kda_smeech17",
     27: "custom:sona_kda_smeech17",
     32: "custom:sona_kda_smeech17",
 }
@@ -136,45 +136,70 @@ _MELEE_NON_TANK_IDS = frozenset({
 _SONA_ROUTE_PROFILES: dict[str, dict[str, Any]] = {
     "custom:sona_ionic7": {
         "trait": "DA_IonicSpark19",
-        "lv6_preferred_front": ("DA_Elise19", "DA_Briar19", "DA_Annie19", "DA_Gragas19", "DA_Taric19", "DA_Lillia19", "DA_Nasus19"),
-        "lv6_preferred_back": ("DA_Yunara19", "DA_Lux19", "DA_Ezreal19"),
-        "lv8_core": ("DA_Shyvana19", "DA_Leona19", "DA_Annie19", "DA_Jinx19", "DA_Aurora19", "DA_Gwen19", "DA_Briar19", "DA_Lux19"),
+        "lv6_preferred_front": ("DA_Annie19", "DA_Swain19", "DA_KSante19", "DA_Braum19", "DA_Elise19", "DA_Briar19", "DA_Gragas19", "DA_Taric19", "DA_Lillia19"),
+        "lv6_preferred_back": ("DA_Lux19", "DA_Yunara19", "DA_Karthus19", "DA_Ezreal19"),
+        "lv8_core": ("DA_Jinx19", "DA_Shyvana19", "DA_Aurora19", "DA_Gwen19", "DA_Leona19", "DA_Annie19", "DA_Elise19", "DA_Briar19"),
+        "lv8_note": "8级常用过渡（4-2小D找金克丝+2★希瓦娜，确保2★安妮带1装解提伯斯）｜可主C：金克丝(物理) / 阿萝拉·格温(法装)",
         "carry_items": ["DA_GuinsoosRageblade", "DA_InfinityEdge"],
         "ap_items": ["DA_BlueBuff", "DA_AdaptiveHelm"],
     },
     "custom:sona_pentakill7": {
         "trait": "DA_Pentakill19",
-        "lv6_preferred_front": ("DA_Olaf19", "DA_Gragas19", "DA_Braum19", "DA_Lillia19", "DA_Swain19", "DA_Galio19"),
-        "lv6_preferred_back": ("DA_Gnar19", "DA_Karthus19"),
-        "lv8_core": ("DA_Yorick19", "DA_Mordekaiser19", "DA_Olaf19", "DA_Viego19", "DA_Kayle19", "DA_Gnar19", "DA_Karthus19", "DA_Mel19"),
+        "lv6_preferred_front": ("DA_Olaf19", "DA_Swain19", "DA_KSante19", "DA_Braum19", "DA_Galio19", "DA_Gragas19", "DA_Lillia19"),
+        "lv6_preferred_back": ("DA_Karthus19", "DA_Gnar19", "DA_Lux19"),
+        "lv8_core": ("DA_Kayle19", "DA_Yorick19", "DA_Mordekaiser19", "DA_Viego19", "DA_Olaf19", "DA_Karthus19", "DA_Gnar19", "DA_Swain19"),
+        "lv8_note": "8级常用过渡（4-1/4-2小D凑9星级解莫德凯撒并稳血，低费2★五杀别乱卖）｜可主C：凯尔·莫德凯撒(羊刀/战士) / 2★卡尔萨斯(法装)",
         "carry_items": ["DA_GuinsoosRageblade", "DA_TitansResolve"],
         "ap_items": ["DA_JeweledGauntlet", "DA_AdaptiveHelm"],
     },
     "custom:sona_truedamage5": {
         "trait": "DA_TrueDamage19",
-        "lv6_preferred_front": ("DA_Ekko19", "DA_Kennen19", "DA_Qiyana19", "DA_Taric19", "DA_Nasus19", "DA_Lillia19"),
-        "lv6_preferred_back": ("DA_Senna19", "DA_Ezreal19", "DA_Zoe19"),
-        "lv8_core": ("DA_Ekko19", "DA_Kennen19", "DA_Leona19", "DA_Yasuo19", "DA_Senna19", "DA_Mel19", "DA_Qiyana19", "DA_Ezreal19"),
+        "lv6_preferred_front": ("DA_Ekko19", "DA_KSante19", "DA_Swain19", "DA_Braum19", "DA_Kennen19", "DA_Qiyana19", "DA_Taric19", "DA_Nasus19"),
+        "lv6_preferred_back": ("DA_Senna19", "DA_Lux19", "DA_Karthus19", "DA_Ezreal19"),
+        "lv8_core": ("DA_Senna19", "DA_Ekko19", "DA_Yasuo19", "DA_Kennen19", "DA_Qiyana19", "DA_Leona19", "DA_Mel19", "DA_KSante19"),
+        "lv8_note": "8级常用过渡（解锁亚索开5真伤；血健康少D上9，血低小D2★艾克/蕾欧娜）｜可主C：2★赛娜·亚索(物理) / 梅尔(法装过渡)",
         "carry_items": ["DA_InfinityEdge", "DA_LastWhisper"],
         "ap_items": ["DA_BlueBuff", "DA_AdaptiveHelm"],
     },
     "custom:sona_heartsteel95": {
         "trait": "DA_Heartsteel19",
-        "lv6_preferred_front": ("DA_Sett19", "DA_KSante19", "DA_Kayn19", "DA_Illaoi19", "DA_Nasus19", "DA_Braum19", "DA_Galio19", "DA_Renekton19"),
-        "lv6_preferred_back": ("DA_Ezreal19", "DA_Zoe19", "DA_Yunara19", "DA_Bard19"),
-        "lv8_core": ("DA_Sett19", "DA_KSante19", "DA_Garen19", "DA_Leona19", "DA_DrMundo19", "DA_Nunu19", "DA_Mel19", "DA_TwistedFate19"),
+        "lv6_preferred_front": ("DA_KSante19", "DA_Swain19", "DA_Galio19", "DA_Braum19", "DA_Sett19", "DA_Annie19", "DA_Illaoi19", "DA_Renekton19"),
+        "lv6_preferred_back": ("DA_Karthus19", "DA_Lux19", "DA_Ezreal19", "DA_Gnar19", "DA_Yunara19"),
+        "lv8_core": ("DA_Yone19", "DA_Garen19", "DA_Sett19", "DA_KSante19", "DA_Leona19", "DA_DrMundo19", "DA_Nunu19", "DA_Mel19"),
+        "lv8_core_ap": ("DA_Mel19", "DA_Garen19", "DA_Sett19", "DA_KSante19", "DA_Leona19", "DA_DrMundo19", "DA_Nunu19", "DA_TwistedFate19"),
+        "lv8_note": "8级常用速9过渡（血健康少D直冲9，血低小D2★前排+任意2★4费C锁血）｜可主C：永恩(物理/战士) / 梅尔·阿狸·卡牌(法装)",
         "carry_items": ["DA_GuinsoosRageblade", "DA_JeweledGauntlet"],
         "ap_items": ["DA_AdaptiveHelm", "DA_BlueBuff"],
     },
     "custom:sona_kda_smeech17": {
         "trait": "DA_KDA19",
-        "lv6_preferred_front": ("DA_Lillia19", "DA_Renekton19", "DA_Galio19", "DA_Nasus19", "DA_Gragas19", "DA_KSante19", "DA_Annie19"),
-        "lv6_preferred_back": ("DA_Yunara19", "DA_Ezreal19", "DA_Bard19", "DA_Draven19"),
-        "lv8_core": ("DA_Leona19", "DA_Galio19", "DA_Jax19", "DA_Annie19", "DA_Bard19", "DA_Mel19", "DA_Jinx19", "DA_Lillia19"),
+        "lv6_preferred_front": ("DA_Tibbers19", "DA_KSante19", "DA_Swain19", "DA_Galio19", "DA_Braum19", "DA_Olaf19", "DA_Annie19", "DA_Lillia19", "DA_Gragas19"),
+        "lv6_preferred_back": ("DA_Karthus19", "DA_Lux19", "DA_Ezreal19", "DA_Yunara19", "DA_Gnar19"),
+        "lv8_core": ("DA_Jinx19", "DA_Leona19", "DA_Galio19", "DA_Jax19", "DA_Annie19", "DA_Bard19", "DA_Mel19", "DA_Vi19"),
+        "lv8_core_ap": ("DA_Mel19", "DA_Leona19", "DA_Galio19", "DA_Jax19", "DA_Annie19", "DA_Bard19", "DA_Vi19", "DA_Swain19"),
+        "lv8_note": "8级留安妮+梅尔/巴德/贾克斯备战9级解史密奇；血低小D2★前排+4费C稳血｜可主C：2★合奏C·金克丝·永恩(物理) / 梅尔·阿狸(法装)",
         "carry_items": ["DA_GuinsoosRageblade", "DA_InfinityEdge"],
         "ap_items": ["DA_BlueBuff", "DA_AdaptiveHelm"],
     },
 }
+
+_LV6_TOP_COUPLERS = frozenset({
+    "DA_Tibbers19", "DA_KSante19", "DA_Swain19", "DA_Galio19", "DA_Braum19",
+    "DA_Ekko19", "DA_Annie19", "DA_Olaf19", "DA_Renekton19", "DA_Illaoi19",
+    "DA_Gragas19", "DA_Nasus19", "DA_Sett19", "DA_Taric19", "DA_Lillia19",
+})
+_LV6_FLEX_AP_CARRIES = ("DA_Karthus19", "DA_Lux19", "DA_Zoe19", "DA_Syndra19")
+_LV6_ALL_AP_CARRIES = frozenset((*_LV6_FLEX_AP_CARRIES, "DA_RenataGlasc19", "DA_Malzahar19", "DA_Seraphine19_Indie", "DA_Bard19", "DA_Mel19", "DA_19_Ahri"))
+_LV6_FLEX_AD_CARRIES = ("DA_Gnar19", "DA_Yunara19", "DA_Ezreal19", "DA_Draven19", "DA_Senna19")
+_LV6_POOL_CARRIES = frozenset({
+    "DA_Ezreal19", "DA_Gnar19", "DA_Yunara19", "DA_Karthus19", "DA_Lux19",
+    "DA_Senna19", "DA_Draven19", "DA_Zoe19", "DA_Bard19", "DA_Varus19",
+})
+
+
+def sona_route_lv8_note(route_id: str | None) -> str | None:
+    profile = _SONA_ROUTE_PROFILES.get(str(route_id or ""))
+    return str(profile["lv8_note"]) if (profile and profile.get("lv8_note")) else None
 
 
 def _is_frontline_unit(uid: str, champs_meta: dict[str, Any]) -> bool:
@@ -184,13 +209,31 @@ def _is_frontline_unit(uid: str, champs_meta: dict[str, Any]) -> bool:
     return bool(tr & {"DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"})
 
 
+def _short_trait_label(trait_name: str) -> str:
+    s = str(trait_name or "").strip()
+    short_map = {
+        "五杀乐队": "五杀",
+        "离子火花": "离子",
+        "真实伤害": "真伤",
+        "摇滚恶魔": "摇滚",
+        "大触打击乐": "大触",
+        "花式射手": "花射",
+        "迅击鼓手": "迅击",
+        "音乐制作人": "制作人",
+        "心之钢": "心钢",
+        "电子舞曲": "舞曲",
+    }
+    return short_map.get(s, s[:4])
+
+
 def build_sona_route_lv68_boards(
     route_id: str,
     collab_units: list[str] | None,
     *,
     mechanics: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
-    """Build match-specific Lv6 (6-unit, 3-Collab, 4-front+2-back) & Lv8 (8-unit, 3-Collab) boards for a custom Sona route."""
+    """Build match-specific Lv6 (3 Collab + 2 coupled optimal slots w/ trait notes + 2 flex recommendations)
+    and Lv8 (common 95/vertical transition board with [Carry, Tank] first + viable-carry note)."""
     profile = _SONA_ROUTE_PROFILES.get(str(route_id or ""))
     if not profile:
         return None
@@ -204,8 +247,11 @@ def build_sona_route_lv68_boards(
     target_trait = profile["trait"]
     tank_traits = {"DA_Bodyguard19", "DA_Juggernaut19", "DA_Frontman19"}
 
-    # --- 1) Pick 3 accessible (<=3 cost, fallback <=4 cost) Collab units for Lv6 ---
-    low_pool = [u for u in pool_units if int((champs_meta[u] or {}).get("cost") or 1) <= 3]
+    # --- 1) Pick 3 accessible buyable (<=3 cost, non-unlock; fallback <=4 cost) Collab units: prefer 2 frontline + 1 backline carry ---
+    buyable_pool = [u for u in pool_units if not (champs_meta[u] or {}).get("unlock")]
+    low_pool = [u for u in buyable_pool if int((champs_meta[u] or {}).get("cost") or 1) <= 3]
+    if len(low_pool) < 3:
+        low_pool = [u for u in buyable_pool if int((champs_meta[u] or {}).get("cost") or 1) <= 4]
     if len(low_pool) < 3:
         low_pool = [u for u in pool_units if int((champs_meta[u] or {}).get("cost") or 1) <= 4]
 
@@ -215,188 +261,338 @@ def build_sona_route_lv68_boards(
         tr = set(c.get("traits") or ())
         sc = 0
         if target_trait in tr:
-            sc += 45
+            sc += 42
         if _is_frontline_unit(uid, champs_meta):
-            sc += 24 if (tr & tank_traits) else 14
-        if uid in ("DA_Yunara19", "DA_Gnar19", "DA_Senna19", "DA_Karthus19", "DA_Ezreal19", "DA_Zoe19", "DA_Lux19", "DA_Draven19", "DA_Bard19"):
-            sc += 18
+            sc += 28 if (tr & tank_traits) else 16
+        if uid in _LV6_POOL_CARRIES:
+            sc += 24
         if uid == "DA_Malzahar19":
-            sc -= 14  # Avoid fragile 3-cost Malzahar when better frontline/carries exist in pool
+            sc -= 20  # Prefer Ezreal / frontline over fragile 3-cost Malzahar
         if cost <= 2:
-            sc += 12
+            sc += 10
         return (sc, -cost, 1 if uid in profile["lv6_preferred_front"] or uid in profile["lv6_preferred_back"] else 0)
 
-    ranked_low = sorted(low_pool, key=_lv6_collab_score, reverse=True)
-    # Keep at most 2 backline units among the 3 Collab picks when frontline Collab units are available
-    lv6_collab: list[str] = []
-    back_cnt = 0
-    for u in ranked_low:
-        if len(lv6_collab) >= 3:
-            break
-        is_front = _is_frontline_unit(u, champs_meta)
-        if not is_front and back_cnt >= 2 and any(_is_frontline_unit(x, champs_meta) for x in ranked_low if x not in lv6_collab):
-            continue
-        lv6_collab.append(u)
-        if not is_front:
-            back_cnt += 1
-    for u in ranked_low:
-        if len(lv6_collab) >= 3:
-            break
-        if u not in lv6_collab:
-            lv6_collab.append(u)
+    front_low = sorted([u for u in low_pool if _is_frontline_unit(u, champs_meta)], key=_lv6_collab_score, reverse=True)
+    back_low = sorted([u for u in low_pool if not _is_frontline_unit(u, champs_meta)], key=_lv6_collab_score, reverse=True)
 
-    # --- 2) Fill remaining 3 Lv6 slots aiming for 4 frontline (double frontline traits) + 2 backline + route trait ---
-    lv6_board = list(lv6_collab)
+    # 39/40 pools naturally yield 2 frontline + 1 backline; lone #13 yields 1 frontline + 2 backline.
+    lv6_collab: list[str] = []
+    if len(front_low) >= 2 and len(back_low) >= 1:
+        lv6_collab = [front_low[0], front_low[1], back_low[0]]
+    else:
+        lv6_collab = (front_low + back_low)[:3]
+
+    # --- 2) Pick 2 optimal coupling units (<=3 cost; gate unlockable Tibbers to Annie/Ionic boards) ---
+    allow_tibbers = (
+        route_id == "custom:sona_ionic7"
+        or "DA_Annie19" in lv6_collab
+        or any("DA_IonicSpark19" in (champs_meta[u].get("traits") or ()) for u in lv6_collab)
+    )
     lv6_cands = [
         cid for cid, c in champs_meta.items()
         if cid not in (SONA_ID, SMEECH_ID)
-        and not c.get("unlock")
+        and cid not in lv6_collab
+        and (not c.get("unlock") or (cid == "DA_Tibbers19" and allow_tibbers))
         and 1 <= int(c.get("cost") or 1) <= 3
     ]
-    while len(lv6_board) < 6:
-        front_now = sum(1 for u in lv6_board if _is_frontline_unit(u, champs_meta))
-        back_now = len(lv6_board) - front_now
-        slots_left = 6 - len(lv6_board)
-        need_front = front_now < 4 and (back_now >= 2 or (4 - front_now) >= slots_left)
-        need_back = back_now < 2 and not need_front
+    front_anchors = [u for u in lv6_collab if _is_frontline_unit(u, champs_meta)]
 
-        cur_ev = evaluate_board_traits(lv6_board, collab_units=pool_units, mechanics=mech)
+    def _pick_coupler(current_board: list[str], anchor_uid: str | None) -> tuple[str, str] | None:
+        cur_ev = evaluate_board_traits(current_board, collab_units=pool_units, mechanics=mech)
         cur_counts = cur_ev["counts"]
         cur_active = {t["id"] for t in cur_ev["non_unique_active"]}
+        anchor_tr = set((champs_meta.get(anchor_uid) or {}).get("traits") or ()) if anchor_uid else set()
+        anchor_tank_tr = anchor_tr & tank_traits
+        anchor_non_tank = {t for t in anchor_tr if t != COLLAB_TRAIT_ID and not (traits_meta.get(t) or {}).get("is_unique")} - tank_traits
+        cur_3cost_front = sum(
+            1 for u in current_board
+            if _is_frontline_unit(u, champs_meta) and int((champs_meta.get(u) or {}).get("cost") or 1) >= 3
+        )
+        cur_non_collab_3cost = sum(
+            1 for u in current_board
+            if u not in lv6_collab and int((champs_meta.get(u) or {}).get("cost") or 1) >= 3
+        )
 
         best_u = None
         best_sc = -99999
+        best_note = "前排"
         for cid in lv6_cands:
-            if cid in lv6_board:
+            if cid in current_board:
                 continue
-            is_front = _is_frontline_unit(cid, champs_meta)
-            if need_front and not is_front:
-                continue
-            if need_back and is_front:
+            # Coupling slots MUST be genuine tank-trait frontliners (护卫/主宰/主唱), never fragile backliners or 1-cost assassins!
+            if not (set((champs_meta.get(cid) or {}).get("traits") or ()) & tank_traits):
                 continue
             c = champs_meta[cid]
             cost = int(c.get("cost") or 1)
-            tr = _resolve_unit_traits(cid, champs_meta, set(pool_units))
+            tr = set(_resolve_unit_traits(cid, champs_meta, set(pool_units)))
             sc = 0
-            if target_trait in tr:
-                cur_t = cur_counts.get(target_trait, 0)
-                min_t = int((traits_meta.get(target_trait) or {}).get("min_units") or 3)
-                if cur_t < min_t and cur_t + slots_left >= min_t:
-                    sc += 58 if cur_t + 1 == min_t else 38
-                else:
-                    sc += 18
+            coupled_tids: list[str] = []
+
+            # Primary reward: couple with the anchor frontline's tank trait (护卫/主宰/主唱)
+            for tid in (tr & anchor_tank_tr):
+                tm = traits_meta.get(tid) or {}
+                min_u = int(tm.get("min_units") or 2)
+                if tid not in cur_active and cur_counts.get(tid, 0) + 1 >= min_u:
+                    sc += 90
+                    coupled_tids.append(tid)
+            # If anchor is a melee fighter without a tank trait (e.g. Camille/Kayn/Qiyana/Katarina),
+            # reward frontline couplers sharing its origin/combat trait (e.g. Olaf/Swain for Rocker/Pentakill) OR activating a tank trait!
+            if not anchor_tank_tr:
+                for tid in (tr & anchor_non_tank):
+                    tm = traits_meta.get(tid) or {}
+                    min_u = int(tm.get("min_units") or 2)
+                    cur_c = cur_counts.get(tid, 0)
+                    if tid not in cur_active and cur_c + 1 >= min_u:
+                        sc += 78
+                        coupled_tids.append(tid)
+                    elif cur_c + 1 == min_u - 1:
+                        sc += 48  # e.g. Camille + Swain/Olaf sets up 2/3 Rocker or 2/3 Pentakill for flex slot!
+                        coupled_tids.append(tid)
+
+            # Secondary trait synergy with rest of board
             for tid in tr:
-                if tid == COLLAB_TRAIT_ID:
+                if tid == COLLAB_TRAIT_ID or tid in coupled_tids:
                     continue
                 tm = traits_meta.get(tid) or {}
                 if not tm.get("counts_for_smeech"):
                     continue
                 min_u = int(tm.get("min_units") or 2)
-                cur = cur_counts.get(tid, 0)
-                if tid in tank_traits:
-                    if tid not in cur_active and cur + 1 >= min_u:
-                        sc += 52  # Strongly reward activating 1st/2nd frontline trait
-                    elif tid not in cur_active and cur + 1 == min_u - 1 and slots_left >= 2:
-                        sc += 20
-                elif tid not in cur_active and cur + 1 >= min_u:
-                    sc += 26 if min_u >= 2 else 8
-            if is_front and cid in profile["lv6_preferred_front"]:
-                sc += 24 - 2 * profile["lv6_preferred_front"].index(cid)
-            if not is_front and cid in profile["lv6_preferred_back"]:
-                sc += 28 - 3 * profile["lv6_preferred_back"].index(cid)
-            if cid in pool_units:
-                sc += 6
-            sc += 4 if cost in (1, 2) else 2
+                cur_c = cur_counts.get(tid, 0)
+                if tid in tank_traits and tid not in cur_active and cur_c + 1 >= min_u:
+                    sc += 62
+                    coupled_tids.append(tid)
+                elif tid == target_trait:
+                    if target_trait == "DA_TrueDamage19" and tid not in cur_active:
+                        # True Damage route MUST activate 3 True Damage by Lv6 (e.g. Senna + Ekko + Kennen)!
+                        sc += 165 if (cur_c + 1 >= min_u) else 155
+                    else:
+                        sc += 44 if (cur_c + 1 >= min_u and tid not in cur_active) else 26
+                    if tid not in coupled_tids and cur_c >= 1:
+                        coupled_tids.append(tid)
+                elif tid not in cur_active and cur_c + 1 >= min_u:
+                    sc += 34 if min_u >= 2 else 14
+                    if min_u >= 2:
+                        coupled_tids.append(tid)
+                elif cur_c + 1 == min_u - 1 and tid in tank_traits:
+                    sc += 18
+                elif cur_c >= 1 and cur_c + 1 == min_u - 1:
+                    sc += 32  # Reward 2/3 vertical synergy setup (e.g. Tibbers + Lux -> 2/3 Ionic Spark, Annie unlocks 3 Ionic)
+            if cid == "DA_Tibbers19" and "DA_Bodyguard19" in coupled_tids:
+                sc += 18  # Tibbers is the premier 3-cost Bodyguard frontline tank on Ionic/Annie boards
+
+            if cid in _LV6_TOP_COUPLERS:
+                sc += 12 if cost <= 2 else 10
+            if cid in profile["lv6_preferred_front"]:
+                sc += 18 - min(12, 2 * profile["lv6_preferred_front"].index(cid))
+            # Stage 3-2~3-5 natural star curve: favor 2-star-friendly 1-2 cost tanks once the board already has a 3-cost tank
+            if cost <= 2:
+                sc += 8
+            elif cost == 3:
+                sc += 2
+                if cur_non_collab_3cost >= 1 or cur_3cost_front >= 2:
+                    sc -= 20  # Avoid stacking dual 1-star 3-cost tanks at Lv6 (except mandatory 3 TrueDamage)
+
             if sc > best_sc:
                 best_sc = sc
                 best_u = cid
-        if not best_u:
-            # Relax role filter if pool was unusual
-            rem = [cid for cid in lv6_cands if cid not in lv6_board]
-            if not rem:
-                break
-            best_u = rem[0]
-        lv6_board.append(best_u)
+                # Pick concise trait label for the badge under this coupling slot
+                picked_tid = next((t for t in coupled_tids if t in tank_traits), None) or (
+                    coupled_tids[0] if coupled_tids else next((t for t in tr if t in tank_traits), None)
+                )
+                if picked_tid and picked_tid in traits_meta:
+                    best_note = _short_trait_label(traits_meta[picked_tid]["name"])
+                else:
+                    best_note = "前排"
+        return (best_u, best_note) if best_u else None
 
-    # --- 3) Build Lv8 board (8 units): preserve 3 Collab (prefer higher-cost/route-matching pool units) + route Lv8 core ---
-    lv8_core = [u for u in profile["lv8_core"] if u in champs_meta]
+    lv6_board = list(lv6_collab)
+    coupling_notes: dict[str, str] = {}
+    anchor_pair = [
+        front_anchors[0] if len(front_anchors) >= 1 else None,
+        front_anchors[1] if len(front_anchors) >= 2 else None,
+    ]
+    for anchor_u in anchor_pair:
+        picked = _pick_coupler(lv6_board, anchor_u)
+        if picked:
+            cu, cnote = picked
+            lv6_board.append(cu)
+            coupling_notes[cu] = cnote
 
-    def _lv8_collab_score(uid: str) -> tuple[int, int, int]:
-        c = champs_meta[uid]
-        cost = int(c.get("cost") or 1)
-        tr = set(c.get("traits") or ())
+    # --- 3) Pick 2 recommended flex-slot candidates (6th unit: prioritize 2nd frontline trait if 5-core only has <=1!) ---
+    base5_ev = evaluate_board_traits(lv6_board, collab_units=pool_units, mechanics=mech)
+    base5_counts = base5_ev["counts"]
+    base5_active = {t["id"] for t in base5_ev["non_unique_active"]}
+    active_tank_count = len(base5_active & tank_traits)
+    needs_second_tank_trait = active_tank_count < 2
+    has_ap_in_5 = any(u in _LV6_FLEX_AP_CARRIES or u == "DA_Mel19" for u in lv6_board)
+    has_ad_in_5 = any(u in _LV6_FLEX_AD_CARRIES for u in lv6_board)
+
+    _high_3piece = frozenset({"DA_DemonVision19", "DA_TrueDamage19", "DA_Pentakill19", "DA_IonicSpark19"})
+
+    def _flex_score(cid: str, *, prefer_kind: str | None = None) -> int:
+        c = champs_meta[cid]
+        tr = set(_resolve_unit_traits(cid, champs_meta, set(pool_units)))
         sc = 0
-        if uid in lv8_core:
-            sc += 70
-        if target_trait in tr:
-            sc += 45
-        if cost == 4:
-            sc += 24
-        elif cost == 3:
-            sc += 16
-        elif cost == 2:
-            sc += 8
-        if _is_frontline_unit(uid, champs_meta) and (tr & tank_traits):
-            sc += 12
-        if uid in lv6_collab:
-            sc += 6  # Smooth continuity from Lv6
-        return (sc, cost, 1 if uid in lv8_core else 0)
+        activates_new_tank = False
+        completes_high_3 = False
+        for tid in tr:
+            if tid == COLLAB_TRAIT_ID:
+                continue
+            tm = traits_meta.get(tid) or {}
+            if not tm.get("counts_for_smeech"):
+                continue
+            min_u = int(tm.get("min_units") or 2)
+            cur_c = base5_counts.get(tid, 0)
+            if tid not in base5_active and cur_c + 1 >= min_u:
+                if tid in _high_3piece:
+                    completes_high_3 = True
+                    sc += 155 if tid == target_trait else 140
+                elif tid in tank_traits:
+                    activates_new_tank = True
+                    sc += 115 if needs_second_tank_trait else 48
+                elif tid == target_trait:
+                    sc += 72
+                elif min_u >= 3:
+                    sc += 64
+                elif min_u == 2:
+                    sc += 36  # e.g. 2 Mage, 2 Genius
+                else:
+                    sc += 12
+        if cid in profile["lv6_preferred_back"] and not needs_second_tank_trait:
+            sc += 26 - min(15, 4 * profile["lv6_preferred_back"].index(cid))
+        if cid in _LV6_TOP_COUPLERS:
+            sc += 14
+        if prefer_kind == "tank_or_vertical":
+            if completes_high_3 and (tr & tank_traits):
+                sc += 65  # Premier: frontline unit completing 3 Rocker / 3 TrueDamage / 3 Ionic / 3 Pentakill!
+            elif completes_high_3:
+                sc += 45
+            elif activates_new_tank:
+                sc += 55
+            elif tr & tank_traits:
+                sc += 18
+            else:
+                sc -= 40
+        elif prefer_kind == "tank_trait":
+            if activates_new_tank:
+                sc += 60
+            elif completes_high_3 and (tr & tank_traits):
+                sc += 45
+            elif tr & tank_traits:
+                sc += 18
+            else:
+                sc -= 40
+        elif prefer_kind == "ap":
+            sc += 35 if cid in _LV6_FLEX_AP_CARRIES else -20
+        elif prefer_kind == "ad":
+            sc += 35 if cid in _LV6_FLEX_AD_CARRIES else -20
+        elif prefer_kind == "front":
+            sc += 24 if _is_frontline_unit(cid, champs_meta) else -10
+        return sc
 
-    lv8_pool = [u for u in pool_units if int((champs_meta[u] or {}).get("cost") or 1) <= 4]
-    if len(lv8_pool) < 3:
-        lv8_pool = list(pool_units)
-    lv8_collab = sorted(lv8_pool, key=_lv8_collab_score, reverse=True)[:3]
+    flex_cands = [u for u in lv6_cands if u not in lv6_board]
+    flex_picks: list[str] = []
+    if flex_cands:
+        if needs_second_tank_trait:
+            # Flex #1: prefer 3-piece vertical finisher (3 Rocker / 3 TrueDamage / 3 Ionic / 3 Pentakill) or 2nd tank trait;
+            # Flex #2: strictly prefer 2nd frontline tank trait so player has both vertical & double-frontline options!
+            f1 = max(flex_cands, key=lambda u: (_flex_score(u, prefer_kind="tank_or_vertical"), int(champs_meta[u].get("cost") or 1)))
+            flex_picks.append(f1)
+            rem_flex = [u for u in flex_cands if u != f1]
+            if rem_flex:
+                f2 = max(rem_flex, key=lambda u: (_flex_score(u, prefer_kind="tank_trait"), int(champs_meta[u].get("cost") or 1)))
+                flex_picks.append(f2)
+        else:
+            # Dual-frontline-trait pools: Flex #1 best synergy/route carry; Flex #2 opposite-damage carry or extra tank
+            f1 = max(flex_cands, key=lambda u: (_flex_score(u), int(champs_meta[u].get("cost") or 1)))
+            flex_picks.append(f1)
+            rem_flex = [u for u in flex_cands if u != f1]
+            if rem_flex:
+                if f1 in _LV6_FLEX_AP_CARRIES:
+                    pkind = "ad" if not has_ad_in_5 else "front"
+                elif f1 in _LV6_FLEX_AD_CARRIES:
+                    pkind = "ap" if not has_ap_in_5 else "front"
+                else:
+                    pkind = "ap" if not has_ap_in_5 else ("ad" if not has_ad_in_5 else "front")
+                f2 = max(rem_flex, key=lambda u: (_flex_score(u, prefer_kind=pkind), int(champs_meta[u].get("cost") or 1)))
+                flex_picks.append(f2)
 
-    lv8_board: list[str] = list(lv8_collab)
-    for u in lv8_core:
-        if len(lv8_board) >= 8:
-            break
-        if u not in lv8_board:
-            lv8_board.append(u)
-    if len(lv8_board) < 8:
-        for u in lv6_board:
-            if len(lv8_board) >= 8:
-                break
-            if u not in lv8_board:
-                lv8_board.append(u)
+    flex_names = [champs_meta[u]["name"] for u in flex_picks if u in champs_meta]
+    flex_rec_txt = " / ".join(flex_names) if flex_names else "任意2★高质卡"
+    if needs_second_tank_trait:
+        lv6_flex_line = f"自由位（推荐：{flex_rec_txt} · 优先补第2前排羁绊）：可自由选择任意合适的卡，主C装备不对可在此放打工主C"
+    else:
+        lv6_flex_line = f"自由位（推荐：{flex_rec_txt}）：可自由选择任意合适的卡，如果主C装备不对可以在这里放打工主C"
 
-    # --- 4) Assign clean transition items to main tank + main carry on Lv6 & Lv8 ---
-    def _equip_board(unit_ids: list[str], *, is_lv8: bool) -> list[dict[str, Any]]:
-        front_ids = [u for u in unit_ids if _is_frontline_unit(u, champs_meta)]
-        back_ids = [u for u in unit_ids if u not in front_ids]
-        front_ids.sort(key=lambda u: (
-            1 if (set(champs_meta[u].get("traits") or ()) & tank_traits) else 0,
-            int(champs_meta[u].get("cost") or 1),
-        ), reverse=True)
-        back_ids.sort(key=lambda u: int(champs_meta[u].get("cost") or 1), reverse=True)
-        tank_u = front_ids[0] if front_ids else None
-        ad_back = [u for u in back_ids if u in ("DA_Jinx19", "DA_Senna19", "DA_Yunara19", "DA_Gnar19", "DA_Ezreal19", "DA_Draven19", "DA_Xayah19", "DA_Kayle19", "DA_Vayne19", "DA_Jhin19")]
-        ap_back = [u for u in back_ids if u not in ad_back]
-        primary_ad = ad_back[0] if ad_back else (back_ids[0] if back_ids else None)
-        primary_ap = ap_back[0] if ap_back else (back_ids[1] if len(back_ids) > 1 else None)
+    # --- 4) Lv8 board: use the route's proven common Lv8 transition directly with [Carry, Tank] in slots 0-1 ---
+    lv6_front = [u for u in lv6_board if _is_frontline_unit(u, champs_meta)]
+    lv6_back = [u for u in lv6_board if u not in lv6_front]
+    lv6_front.sort(key=lambda u: (
+        1 if (set(champs_meta[u].get("traits") or ()) & tank_traits) else 0,
+        int(champs_meta[u].get("cost") or 1),
+    ), reverse=True)
+    lv6_tank = lv6_front[0] if lv6_front else None
+    lv6_carry = next((u for u in lv6_collab if u in lv6_back), lv6_back[0] if lv6_back else None)
+    lv6_carry_type = "ap" if lv6_carry in _LV6_ALL_AP_CARRIES else "ad"
 
-        rows: list[dict[str, Any]] = []
-        for uid in unit_ids:
-            items: list[str] = []
-            if uid == tank_u:
-                items = ["DA_GargoyleStoneplate", "DA_WarmogsArmor"]
-            elif uid == primary_ad:
-                items = list(profile["carry_items"])
-            elif uid == primary_ap:
-                items = list(profile["ap_items"])
-            rows.append({
-                "id": uid,
-                "stars": 2,
-                "items": items,
-                "board_index": None,
-            })
-        return rows
+    lv8_src = (
+        profile["lv8_core_ap"]
+        if (lv6_carry_type == "ap" and profile.get("lv8_core_ap"))
+        else profile["lv8_core"]
+    )
+    lv8_board = [u for u in lv8_src if u in champs_meta][:8]
+    lv8_note = str(profile.get("lv8_note") or "")
+
+    # --- 5) Build formatted Lv6 (5 fixed slots + coupling trait notes) & Lv8 ([主C, 主T] first) rows ---
+    early_rows: list[dict[str, Any]] = []
+    for uid in lv6_board:
+        items: list[str] = []
+        if uid == lv6_tank:
+            items = ["DA_GargoyleStoneplate", "DA_WarmogsArmor"]
+        elif uid == lv6_carry:
+            items = list(profile["ap_items"] if uid in _LV6_ALL_AP_CARRIES else profile["carry_items"])
+        row: dict[str, Any] = {
+            "id": uid,
+            "stars": 2,
+            "items": items,
+            "board_index": None,
+        }
+        if uid in coupling_notes:
+            row["slot_note"] = coupling_notes[uid]
+        early_rows.append(row)
+
+    mid_rows: list[dict[str, Any]] = []
+    for idx, uid in enumerate(lv8_board):
+        items = []
+        slot_note = None
+        if idx == 0:
+            items = list(profile["ap_items"] if (lv6_carry_type == "ap" and profile.get("lv8_core_ap")) else profile["carry_items"])
+            slot_note = "主C"
+        elif idx == 1:
+            items = ["DA_GargoyleStoneplate", "DA_WarmogsArmor"]
+            slot_note = "主T"
+        row = {
+            "id": uid,
+            "stars": 2,
+            "items": items,
+            "board_index": None,
+        }
+        if slot_note:
+            row["slot_note"] = slot_note
+        mid_rows.append(row)
+
+    flex_rows = [{"id": u, "stars": 2, "items": [], "board_index": None} for u in flex_picks]
 
     return {
-        "early_units": _equip_board(lv6_board, is_lv8=False),
-        "mid_units": _equip_board(lv8_board, is_lv8=True),
+        "early_units": early_rows,
+        "mid_units": mid_rows,
+        "flex_units": flex_rows,
         "lv6_collab": lv6_collab,
-        "lv8_collab": lv8_collab,
+        "lv6_carry_id": lv6_carry,
+        "lv6_carry_type": lv6_carry_type,
+        "lv6_flex_line": lv6_flex_line,
+        "lv8_note": lv8_note,
+        "lv8_collab": [],
     }
 
 
@@ -1679,7 +1875,7 @@ def detect_sona_track(
     *,
     mechanics: dict[str, Any] | None = None,
 ) -> str:
-    """Choose 'ap' (TF+Smeech -> Sona) or 'ad' (Zeri+Smeech -> Sona) from Collab pool + crafted items."""
+    """Choose 'ap' (AP opener -> Zeri+Smeech -> Sona) or 'ad' (AD opener -> Zeri+Smeech -> Sona) from Collab pool + crafted items."""
     pool = set(collab_units or ())
     has_ap_12 = bool(pool & _COLLAB_AP_12_SET)
     has_ad_12 = bool(pool & _COLLAB_AD_12_SET)
@@ -1745,30 +1941,25 @@ def build_collab_transition_plans(
     track: str = "ap",
     mechanics: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Generate match-specific Lv6, Lv8, and Lv9 (TF or Zeri + Smeech) plans for a Collab pool."""
+    """Generate match-specific Lv6, Lv8, and Lv9 (Zeri + Smeech) plans for a Collab pool."""
     mech = mechanics or load_s19_mechanics()
     champs_meta = mech.get("champions") or {}
     traits_meta = mech.get("traits") or {}
     eff_track = "ad" if track == "ad" else "ap"
 
-    lv9_units = list(SONA_LV9_ZERI_UNITS if eff_track == "ad" else SONA_LV9_TF_UNITS)
+    lv9_units = list(SONA_LV9_ZERI_UNITS)
     lv9_plan = {
         "track": eff_track,
         "units": lv9_units,
-        "carry_id": ZERI_ID if eff_track == "ad" else TF_ID,
-        "carry_name": champs_meta.get(ZERI_ID if eff_track == "ad" else TF_ID, {}).get("name", "泽丽" if eff_track == "ad" else "崔斯特"),
-        "rakan_swap": (
-            "解锁洛：下蔚+贾克斯 → 上洛+佛耶戈（不掉羁绊，拉满11羁绊）"
-            if eff_track == "ad"
-            else "解锁洛：下蔚+贾克斯 → 上洛+佛耶戈（注意：若换洛时在场的是卡牌而非泽丽，则会损失迅击羁绊）"
-        ),
+        "carry_id": ZERI_ID,
+        "carry_name": champs_meta.get(ZERI_ID, {}).get("name", "泽丽"),
+        "rakan_swap": "解锁洛：下蔚+贾克斯 → 上洛+佛耶戈（不掉羁绊，拉满11羁绊）",
         "tip": (
-            "9级泽丽+史密奇（借合奏过渡的泽丽95）：血量健康、经济有余裕可酌情直冲10开琴女，否则9级搜二星保血量 · 解锁洛下蔚+贾克斯上洛+佛耶戈"
+            "9级泽丽+史密奇（借合奏过渡的泽丽95）：血量健康、经济有余裕可酌情直冲10开琴女，否则9级搜二星保血量（9级过渡若琴女装备无人可带可考虑暂上卡牌） · 解锁洛下蔚+贾克斯上洛+佛耶戈"
             if eff_track == "ad"
             else (
-                "9级卡牌+史密奇锁血（没来蔚可先用奎桑提）；若无羊刀（如法爆+头盔），"
-                "可留2星梅尔带琴女装（上10直接卖），或有拆卸器时上芮尔补双羁绊、将法装暂给努努带"
-                " · 血量健康可直冲10，否则9级搜二星保血 · 解锁洛下蔚+贾克斯上洛+佛耶戈（在场为卡牌时会损失迅击）"
+                "9级泽丽+史密奇锁血（没来蔚可先用奎桑提）；9级过渡若琴女装备无人可带可考虑暂上卡牌（或留2星梅尔/暂给努努带），上10直接转给琴女"
+                " · 血量健康可直冲10，否则9级搜二星保血 · 解锁洛下蔚+贾克斯上洛+佛耶戈"
             )
         ),
     }
@@ -1813,7 +2004,7 @@ def build_collab_transition_plans(
                 continue
             c = champs_meta[cid]
             cost = int(c.get("cost") or 1)
-            tr = _resolve_unit_traits(cid, champs_meta, set(pool_units))
+            tr = set(_resolve_unit_traits(cid, champs_meta, set(pool_units)))
             sc = 0
             for tid in tr:
                 tm = traits_meta.get(tid) or {}
@@ -1932,7 +2123,7 @@ def build_collab_transition_plans(
                 continue
             c = champs_meta[cid]
             cost = int(c.get("cost") or 1)
-            tr = _resolve_unit_traits(cid, champs_meta, set(pool_units))
+            tr = set(_resolve_unit_traits(cid, champs_meta, set(pool_units)))
             sc = 0
             for tid in tr:
                 tm = traits_meta.get(tid) or {}
@@ -1978,7 +2169,7 @@ def build_collab_transition_plans(
         )
     else:
         lv8_tip = (
-            f"8级谁先二星用谁稳血（2星{lv6_carry_name if not no_early_carry else '法系C'}保底 → 双羁绊悠米/2星阿狸·梅尔可接班），存钱拉 9 找卡牌+史密奇"
+            f"8级谁先二星用谁稳血（2星{lv6_carry_name if not no_early_carry else '法系C'}保底 → 双羁绊悠米/2星阿狸·梅尔可接班），存钱拉 9 找泽丽+史密奇"
             + (f"；参考上9补【{'+'.join(lv9_add_names)}】" if lv9_add_names else "；缺羁绊可挂巴德+贾克斯")
         )
 
