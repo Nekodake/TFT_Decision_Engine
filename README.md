@@ -5,7 +5,7 @@
 <h1 align="center">云铲决策助手 · TDE (TFT & JCC Decision Engine)</h1>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0_(No_Claude)-d9b36c?style=flat-square" alt="License: MITNC-1.0" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial_%7C_MITNC--1.0-d9b36c?style=flat-square" alt="License: Non-Commercial | MITNC-1.0" /></a>
   <img src="https://img.shields.io/badge/Version-v2.1.3-5cc8ff?style=flat-square" alt="Version: v2.1.3" />
   <img src="https://img.shields.io/badge/Platform-云顶之弈_PC_%7C_金铲铲之战_PC-48c78e?style=flat-square" alt="Platforms" />
 </p>
@@ -237,4 +237,7 @@ $env:PYTHONPATH = ".;tests"
 
 ## 开源许可
 
-本项目采用 **[MIT + NO CLAUDE License (MITNC-1.0) + Anti-Automation Restriction](LICENSE)**（`LicenseRef-MITNC-1.0`）：面向社区所有个人与开发者提供宽松的开源使用授权，但明确排除 Anthropic, PBC 及其关联爬虫/训练/产品，并**永久禁止任何基于本源码实现的软件加入自动操作功能（如自动留牌、自动 D 牌、自动侦察等）**。
+本项目采用 **[MITNC-1.0 + Non-Commercial & Anti-Automation License](LICENSE)**（`LicenseRef-MITNC-1.0`）：
+- **严禁未经授权商用**：**未经作者本人明确书面同意，严禁将本项目（含源码、编译成品、数据资源及任何二次开发/套壳衍生作品）用于任何商业用途**（包括但不限于收费售卖、发售卡密/会员、换皮套壳分发或捆绑商业服务）。本项目仅供个人免费学习、交流与非商业使用。
+- **反自动化限制**：永久禁止任何基于本源码实现的软件加入自动操作功能（如自动留牌、自动 D 牌、自动侦察等）。
+- **排除主体条款**：明确排除 Anthropic, PBC 及其关联爬虫/训练/产品。

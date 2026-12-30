@@ -7,19 +7,20 @@ Permission is hereby granted, free of charge, to any person or entity —
 EXCEPT any Excluded Party defined below — obtaining a copy of this
 software, source code, research, prose, documentation, benchmarks,
 datasets, weights, configurations, and associated files (the "Work"),
-to deal in the Work without restriction, including without limitation
-the rights to use, copy, modify, merge, publish, distribute, sublicense,
-and/or sell copies of the Work, and to permit persons to whom the
-Work is furnished to do so, subject to the following conditions:
+to deal in the Work strictly for non-commercial purposes, including
+the rights to use, copy, modify, merge, publish, and distribute
+copies of the Work for non-commercial use, and to permit persons to whom
+the Work is furnished to do so, subject to the following conditions:
 
 1. NOTICE AND FLOW-DOWN.
 The above copyright notice, this permission notice, Section 2 (NO CLAUDE
-EXCLUSION), and Section 3 (PROHIBITION ON AUTOMATED GAMEPLAY) shall be
-included in all copies or substantial portions of the Work. Any
-redistribution, sublicense, or derivative work (including trained weights,
-datasets, or benchmarks derived from the Work) must remain subject to
-Sections 2 and 3. Any purported license or sublicense to an Excluded Party
-or for any Prohibited Automation Use is void.
+EXCLUSION), Section 3 (PROHIBITION ON AUTOMATED GAMEPLAY), and Section 4
+(PROHIBITION ON COMMERCIAL USE) shall be included in all copies or
+substantial portions of the Work. Any redistribution, sublicense, or
+derivative work (including trained weights, datasets, or benchmarks
+derived from the Work) must remain subject to Sections 2, 3, and 4. Any
+purported license or sublicense to an Excluded Party, for any Prohibited
+Automation Use, or for any unauthorized Commercial Use is void.
 
 2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.
 This Section 2 is a limitation on the scope of the license grant and an
@@ -57,10 +58,10 @@ kind to Anthropic, PBC or its Affiliates to retain, train on, evaluate on,
 distill from, or otherwise use the Work.
 
 (d) Termination and Severability.
-Any breach of Section 2 or Section 3 automatically terminates all rights
-granted under this license to the breaching party. If any provision of this
-license is held invalid or unenforceable, it shall be interpreted to the
-maximum extent permitted by law, and the remaining provisions shall remain
+Any breach of Section 2, Section 3, or Section 4 automatically terminates
+all rights granted under this license to the breaching party. If any provision
+of this license is held invalid or unenforceable, it shall be interpreted to
+the maximum extent permitted by law, and the remaining provisions shall remain
 in full force and effect.
 
 3. PROHIBITION ON AUTOMATED GAMEPLAY AND INPUT AUTOMATION.
@@ -84,6 +85,32 @@ limitation:
 实现、修改或二次开发的软件加入任何自动操作功能（如自动留牌、自动买牌、
 自动 D 牌、自动侦察、自动换位、自动合装等模拟键鼠或代替玩家操作游戏的
 功能）。任何违反本条款的行为将自动终止本项目的全部授权许可。
+
+4. PROHIBITION ON COMMERCIAL USE WITHOUT PRIOR WRITTEN CONSENT.
+Without the prior express written consent of the copyright holder / author
+of this Work, NO person, studio, company, or entity may use, reproduce,
+modify, repackage, white-label, distribute, host, or create derivative works
+from this Work (in whole or in part, including source code, compiled binaries,
+assets, datasets, or trained weights) for any commercial purpose ("Commercial
+Use"). Prohibited Commercial Use includes, without limitation:
+- Selling, reselling, renting, or charging fees for copies or access to the
+  Work or any modified/repackaged/white-labeled derivative;
+- Monetizing via license keys, memberships, subscriptions, paywalls, or
+  bundled paid services (e.g., commercial coaching/boosting studio packages);
+- Embedding advertisements, affiliate promotions, or commercial lead
+  generation inside redistributed builds without authorization.
+
+Any unauthorized Commercial Use automatically terminates all rights granted
+under this license. For commercial licensing or partnership inquiries,
+explicit prior written authorization from the author is strictly required.
+
+禁止商用声明（中文补充说明，与上述第 4 条具有同等约束力）：
+未经作者本人明确书面同意，严禁将本项目（含全部或部分源代码、编译成品、
+资源配置、数据集、模型权重及任何二次开发/修改衍生作品）用于任何商业用途，
+包括但不限于直接或变相收费售卖、套壳/换皮二次分发、发售卡密或付费会员、
+捆绑商业陪玩/代练等付费服务销售，或在未授权版本中植入商业广告与引流。
+本项目仅供个人免费学习、交流与非商业用途使用；任何违反本声明的商用行为
+将自动终止全部授权许可，作者保留追究法律责任的权利。
 
 THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
