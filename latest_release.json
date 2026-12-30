@@ -1,28 +1,28 @@
 {
-  "version": "2.1.2",
-  "tag": "v2.1.2",
-  "name": "云铲决策助手 TDE v2.1.2",
-  "published_at": "2026-12-29",
-  "size": 156538974,
-  "sha256": "eff2ddc453811d52bc0a839d6f18091ffdfe99a5c3be98add6d67c0d9803d727",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.2",
+  "version": "2.1.3",
+  "tag": "v2.1.3",
+  "name": "云铲决策助手 TDE v2.1.3",
+  "published_at": "2026-12-30",
+  "size": 157301437,
+  "sha256": "6a73732b7b1fa773e94b3260feb52feb1e5956a84d62c00afc55cd9764ad52cd",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.3",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.2/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.3/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "d076bc03fb6bc740",
-    "size": 9623177,
-    "sha256": "bc2870444a7bccddc85ff96733cdbd71298a5b795d6ee9fdf63904c69feacb1c",
+    "size": 9644355,
+    "sha256": "709b755b149c2cfaef15aa9ae43d11c587c75eadfa02695a683eae3d233747aa",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.2/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.2/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.2/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.2/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.2/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.3/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.3/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.3/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.3/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.3/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 【新增史密奇解锁牌商店高亮独立开关（设置页 + 悬浮窗一键切换）】在「设置 → 商店高亮与提醒开关」新增「🔓 史密奇解锁留牌（橙/金框）」持久化开关，并在游戏内悬浮窗史密奇工具条同步新增「🔓 亮史密奇:开/关」一键胶囊；拉九大搜时点一下即可隐藏史密奇工具牌高亮与核心卡羁绊尾标，让底部商店只清爽显示阵容核心卡，不再影响 D 牌节奏。\n2. 【史密奇多方案买牌自动剪枝与精准收窄商店高亮】商店购买追踪新增 150 秒近期已购滑窗：当多组 2 卡补齐方案并列（如「卡特+悠米 / 斯维因+佛耶戈 / 奎桑提+悠米」）时，只要从商店买下其中 1 张（如悠米），下一次 D 牌立即淘汰不兼容方案（不再高亮斯维因/佛耶戈，也不再重复亮已买的悠米），只精准高亮可配对卡（卡特琳娜/奎桑提，标注「🔓 配悠米」）；当场上已只需 1 张精确解即可 9/9 解锁时，同样自动收窄只亮精确解卡。\n3. 【修复海克斯手动更正后被石柱扫描幽灵复活并撑破 3 个上限】玩家点击切换更正本轮海克斯后，旧海克斯立即加入本局移除黑名单并将本轮锁定为人工确认；后台石柱同步严格执行阶段海克斯上限（2-1≤1 / 3-2≤2 / 4-2+≤3）并新增同轮 3 选 1 互斥保护，彻底杜绝已更正的误判海克斯 2 秒后被重新塞回第 4 格。\n4. 【修复拖棋子卖牌时商店穿透绿框残留遮挡「出售以获得 X」】商店快扫新增拖牌暗底遮罩 0.2ms 快速检测，拖起棋子覆盖商店出售区域时立即隐藏底部穿透高亮框，松手恢复商店后自动重画。\n5. 【自建阵容支持 6级/8级 动态阶段过渡与琴女多路线节奏适配】自定义阵容新增可选 mid_units（8 级稳血 4×7 站位）与动态阶段标签，配置 6/8 级过渡的自定义阵容在 7 级前/7–8 级/9–10 级自动同步切换悬浮窗头像墙、成型进度与站位页；同步适配非 K/DA 琴女阵容的 10 级节奏文案，并在海克斯识别日志中记录原始 OCR 文本便于排障。"
+  "notes": "1. 【全分辨率四边锚定 + 纯视觉商店自标定】升级坐标自适应引擎：采用统一缩放系数 S = min(h, w × 9/16) 与四边锚定布局，彻底修复 2560×1359 最大化窗口、16:10 笔记本、21:9 带鱼屏等非 16:9 画面下的阶段文字、商店与左侧羁绊栏偏移；新增 3.6ms 级纯 CV 商店条自动视觉标定（按分辨率自动缓存，不覆盖用户手动校准，传统 16:9 配置像素级零回归）。\n2. 【新增金铲铲 PC 端 4 选 1 / 5 选 1 装备铁砧识别】适配金铲铲底部锚定的 4 选 1 与 5 选 1 装备/神器铁砧弹窗（中位识别耗时 ~5.4ms，实机 6-1 五选一全命中，常规对局画面零误触发）。\n3. 【修复买牌后商店高亮残留、关闭商店空转与 OCR 弯引号脏字符】单格购买棋子后立即清空对应槽位并刷新穿透高亮，杜绝空槽残留绿色「核心」框；关闭商店后不再反复触发过期帧丢弃死循环，并放宽微弱流光误丢弃阈值；清理商店 OCR 中文弯引号残留（修复「芮尔」漏认）；盲盒类变身海克斯（DA_VIPAccess*）标注为「随机换符文」取代生硬的「无评级」，同步修复海克斯原始文本日志字段。\n4. 【根治史密奇 12/9 羁绊跳变与备战席误算】史密奇解锁进度严格依据实时对局统计或快照盘面核算，彻底隔离备战席未上场棋子污染；左侧羁绊栏被遮挡时不再虚报假进度，无实时对局统计时不再误剪精准补卡方案；8/9 提示同步明确「🔓 +1/+2羁绊」。\n5. 【S19 琴女攻略回归泽丽 + 40 合奏池 6/8 级过渡全面重构】琴女 17 物理/法系路线统一回归泽丽 + 史密奇（仅在 9 级小提示保留临时卡牌过渡说明）；40 个官方合奏池升级为「6 级 3 合奏 + 2 前排耦合位（底部不重叠羁绊标签）+ 单行 2 选 1 自由位」，优先补齐 3 摇滚/3 真伤/3 五杀/3 离子高优羁绊、保障真伤 6 级必开 3 真伤、法系合奏主C自动切法装与 8 级梅尔主C、提伯斯按安妮/离子条件解锁门控、巴德归入法系并优化 3-5 前排星级曲线；8 级过渡前两位固定标注「主C / 主T」并修复头像文字与角标重叠。"
 }
