@@ -404,8 +404,10 @@ class RosterTests(unittest.TestCase):
         for stage, level in [("4-6", 8), ("5-3", 9), ("5-7", 9)]:
             scan = {"stage": stage, "level": level, "shop_units": helpers}
             payload = build_overlay_payload(scan, self.catalog, source="metatft", target_comp="jcc_161")
-            self.assertNotIn("可酷伯", payload["unlock_line"])
-            self.assertIn("凯隐(1费)/永恩(4费)", payload["unlock_line"])
+            self.assertNotIn("可酷伯", payload["unlock_line"] or "")
+            self.assertNotIn("史密奇", payload["unlock_line"] or "")
+            self.assertTrue(payload["smeech_live"]["show_on_card"])
+            self.assertIn("凯隐(1费)/永恩(4费)", payload["smeech_live"]["summary"])
             for uid in helpers:
                 style, tag = payload["smeech_live"]["shop_tags"][uid]
                 self.assertEqual(style, "smeech_key")
@@ -413,7 +415,9 @@ class RosterTests(unittest.TestCase):
             self.assertEqual([s["id"] for s in payload["shop_highlight_slots"]], helpers)
         scan["unlocked_units"] = [SMEECH_ID]
         payload = build_overlay_payload(scan, self.catalog, source="metatft", target_comp="jcc_161")
-        self.assertFalse(payload["smeech_live"])
+        self.assertTrue(payload["smeech_live"]["unlocked"])
+        self.assertFalse(payload["smeech_live"]["show_on_card"])
+        self.assertFalse(payload["smeech_live"]["shop_tags"])
         self.assertFalse(payload["shop_highlight_slots"])
 
     def test_helper_timing_ownership_live_gain_and_snapshot(self):
@@ -820,3 +824,55 @@ class RosterTests(unittest.TestCase):
         sm_sum = str((pl_8.get("smeech_live") or {}).get("summary") or "")
         self.assertIn("8/9", sm_sum)
         self.assertNotIn("只找", sm_sum)
+
+    def test_smeech_calculator_live_import_never_leaks_sold_or_guessed_units(self):
+        from types import SimpleNamespace
+        from tft_assistant.qt_ui.app import QtApp
+        from tft_assistant.qt_ui.s19_tools import QtS19ToolsDialog
+
+        # 1) When Output Stats is closed (recap_units empty) and no snapshot exists,
+        #    _get_live_board_for_tools must NEVER inject sold match_bought_counts / owned_units / trait guesses.
+        dummy_no_recap = SimpleNamespace(
+            last_board_scan={
+                "stage": "4-2",
+                "level": 8,
+                "traits": [
+                    {"id": "DA_Bodyguard19", "name": "护卫", "count": 2, "active": True},
+                    {"id": "DA_Arcanist19", "name": "法师", "count": 2, "active": True},
+                ],
+                "owned_units": ["DA_Kennen19", "DA_Lux19", "DA_Gnar19"],
+                "match_bought_counts": {"DA_Kennen19": 3, "DA_Lux19": 2, "DA_Gnar19": 1},
+                "recap_units": [],
+            },
+            smeech_snapshot_units=[],
+        )
+        res_empty = QtApp._get_live_board_for_tools(dummy_no_recap)
+        self.assertEqual(res_empty["units"], [])
+        self.assertEqual(res_empty["source"], "no_recap")
+        self.assertFalse(res_empty["has_recap"])
+
+        # 2) When user already has a verified overlay snapshot, fallback uses snapshot cleanly.
+        dummy_snap = SimpleNamespace(
+            last_board_scan={"stage": "4-5", "level": 9, "recap_units": [], "owned_units": ["DA_Kennen19"]},
+            smeech_snapshot_units=["DA_Leona19", "DA_Vi19", "DA_Galio19"],
+        )
+        res_snap = QtApp._get_live_board_for_tools(dummy_snap)
+        self.assertEqual(res_snap["units"], ["DA_Leona19", "DA_Vi19", "DA_Galio19"])
+        self.assertEqual(res_snap["source"], "snapshot")
+
+        # 3) Clicking load_from_live_board with no recap preserves existing board and displays warning hint.
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        _qt_app = QApplication.instance() or QApplication([])
+        dlg = QtS19ToolsDialog(
+            self.catalog,
+            get_live_board=lambda: res_empty,
+            initial_tab="smeech",
+        )
+        self.addCleanup(dlg.close)
+        dlg.smeech_board = ["DA_Leona19"]
+        dlg.load_from_live_board(manual=True)
+        self.assertEqual(dlg.smeech_board, ["DA_Leona19"])
+        self.assertFalse(dlg.sync_live_hint.isHidden())
+        self.assertIn("输出统计", dlg.sync_live_hint.text())

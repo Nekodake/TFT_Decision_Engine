@@ -55,7 +55,7 @@ from ..match_timeline import MatchTimeline
 from ..model_api import ModelSettings
 from ..models import GameState
 from ..overlay_model import (
-    DEFAULT_OVERLAY_PREFS, active_pool_ids, build_overlay_payload,
+    DEFAULT_OVERLAY_PREFS, _is_sona_comp_record, active_pool_ids, build_overlay_payload,
     load_comp_pool, load_overlay_prefs, save_comp_pool, save_overlay_prefs,
 )
 from ..recap import RecapRecognizer
@@ -1733,7 +1733,12 @@ class QtApp(QMainWindow):
             self.smeech_highlight_units = []
             # Keep phase_override=None so Lv9 auto-shows ③9级 and leveling to Lv10 auto-advances to ④10级!
             self.sona_phase_override = None
-            self.set_status("已标记史密奇解锁！9级自动显示过桥阵，升10级自动切换琴女大成。")
+            catalog = self.ranking_catalog or self.catalog
+            comp = find_comp(catalog, self.state.target_comp) if catalog else None
+            if _is_sona_comp_record(comp):
+                self.set_status("已标记史密奇解锁！9级自动显示过桥阵，升10级自动切换琴女大成。")
+            else:
+                self.set_status("已标记史密奇解锁，已隐藏史密奇解锁建议。")
         else:
             self.sona_phase_override = None
             self.set_status("已取消史密奇手动解锁标记。")
@@ -3885,7 +3890,7 @@ class QtApp(QMainWindow):
 
     def _get_live_board_for_tools(self):
         scan = self.last_board_scan or {}
-        from ..overlay_model import _confirmed_unit_stars, _infer_board_ids
+        from ..overlay_model import _confirmed_unit_stars
         stars_now = _confirmed_unit_stars(scan)
         recap_ids = [
             (u.get("id") if isinstance(u, dict) else str(u or ""))
@@ -3901,22 +3906,33 @@ class QtApp(QMainWindow):
                 "level": scan.get("level"),
                 "stage": scan.get("stage"),
             }
-        # Fallback: deduce board from left-rail traits + bought/unlocked evidence when Output Stats is closed
-        inferred = [u for u in _infer_board_ids(scan) if u]
-        if inferred:
+        # Secondary verified source: user-confirmed live Smeech snapshot from overlay.
+        snap_ids = [u for u in dict.fromkeys(getattr(self, "smeech_snapshot_units", None) or ()) if u]
+        if snap_ids:
             return {
-                "units": list(dict.fromkeys(inferred)),
+                "units": snap_ids,
                 "unit_stars": stars_now,
-                "source": "inferred",
-                "has_recap": False,
+                "source": "snapshot",
+                "has_recap": True,
                 "level": scan.get("level"),
                 "stage": scan.get("stage"),
             }
-        legacy = list(scan.get("owned_units") or []) or list(scan.get("board_units") or [])
+        # Strict isolation: NEVER guess from trait backtracking or cumulative sold `owned_units` /
+        # `match_bought_counts`, which injects champions that are neither on board nor on bench.
+        explicit_board = [u for u in dict.fromkeys(scan.get("board_units") or ()) if u]
+        if explicit_board:
+            return {
+                "units": explicit_board,
+                "unit_stars": stars_now,
+                "source": "board",
+                "has_recap": True,
+                "level": scan.get("level"),
+                "stage": scan.get("stage"),
+            }
         return {
-            "units": list(dict.fromkeys(u for u in legacy if u)),
+            "units": [],
             "unit_stars": stars_now,
-            "source": "legacy" if legacy else "empty",
+            "source": "no_recap" if scan else "empty",
             "has_recap": False,
             "level": scan.get("level"),
             "stage": scan.get("stage"),

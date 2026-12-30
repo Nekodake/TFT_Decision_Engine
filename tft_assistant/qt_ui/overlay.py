@@ -2381,6 +2381,229 @@ class QtAdviceOverlay(QWidget):
             card.right_clicked.connect(lambda c=card, d=detail: self._card_right_click(c, d))
         self.structured_layout.addWidget(card)
 
+    @staticmethod
+    def _phase_banner(headline, tip):
+        pbanner = QFrame()
+        pbanner.setStyleSheet(
+            "QFrame { background: rgba(229, 197, 122, 0.12); "
+            "border: 1px solid rgba(229, 197, 122, 0.42); border-radius: 8px; }"
+        )
+        pbl = QVBoxLayout(pbanner)
+        pbl.setContentsMargins(8, 5, 8, 5)
+        pbl.setSpacing(2)
+        ph_lbl = QLabel(headline or "")
+        ph_lbl.setWordWrap(True)
+        ph_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700; border: none; background: transparent;")
+        pbl.addWidget(ph_lbl)
+        if tip:
+            pt_lbl = QLabel(tip)
+            pt_lbl.setWordWrap(True)
+            pt_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 10.5px; border: none; background: transparent;")
+            pbl.addWidget(pt_lbl)
+        return pbanner
+
+    def _add_smeech_actions(self, pbl, state, payload, *, active_pid=None):
+        snap_row = QHBoxLayout()
+        snap_row.setSpacing(4)
+        snap_locked = bool(state.get("snapshot_locked"))
+        sm_unlocked = bool(state.get("smeech_unlocked"))
+        if active_pid in (None, "smeech") and not sm_unlocked:
+            if self.on_capture_smeech_snapshot:
+                snap_lbl = (
+                    f"📸 重拍({state.get('snapshot_count', 0)}人)"
+                    if snap_locked else "📸 拍快照"
+                )
+                snap_row.addWidget(_mini_btn(
+                    snap_lbl,
+                    self.on_capture_smeech_snapshot,
+                    active=snap_locked,
+                    tooltip="冻结当前场上棋子为快照，彻底防止史密奇方案随战斗帧反复横跳",
+                ))
+            if self.on_edit_smeech_snapshot:
+                snap_row.addWidget(_mini_btn(
+                    "✎ 改棋子",
+                    self.on_edit_smeech_snapshot,
+                    active=False,
+                    tooltip="打开置顶小浮窗，一键删掉已卖旧卡或微调棋子，实时锁定差哪 1~2 张卡",
+                ))
+            if snap_locked and self.on_clear_smeech_snapshot:
+                snap_row.addWidget(_mini_btn(
+                    "× 解除",
+                    self.on_clear_smeech_snapshot,
+                    active=False,
+                    tooltip="解除快照锁定，恢复自动识别",
+                ))
+        if active_pid is None and snap_row.count():
+            pbl.addLayout(snap_row)
+            snap_row = QHBoxLayout()
+            snap_row.setSpacing(4)
+        if active_pid is not None:
+            snap_row.addStretch(1)
+        if self.on_toggle_shop_hl_smeech and not sm_unlocked:
+            sm_hl_on = bool(payload.get("shop_hl_smeech", True))
+            snap_row.addWidget(_mini_btn(
+                "🔓 亮史密奇:开" if sm_hl_on else "🔓 亮史密奇:关",
+                self.on_toggle_shop_hl_smeech,
+                active=sm_hl_on,
+                tooltip="一键开启/关闭底部商店的「史密奇解锁工具牌」高亮框（拉九大搜不想混在一起时可一键关闭）",
+            ))
+        if active_pid is None and self.on_open_s19_tab:
+            snap_row.addWidget(_mini_btn(
+                "计算器", lambda: self.on_open_s19_tab("smeech"),
+                tooltip="打开史密奇 9 非单人羁绊实时计算器",
+            ))
+        if self.on_toggle_smeech_unlocked:
+            label = "标记已解"
+            tip = "隐藏史密奇解锁建议，可撤销"
+            if active_pid is not None:
+                label = "✓ 已解史密奇" if sm_unlocked else "标记已解史密奇"
+                tip = "解完史密奇后点击直接切入「9级拼5费 → 10级大成」视图（再点可撤销）"
+            snap_row.addWidget(_mini_btn(
+                label, self.on_toggle_smeech_unlocked, active=sm_unlocked, tooltip=tip,
+            ))
+        if snap_row.count():
+            pbl.addLayout(snap_row)
+
+    def _add_smeech_solutions(self, cl, sm_cnt, smeech_sols, min_add, *, limit):
+        r2_box = QFrame()
+        r2_box.setStyleSheet(
+            "QFrame { background: rgba(72, 199, 142, 0.07); "
+            "border: 1px solid rgba(72, 199, 142, 0.34); border-radius: 7px; }"
+        )
+        r2_lay = QVBoxLayout(r2_box)
+        r2_lay.setContentsMargins(6, 4, 6, 5)
+        r2_lay.setSpacing(4)
+        if sm_cnt >= 9:
+            r2_title = "✓ 已凑齐 9/9 非单人羁绊，9级上场/备战即可直接解锁史密奇！"
+            r2_lbl = QLabel(r2_title)
+            r2_lbl.setWordWrap(True)
+            r2_lbl.setStyleSheet(
+                f"color: {SUCCESS_HEX}; font-size: 10.5px; font-weight: 700; border: none; background: transparent;"
+            )
+            r2_lay.addWidget(r2_lbl)
+        elif smeech_sols:
+            tier_hint = (
+                f"最少 {min_add} 张 · 仅列 {min_add}~{min_add + 1} 张组合"
+                if isinstance(min_add, int) and min_add >= 1
+                else "可补齐组合"
+            )
+            r2_lbl = QLabel(f"可补齐羁绊组合（{tier_hint}）")
+            r2_lbl.setStyleSheet(
+                f"color: {SUCCESS_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+            )
+            r2_lay.addWidget(r2_lbl)
+            for sol in smeech_sols[:limit]:
+                sol_row = QFrame()
+                has_shop = int(sol.get("shop_hits") or 0) > 0
+                is_min = bool(sol.get("is_min"))
+                sol_bg = "rgba(72, 199, 142, 0.16)" if has_shop else "rgba(255, 255, 255, 0.04)"
+                sol_bd = "rgba(72, 199, 142, 0.58)" if has_shop else (
+                    "rgba(229, 197, 122, 0.36)" if is_min else "rgba(255, 255, 255, 0.12)"
+                )
+                sol_row.setStyleSheet(
+                    f"QFrame {{ background: {sol_bg}; border: 1px solid {sol_bd}; border-radius: 6px; }}"
+                )
+                new_t_txt = "、".join(sol.get("new_traits") or ())
+                sol_row.setToolTip(
+                    f"补亮羁绊：{new_t_txt or '9/9 非单人'} · 费用约 {sol.get('gold_cost', 0)} 金"
+                )
+                srl = QHBoxLayout(sol_row)
+                srl.setContentsMargins(5, 3, 5, 3)
+                srl.setSpacing(2)
+                cnt_n = int(sol.get("add_count") or len(sol.get("add_units") or ()))
+                badge_txt = f"最少{cnt_n}张" if is_min else f"+1·{cnt_n}张"
+                badge_fg = GOLD_BRIGHT_HEX if is_min else "#9ED4FF"
+                badge_bg = "rgba(229, 197, 122, 0.18)" if is_min else "rgba(92, 200, 255, 0.15)"
+                blbl = QLabel(badge_txt)
+                blbl.setIndent(0)
+                blbl.setStyleSheet(
+                    f"color: {badge_fg}; background: {badge_bg}; border: none; "
+                    "border-radius: 4px; padding: 1px 4px; font-size: 9.5px; font-weight: 700;"
+                )
+                srl.addWidget(blbl)
+                drops = list(sol.get("drop_units") or ())
+                if drops:
+                    drop_txt = "下" + "/".join(d.get("name", "") for d in drops) + "→"
+                    dlbl = QLabel(drop_txt)
+                    dlbl.setWordWrap(True)
+                    dlbl.setStyleSheet(
+                        "color: #FF9C9C; font-size: 9.5px; font-weight: 600; border: none; background: transparent;"
+                    )
+                    srl.addWidget(dlbl)
+                adds = list(sol.get("add_units") or ())
+                for a_idx, au in enumerate(adds):
+                    if a_idx > 0:
+                        pl_lbl = QLabel("+")
+                        pl_lbl.setStyleSheet(
+                            f"color: {MUTED_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                        )
+                        srl.addWidget(pl_lbl)
+                    srl.addWidget(
+                        ChampionPortrait(
+                            au, self.icon_cache, size=self._portrait_px(22),
+                            owned=False, in_shop=bool(au.get("in_shop")), dim=False, show_name=False,
+                        )
+                    )
+                    un_lbl = QLabel(au.get("name") or "")
+                    un_lbl.setWordWrap(True)
+                    un_fg = SUCCESS_HEX if au.get("in_shop") else FG_HEX
+                    un_lbl.setStyleSheet(
+                        f"color: {un_fg}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
+                    )
+                    srl.addWidget(un_lbl)
+                srl.addStretch(1)
+                nt_short = "/".join((sol.get("new_traits") or ())[:2])
+                if nt_short:
+                    nt_lbl = QLabel("+" + nt_short)
+                    nt_lbl.setWordWrap(True)
+                    nt_lbl.setStyleSheet(
+                        f"color: {MUTED_HEX}; font-size: 9.5px; border: none; background: transparent;"
+                    )
+                    srl.addWidget(nt_lbl)
+                r2_lay.addWidget(sol_row)
+        else:
+            no_lbl = QLabel("当前人口下暂无免换大阵解法 · 点上方「✎ 改棋子」微调盘面或先拉9级")
+            no_lbl.setWordWrap(True)
+            no_lbl.setStyleSheet(
+                f"color: {MUTED_HEX}; font-size: 10px; border: none; background: transparent;"
+            )
+            r2_lay.addWidget(no_lbl)
+        cl.addWidget(r2_box)
+
+    def _add_smeech_panel(self, layout, live, payload):
+        if live.get("unlocked"):
+            if live.get("manual_unlocked") and self.on_toggle_smeech_unlocked:
+                row = QHBoxLayout()
+                label = QLabel("✓ 已标记史密奇解锁")
+                label.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; font-weight: 700;")
+                row.addWidget(label, 1)
+                row.addWidget(_mini_btn("撤销", self.on_toggle_smeech_unlocked))
+                layout.addLayout(row)
+            return
+        if not live.get("show_on_card"):
+            return
+
+        count = live["count"]
+        banner = self._phase_banner(f"🔓 史密奇解锁（{count}/9 非单人）", live["summary"])
+        self._add_smeech_actions(banner.layout(), live, payload)
+        layout.addWidget(banner)
+        confirmed = live.get("recognized_source") in ("snapshot", "recap")
+        if confirmed and live.get("recognized_units"):
+            self._add_smeech_solutions(
+                layout, count, live.get("solutions") or [], live.get("min_add_count"), limit=3,
+            )
+        elif not confirmed and count < 9:
+            tip = QLabel("打开右侧【输出统计】1秒或点「📸 拍快照 / ✎ 改棋子」即可精确算出差哪 1~2 张卡")
+            tip.setStyleSheet(f"color: {MUTED_HEX}; font-size: 9px;")
+            tip.ensurePolished()
+            available = self._rich_width() - 40
+            text_width = tip.sizeHint().width() * self._effective_font_scale()
+            if text_width > available:
+                font = tip.font()
+                font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 98 * available / text_width)
+                tip.setFont(font)
+            layout.addWidget(tip)
+
     def _add_locked_card(self, payload):
         sera_hl = payload.get("seraphine_highlight")
         card_tone = sera_hl["tone"] if sera_hl else None
@@ -2391,6 +2614,7 @@ class QtAdviceOverlay(QWidget):
 
         compact = self._compact_comp_id is not None
         sona_plan = payload.get("sona_plan")
+        smeech_live = payload.get("smeech_live")
         if not compact:
             top = QHBoxLayout()
             top.setSpacing(5)
@@ -2442,76 +2666,17 @@ class QtAdviceOverlay(QWidget):
                     ))
                 cl.addLayout(phase_row)
 
-                pbanner = QFrame()
-                pbanner.setStyleSheet(
-                    "QFrame { background: rgba(229, 197, 122, 0.12); "
-                    "border: 1px solid rgba(229, 197, 122, 0.42); border-radius: 8px; }"
-                )
-                pbl = QVBoxLayout(pbanner)
-                pbl.setContentsMargins(8, 5, 8, 5)
-                pbl.setSpacing(2)
-                ph_lbl = QLabel(sona_plan.get("headline") or "")
-                ph_lbl.setWordWrap(True)
-                ph_lbl.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px; font-weight: 700; border: none; background: transparent;")
-                pbl.addWidget(ph_lbl)
-                if sona_plan.get("tip"):
-                    pt_lbl = QLabel(sona_plan["tip"])
-                    pt_lbl.setWordWrap(True)
-                    pt_lbl.setStyleSheet(f"color: {FG_HEX}; font-size: 10.5px; border: none; background: transparent;")
-                    pbl.addWidget(pt_lbl)
+                pbanner = self._phase_banner(sona_plan.get("headline"), sona_plan.get("tip"))
+                pbl = pbanner.layout()
                 if active_pid in ("smeech", "lv9") and (
                     self.on_capture_smeech_snapshot
                     or self.on_edit_smeech_snapshot
                     or self.on_toggle_smeech_unlocked
                 ):
-                    snap_row = QHBoxLayout()
-                    snap_row.setSpacing(4)
-                    snap_locked = bool(sona_plan.get("snapshot_locked"))
-                    sm_unlocked = bool(sona_plan.get("smeech_unlocked"))
-                    if active_pid == "smeech" and not sm_unlocked:
-                        if self.on_capture_smeech_snapshot:
-                            snap_lbl = (
-                                f"📸 重拍({sona_plan.get('snapshot_count', 0)}人)"
-                                if snap_locked else "📸 拍快照"
-                            )
-                            snap_row.addWidget(_mini_btn(
-                                snap_lbl,
-                                self.on_capture_smeech_snapshot,
-                                active=snap_locked,
-                                tooltip="冻结当前场上棋子为快照，彻底防止史密奇方案随战斗帧反复横跳",
-                            ))
-                        if self.on_edit_smeech_snapshot:
-                            snap_row.addWidget(_mini_btn(
-                                "✎ 改棋子",
-                                self.on_edit_smeech_snapshot,
-                                active=False,
-                                tooltip="打开置顶小浮窗，一键删掉已卖旧卡或微调棋子，实时锁定差哪 1~2 张卡",
-                            ))
-                        if snap_locked and self.on_clear_smeech_snapshot:
-                            snap_row.addWidget(_mini_btn(
-                                "× 解除",
-                                self.on_clear_smeech_snapshot,
-                                active=False,
-                                tooltip="解除快照锁定，恢复自动识别",
-                            ))
-                    snap_row.addStretch(1)
-                    if self.on_toggle_shop_hl_smeech and not sm_unlocked:
-                        sm_hl_on = bool(payload.get("shop_hl_smeech", True))
-                        snap_row.addWidget(_mini_btn(
-                            "🔓 亮史密奇:开" if sm_hl_on else "🔓 亮史密奇:关",
-                            self.on_toggle_shop_hl_smeech,
-                            active=sm_hl_on,
-                            tooltip="一键开启/关闭底部商店的「史密奇解锁工具牌」高亮框（拉九大搜不想混在一起时可一键关闭）",
-                        ))
-                    if self.on_toggle_smeech_unlocked:
-                        snap_row.addWidget(_mini_btn(
-                            "✓ 已解史密奇" if sm_unlocked else "标记已解史密奇",
-                            self.on_toggle_smeech_unlocked,
-                            active=sm_unlocked,
-                            tooltip="解完史密奇后点击直接切入「9级拼5费 → 10级大成」视图（再点可撤销）",
-                        ))
-                    pbl.addLayout(snap_row)
+                    self._add_smeech_actions(pbl, sona_plan, payload, active_pid=active_pid)
                 cl.addWidget(pbanner)
+            elif smeech_live:
+                self._add_smeech_panel(cl, smeech_live, payload)
 
             smeech_rec_units = list((sona_plan or {}).get("smeech_recognized_units") or ())
             smeech_sols = list((sona_plan or {}).get("smeech_solutions") or ())
@@ -2561,108 +2726,9 @@ class QtAdviceOverlay(QWidget):
                 r1_lay.addLayout(r1_grid)
                 cl.addWidget(r1_box)
 
-                # Row 2: Non-unique Smeech completion combos (only min_add and min_add + 1)
-                r2_box = QFrame()
-                r2_box.setStyleSheet(
-                    "QFrame { background: rgba(72, 199, 142, 0.07); "
-                    "border: 1px solid rgba(72, 199, 142, 0.34); border-radius: 7px; }"
+                self._add_smeech_solutions(
+                    cl, sm_cnt, smeech_sols, sona_plan.get("smeech_min_add_count"), limit=5,
                 )
-                r2_lay = QVBoxLayout(r2_box)
-                r2_lay.setContentsMargins(6, 4, 6, 5)
-                r2_lay.setSpacing(4)
-                min_add = sona_plan.get("smeech_min_add_count")
-                if sm_cnt >= 9:
-                    r2_title = "✓ 已凑齐 9/9 非单人羁绊，9级上场/备战即可直接解锁史密奇！"
-                    r2_lbl = QLabel(r2_title)
-                    r2_lbl.setWordWrap(True)
-                    r2_lbl.setStyleSheet(
-                        f"color: {SUCCESS_HEX}; font-size: 10.5px; font-weight: 700; border: none; background: transparent;"
-                    )
-                    r2_lay.addWidget(r2_lbl)
-                elif smeech_sols:
-                    tier_hint = (
-                        f"最少 {min_add} 张 · 仅列 {min_add}~{min_add + 1} 张组合"
-                        if isinstance(min_add, int) and min_add >= 1
-                        else "可补齐组合"
-                    )
-                    r2_lbl = QLabel(f"可补齐羁绊组合（{tier_hint}）")
-                    r2_lbl.setStyleSheet(
-                        f"color: {SUCCESS_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
-                    )
-                    r2_lay.addWidget(r2_lbl)
-                    for sol in smeech_sols[:5]:
-                        sol_row = QFrame()
-                        has_shop = int(sol.get("shop_hits") or 0) > 0
-                        is_min = bool(sol.get("is_min"))
-                        sol_bg = "rgba(72, 199, 142, 0.16)" if has_shop else "rgba(255, 255, 255, 0.04)"
-                        sol_bd = "rgba(72, 199, 142, 0.58)" if has_shop else (
-                            "rgba(229, 197, 122, 0.36)" if is_min else "rgba(255, 255, 255, 0.12)"
-                        )
-                        sol_row.setStyleSheet(
-                            f"QFrame {{ background: {sol_bg}; border: 1px solid {sol_bd}; border-radius: 6px; }}"
-                        )
-                        new_t_txt = "、".join(sol.get("new_traits") or ())
-                        sol_row.setToolTip(
-                            f"补亮羁绊：{new_t_txt or '9/9 非单人'} · 费用约 {sol.get('gold_cost', 0)} 金"
-                        )
-                        srl = QHBoxLayout(sol_row)
-                        srl.setContentsMargins(5, 3, 5, 3)
-                        srl.setSpacing(4)
-                        cnt_n = int(sol.get("add_count") or len(sol.get("add_units") or ()))
-                        badge_txt = f"最少{cnt_n}张" if is_min else f"+1·{cnt_n}张"
-                        badge_fg = GOLD_BRIGHT_HEX if is_min else "#9ED4FF"
-                        badge_bg = "rgba(229, 197, 122, 0.18)" if is_min else "rgba(92, 200, 255, 0.15)"
-                        blbl = QLabel(badge_txt)
-                        blbl.setStyleSheet(
-                            f"color: {badge_fg}; background: {badge_bg}; border: none; "
-                            "border-radius: 4px; padding: 1px 4px; font-size: 9.5px; font-weight: 700;"
-                        )
-                        srl.addWidget(blbl)
-                        drops = list(sol.get("drop_units") or ())
-                        if drops:
-                            drop_txt = "下" + "/".join(d.get("name", "") for d in drops) + "→"
-                            dlbl = QLabel(drop_txt)
-                            dlbl.setStyleSheet(
-                                "color: #FF9C9C; font-size: 9.5px; font-weight: 600; border: none; background: transparent;"
-                            )
-                            srl.addWidget(dlbl)
-                        adds = list(sol.get("add_units") or ())
-                        for a_idx, au in enumerate(adds):
-                            if a_idx > 0:
-                                pl_lbl = QLabel("+")
-                                pl_lbl.setStyleSheet(
-                                    f"color: {MUTED_HEX}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
-                                )
-                                srl.addWidget(pl_lbl)
-                            srl.addWidget(
-                                ChampionPortrait(
-                                    au, self.icon_cache, size=self._portrait_px(22),
-                                    owned=False, in_shop=bool(au.get("in_shop")), dim=False, show_name=False,
-                                )
-                            )
-                            un_lbl = QLabel(au.get("name") or "")
-                            un_fg = SUCCESS_HEX if au.get("in_shop") else FG_HEX
-                            un_lbl.setStyleSheet(
-                                f"color: {un_fg}; font-size: 10px; font-weight: 700; border: none; background: transparent;"
-                            )
-                            srl.addWidget(un_lbl)
-                        srl.addStretch(1)
-                        nt_short = "/".join((sol.get("new_traits") or ())[:2])
-                        if nt_short:
-                            nt_lbl = QLabel("+" + nt_short)
-                            nt_lbl.setStyleSheet(
-                                f"color: {MUTED_HEX}; font-size: 9.5px; border: none; background: transparent;"
-                            )
-                            srl.addWidget(nt_lbl)
-                        r2_lay.addWidget(sol_row)
-                else:
-                    no_lbl = QLabel("当前人口下暂无免换大阵解法 · 点上方「✎ 改棋子」微调盘面或先拉9级")
-                    no_lbl.setWordWrap(True)
-                    no_lbl.setStyleSheet(
-                        f"color: {MUTED_HEX}; font-size: 10px; border: none; background: transparent;"
-                    )
-                    r2_lay.addWidget(no_lbl)
-                cl.addWidget(r2_box)
             else:
                 if sona_plan and sona_plan.get("active_phase") != "lv10" and sona_plan.get("phase_roster"):
                     roster = sona_plan["phase_roster"]
@@ -2740,14 +2806,23 @@ class QtAdviceOverlay(QWidget):
                     "border-radius: 6px; padding: 3px 7px; font-size: 10.5px; font-weight: 600;"
                 )
                 cl.addWidget(pr)
-        elif sona_plan and sona_plan.get("headline"):
-            sp_c = QLabel(sona_plan["headline"])
-            sp_c.setWordWrap(True)
+        elif (sona_plan and sona_plan.get("headline")) or (
+            not sona_plan and smeech_live and smeech_live.get("show_on_card") and not smeech_live.get("unlocked")
+        ):
+            sp_c = QLabel(sona_plan["headline"] if sona_plan else smeech_live["summary"])
+            sp_c.setWordWrap(bool(sona_plan))
             sp_c.setStyleSheet(
                 f"background: rgba(229, 197, 122, 0.14); color: {GOLD_BRIGHT_HEX}; "
                 "border: 1px solid rgba(229, 197, 122, 0.40); border-radius: 7px; "
                 "padding: 3px 7px; font-size: 10.5px; font-weight: 700;"
             )
+            if not sona_plan:
+                sp_c.setToolTip(smeech_live["summary"])
+                sp_c.ensurePolished()
+                sp_c.setText(sp_c.fontMetrics().elidedText(
+                    sp_c.text(), Qt.TextElideMode.ElideRight,
+                    int((self._compact_width() - 66) / self._effective_font_scale()),
+                ))
             cl.addWidget(sp_c)
         if payload.get("unlock_line"):
             ul = QLabel("🔒 " + payload["unlock_line"])
@@ -3442,6 +3517,9 @@ class QtAdviceOverlay(QWidget):
             _show_layout_widgets(new_layout)
             new_layout.invalidate()
             new_layout.activate()
+            if not compact and not payload.get("sona_plan") and (payload.get("smeech_live") or {}).get("show_on_card"):
+                # Reserve the wrapped height before the shell sizes the solution rows.
+                new_container.setMinimumHeight(max(0, new_layout.totalHeightForWidth(new_container.width())))
 
             self.setUpdatesEnabled(False)
             try:

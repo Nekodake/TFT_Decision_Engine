@@ -873,7 +873,8 @@ class TestJccMode(unittest.TestCase):
             self.assertEqual(by_id[MEL_ID]["style"], "smeech_key")
             self.assertIn(SWAIN_ID, by_id)
             if comp_id == "jcc_141":
-                self.assertIn("斯维因（更重要）", payload.get("unlock_line") or "")
+                self.assertIn("斯维因（更重要）", payload["smeech_live"]["summary"])
+                self.assertNotIn("史密奇", payload.get("unlock_line") or "")
 
         # 4) Case 1 (7/9 non-unique traits on a non-95 Smeech comp) highlights live +2 trait card directly WITHOUT forcing Annie/Mel!
         scan_case1 = {

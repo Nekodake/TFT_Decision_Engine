@@ -4565,7 +4565,18 @@ def build_sona_and_smeech_plan(
         return None, None
     roster_ids = [u["id"] for u in (units or ()) if isinstance(u, dict) and u.get("id")]
     is_sona = _is_sona_comp_record(details, units)
-    needs_smeech = (SMEECH_ID in roster_ids) or is_sona
+    ref = details.get("reference") or {}
+    all_comp_unit_ids = set(roster_ids)
+    for source in (details, ref):
+        for phase in ("early_units", "mid_units"):
+            all_comp_unit_ids.update(
+                u.get("id") if isinstance(u, dict) else u
+                for u in (source.get(phase) or ()) if isinstance(u, (dict, str))
+            )
+    custom_smeech_opt = bool(details.get("smeech_helper") or ref.get("smeech_helper"))
+    needs_smeech = SMEECH_ID in all_comp_unit_ids or is_sona or custom_smeech_opt
+    if not needs_smeech:
+        return None, None
     is_95_smeech = is_sona or (
         SMEECH_ID in roster_ids
         and (
@@ -4574,12 +4585,6 @@ def build_sona_and_smeech_plan(
             or ("泽丽" in str(details.get("name") or "") and "95" in str(details.get("name") or ""))
         )
     )
-    if not is_sona and not needs_smeech:
-        return None, None
-
-    mech = load_s19_mechanics()
-    traits_meta = mech.get("traits") or {}
-    champs_meta = mech.get("champions") or {}
     cur_lv = scan.get("level") if isinstance(scan.get("level"), int) else None
     stage_num, _ = _parse_stage(scan.get("stage"))
     unlocked_ids = _unlocked_unit_ids_from_scan(scan)
@@ -4591,6 +4596,20 @@ def build_sona_and_smeech_plan(
         or (SMEECH_ID in owned_set)
         or (SMEECH_ID in shop_set)
     )
+    if not is_sona and smeech_unlocked:
+        return None, {
+            "unlocked": True, "manual_unlocked": bool(smeech_manual_unlocked),
+            "count": 9, "target": 9,
+            "snapshot_locked": False, "snapshot_count": 0, "snapshot_units": [],
+            "recognized_source": "unlocked", "recognized_units": [],
+            "min_add_count": 0, "solutions": [], "add_units": [], "drop_units": [],
+            "summary": "✓ 史密奇已解锁", "helper_summary": None,
+            "unique_ignored": [], "near_traits": [], "template_95": None,
+            "shop_tags": {}, "show_on_card": bool(smeech_manual_unlocked),
+        }
+    mech = load_s19_mechanics()
+    traits_meta = mech.get("traits") or {}
+    champs_meta = mech.get("champions") or {}
     collab_list = [u for u in (collab_units or ()) if u in champs_meta and u != SONA_ID]
     snapshot_list = list(dict.fromkeys(u for u in (smeech_snapshot_units or ()) if u in champs_meta and u != SMEECH_ID))
     snapshot_locked = bool(snapshot_list)
@@ -4698,7 +4717,7 @@ def build_sona_and_smeech_plan(
         # - Also highlight +1 trait cards whenever >= 6/9 active (or Lv9+ / snapshot locked / phase_override == "smeech")
         #   so rolling at 6/9, 7/9, or 8/9 shows clear +1羁绊 / +2羁绊 options instead of silence!
         live_scorer_ready = (
-            (cur_lv is None or cur_lv >= 8)
+            (cur_lv is None or cur_lv >= (7 if custom_smeech_opt else 8))
             or (stage_num is not None and stage_num >= 4)
             or phase_override == "smeech"
             or snapshot_locked
@@ -4937,7 +4956,9 @@ def build_sona_and_smeech_plan(
             "count": live_cnt,
             "target": 9,
             "unlocked": False,
+            "manual_unlocked": bool(smeech_manual_unlocked),
             "snapshot_locked": snapshot_locked,
+            "snapshot_count": len(snapshot_list),
             "snapshot_units": list(solver_board),
             "recognized_source": recognized_source,
             "recognized_units": recognized_unit_tiles,
@@ -4954,8 +4975,11 @@ def build_sona_and_smeech_plan(
             "show_on_card": bool(
                 is_sona
                 or helper_summary
-                or (is_95_smeech and ((cur_lv is not None and cur_lv >= 7) or (stage_num is not None and stage_num >= 4)))
-                or (cur_lv is not None and cur_lv >= 8)
+                or snapshot_locked
+                or custom_smeech_opt
+                or live_cnt >= 6
+                or (cur_lv is not None and cur_lv >= 7)
+                or (stage_num is not None and stage_num >= 4)
             ),
         }
 
@@ -5687,21 +5711,11 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                         actionable_unlocks.append(uh)
                 elif stage_num_lk is not None and stage_num_lk >= 4 and int(lv_req) <= 8:
                     actionable_unlocks.append(uh)
+            if smeech_live and (sona_plan or smeech_live.get("show_on_card")):
+                actionable_unlocks = [h for h in actionable_unlocks if h.get("id") != SMEECH_ID]
             unlock_line = (
                 "需解锁：" + " · ".join(h["summary"] for h in actionable_unlocks[:2])
             ) if actionable_unlocks else None
-            if smeech_live and smeech_live.get("show_on_card") and not sona_plan:
-                shown_ids = {h.get("id") for h in actionable_unlocks[:2]}
-                has_space = len(actionable_unlocks) < 2 and smeech_live.get("helper_summary")
-                if SMEECH_ID in shown_ids or not actionable_unlocks or has_space:
-                    non_smeech = [h for h in actionable_unlocks[:2] if h.get("id") != SMEECH_ID]
-                    if non_smeech:
-                        unlock_line = "需解锁：" + " · ".join([non_smeech[0]["summary"], smeech_live["summary"]])
-                    else:
-                        unlock_line = smeech_live["summary"]
-            elif sona_plan and smeech_live:
-                non_smeech = [h for h in actionable_unlocks if h.get("id") != SMEECH_ID]
-                unlock_line = ("需解锁：" + " · ".join(h["summary"] for h in non_smeech[:2])) if non_smeech else None
             eff_pacing = pacing if show_pacing else None
             eff_tempo = (detail.get("tempo_plan") or {}).get("compact") if show_pacing else None
             sig = ("locked", tid, hud_badge, in_combat, tuple((u["id"], u["owned"], u["in_shop"], u.get("stars", 0), u.get("slot_note") or "") for u in roster_status),
@@ -5710,7 +5724,12 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                    craft_line, craft_caution_line, tempo_slam_line, carousel_line, reforge_line, missing_gear_line, roster_progress_line,
                    locked_emblem_line, locked_artifact_line, unlocked_sig,
                    (sona_plan["active_phase"], sona_plan.get("track"), sona_plan["headline"], sona_plan["tip"], sona_plan.get("snapshot_locked"), sona_plan.get("snapshot_count"), sona_plan.get("smeech_unlocked"), tuple(u["id"] for u in sona_plan["phase_roster"])) if sona_plan else None,
-                   (smeech_live["count"], smeech_live.get("snapshot_locked"), tuple(smeech_live["add_units"])) if smeech_live else None,
+                   (smeech_live["count"], smeech_live.get("unlocked"), smeech_live.get("manual_unlocked"),
+                    smeech_live.get("snapshot_locked"), smeech_live.get("show_on_card"), smeech_live.get("recognized_source"),
+                    tuple(u["id"] for u in smeech_live.get("recognized_units") or ()),
+                    tuple(smeech_live["add_units"]), smeech_live.get("summary"),
+                    len(smeech_live.get("solutions") or ())) if smeech_live else None,
+                   allow_smeech_hl,
                    eff_pacing, eff_tempo, owned_aug_line,
                    (worth_wait_state["cost"], worth_wait_state["unit_id"]) if worth_wait_state else None,
                    tuple((c["id"], len(c["switch_choices"])) for c in owned_augment_chips),

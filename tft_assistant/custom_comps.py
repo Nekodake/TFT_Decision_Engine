@@ -172,6 +172,8 @@ def normalize_custom_comp(raw: dict, catalog=None) -> dict:
         "tier": "自建",
         "updated_at": datetime.now().isoformat(timespec="seconds"),
     }
+    if raw.get("smeech_helper"):
+        result["smeech_helper"] = True
     if mid_units:
         result["mid_units"] = mid_units
     if raw.get("early_tab_label"):
@@ -228,7 +230,10 @@ def clone_from_existing_comp(catalog, comp_id: str, source: str = "auto") -> dic
     lib = CompLibrary(catalog, src)
     details = lib.details(str(comp_id)) if str(comp_id) in lib.comps else None
     if not details:
-        return normalize_custom_comp({"name": comp.get("name", "我的新阵容"), "units": comp.get("units", [])}, catalog=catalog)
+        return normalize_custom_comp({
+            "name": comp.get("name", "我的新阵容"), "units": comp.get("units", []),
+            "smeech_helper": comp.get("smeech_helper"),
+        }, catalog=catalog)
 
     # Extract items per unit from details gear/source_builds
     academy = details.get("provider") == "TFT Academy"
@@ -304,6 +309,10 @@ def clone_from_existing_comp(catalog, comp_id: str, source: str = "auto") -> dic
         "pace_badge": pace,
         "tempo_note": details.get("guide_title") or "",
         "notes": "\n".join(note_lines),
+        "smeech_helper": (
+            comp.get("smeech_helper") or details.get("smeech_helper")
+            or (details.get("reference") or {}).get("smeech_helper")
+        ),
         "position_units": pos_units,
         "early_units": early_units,
     }, catalog=catalog)
@@ -318,7 +327,7 @@ _FRONTLINE_TRAIT_NAMES = frozenset({
 
 
 def encode_tde_share_code(comp: dict, catalog=None) -> str:
-    """Encode a full custom comp (4x7 final/early boards, items, stars, tempo & notes) into a compact TDE1 share code."""
+    """Encode custom boards, items, stars, helper settings, tempo and notes as TDE1."""
     norm = normalize_custom_comp(comp or {}, catalog=catalog)
 
     def _pack_units(rows):
@@ -345,6 +354,10 @@ def encode_tde_share_code(comp: dict, catalog=None) -> str:
         "f": _pack_units(norm.get("position_units")),
         "e": _pack_units(norm.get("early_units")),
     }
+    if norm.get("smeech_helper"):
+        payload["sm"] = 1
+    if norm.get("mid_units"):
+        payload["m"] = _pack_units(norm["mid_units"])
     raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     compressed = zlib.compress(raw, level=9)
     token = base64.urlsafe_b64encode(compressed).decode("ascii").rstrip("=")
@@ -407,6 +420,8 @@ def decode_tde_share_code(text: str, catalog=None) -> dict:
         "pace_badge": pace,
         "tempo_note": str(payload.get("t") or "").strip(),
         "notes": str(payload.get("d") or "").strip(),
+        "smeech_helper": payload.get("sm") == 1,
+        "mid_units": _unpack_units(payload.get("m")),
         "position_units": final_units,
         "early_units": early_units,
     }, catalog=catalog)

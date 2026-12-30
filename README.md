@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial_%7C_MITNC--1.0-d9b36c?style=flat-square" alt="License: Non-Commercial | MITNC-1.0" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.1.3-5cc8ff?style=flat-square" alt="Version: v2.1.3" />
+  <img src="https://img.shields.io/badge/Version-v2.1.4-5cc8ff?style=flat-square" alt="Version: v2.1.4" />
   <img src="https://img.shields.io/badge/Platform-云顶之弈_PC_%7C_金铲铲之战_PC-48c78e?style=flat-square" alt="Platforms" />
 </p>
 
@@ -20,8 +20,12 @@
 
 ---
 
-## v2.1.3 & v2.1.2 最新亮点
+## v2.1.4 & v2.1.3 最新亮点
 
+- **v2.1.4 体验升级（自建阵容史密奇悬浮窗 + 史密奇旧牌隔离 + 复盘海克斯修复 PR #9）**：
+  - **自建阵容适配史密奇解锁悬浮窗**：包含史密奇或在编辑器勾选「启用史密奇解锁悬浮窗」的自建阵容，锁定后自动展示交互式史密奇 9 羁绊解锁建议条，不覆盖自建 6/8 级过渡；`TDE1:` 分享码同步保留 `smeech_helper` 与 8 级过渡（`mid_units`）；
+  - **史密奇计算器盘面读取防污染**：「读取当前盘面」严格只采信实时输出统计/快照/显式场上盘面，彻底隔离历史已售旧牌并优化未开面板时的提示；
+  - **对局复盘海克斯去重与中文化（感谢 `@Shiqiyan330` PR #9）**：按轮次槽位去重修复顶栏遮挡 `unknown` 导致的重复计数，UI/CLI 线索全面本地化显示中文海克斯名。
 - **v2.1.3 核心升级（全分辨率自标定 + 金铲铲铁砧识别 + 史密奇/商店修复 + 琴女泽丽与 40 合奏池重构）**：
   - **全分辨率四边锚定 + 视觉商店自标定**：完美适配 2560×1359 最大化窗口、16:10 笔记本、21:9 带鱼屏等任意比例，新增 3.6ms 纯 CV 商店条自动标定且不覆盖手动校准；
   - **金铲铲 PC 4/5 选 1 装备铁砧识别**：支持金铲铲底部锚定的 4 选 1 / 5 选 1 装备与神器锻造器自动识别；

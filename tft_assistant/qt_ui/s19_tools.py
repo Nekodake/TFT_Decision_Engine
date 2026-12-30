@@ -395,6 +395,12 @@ class QtS19ToolsDialog(QDialog):
         bar.addStretch(1)
         ll.addLayout(bar)
 
+        self.sync_live_hint = QLabel("")
+        self.sync_live_hint.setWordWrap(True)
+        self.sync_live_hint.setVisible(False)
+        self.sync_live_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
+        ll.addWidget(self.sync_live_hint)
+
         # Live MetaTFT Smeech comp presets
         if self._smeech_presets:
             preset_lbl = QLabel("主流史密奇阵容一键导入（已去除史密奇，算 9 级解锁公式）")
@@ -594,13 +600,26 @@ class QtS19ToolsDialog(QDialog):
         self._sync_smeech_buttons()
         self._refresh_smeech_result()
 
-    def load_from_live_board(self):
+    def load_from_live_board(self, *, manual: bool = True):
         if not self.get_live_board:
             return
         live = self.get_live_board() or {}
+        source = str(live.get("source") or "empty")
         units = [u for u in (live.get("units") or []) if u in (self.mechanics.get("champions") or {}) and u != SMEECH_ID]
         if units:
             self.smeech_board = list(dict.fromkeys(units))
+            if hasattr(self, "sync_live_hint"):
+                src_label = "悬浮窗快照" if source == "snapshot" else "右侧【输出统计】"
+                self.sync_live_hint.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; font-weight: 700;")
+                self.sync_live_hint.setText(f"✓ 已从{src_label}导入 {len(self.smeech_board)} 名实时场上棋子（不含备战席与已售旧牌）。")
+                self.sync_live_hint.setVisible(True)
+        elif manual and hasattr(self, "sync_live_hint"):
+            self.sync_live_hint.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px; font-weight: 700;")
+            self.sync_live_hint.setText(
+                "⚠ 未检测到游戏右侧【输出统计】面板（为防误算已卖出的历史牌，已关闭盲猜反推）。"
+                "请先打开游戏右侧【输出统计】1~2 秒后再点「读取当前盘面」，或手动点选场上棋子。"
+            )
+            self.sync_live_hint.setVisible(True)
         raw_stars = live.get("unit_stars")
         self.smeech_unit_stars = {
             str(k): int(v) for k, v in (raw_stars or {}).items()
@@ -670,7 +689,7 @@ class QtS19ToolsDialog(QDialog):
             live = self.get_live_board() or {}
             units = [u for u in (live.get("units") or []) if u in (self.mechanics.get("champions") or {}) and u != SMEECH_ID]
             if units:
-                self.load_from_live_board()
+                self.load_from_live_board(manual=False)
                 return
         if self._smeech_presets:
             self._apply_smeech_preset(self._smeech_presets[0])

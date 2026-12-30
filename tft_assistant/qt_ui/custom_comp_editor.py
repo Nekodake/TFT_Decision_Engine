@@ -537,7 +537,17 @@ class QtCustomCompEditorDialog(QDialog):
         nlay.setSpacing(6)
         ntitle = QLabel("运营注释（锁阵后同步展示在悬浮窗与详情弹窗）")
         ntitle.setStyleSheet(f"color: {GOLD_HEX}; font-size: 11px; font-weight: 700;")
-        nlay.addWidget(ntitle)
+        notes_header = QHBoxLayout()
+        notes_header.addWidget(ntitle, 1)
+        self.smeech_helper_chk = QCheckBox("启用史密奇解锁悬浮窗")
+        self.smeech_helper_chk.setStyleSheet(f"color: {GOLD_HEX}; font-size: 11px;")
+        self.smeech_helper_chk.setToolTip(
+            "勾选后，即使最终阵容没有史密奇，锁阵悬浮窗也会显示史密奇 9 个非单人羁绊解锁建议和快照面板。"
+            "最终阵容或过渡阵容包含史密奇时默认自动启用。"
+        )
+        self._load_board_options(initial or {})
+        notes_header.addWidget(self.smeech_helper_chk)
+        nlay.addLayout(notes_header)
 
         self.tempo_input = QLineEdit()
         self.tempo_input.setPlaceholderText("升人口 / D牌节点，如：2-1升4 → 3-2升6慢D追三星 → 三星后上8补五费")
@@ -700,12 +710,20 @@ class QtCustomCompEditorDialog(QDialog):
             except Exception:
                 pass
 
+    def _load_board_options(self, draft):
+        self.smeech_helper_chk.setChecked(bool(draft.get("smeech_helper")))
+        # Preserve transition data without a dedicated editor tab.
+        self._transition_data = {
+            key: draft[key] for key in ("mid_units", "early_tab_label", "mid_tab_label") if draft.get(key)
+        }
+
     def _load_selected_template(self):
         idx = self.template_combo.currentIndex()
         if idx <= 0 or idx >= len(self._template_choices):
             return
         _, src, cid = self._template_choices[idx]
         draft = clone_from_existing_comp(self.catalog, cid, source=src)
+        self._load_board_options(draft)
         if not self.name_input.text().strip():
             self.name_input.setText(draft["name"])
         if draft.get("pace_badge") in PACE_CHOICES:
@@ -720,6 +738,7 @@ class QtCustomCompEditorDialog(QDialog):
         self.status_label.setText(f"已载入模板「{draft['name']}」（含最终站位与前期过渡），可自由拖拽微调。")
 
     def _clear_board(self):
+        self.smeech_helper_chk.setChecked(False)
         self.board.set_cells([])
         if self._board_mode == "early":
             self._early_cells = []
@@ -766,6 +785,7 @@ class QtCustomCompEditorDialog(QDialog):
         if not res.get("ok"):
             return res
         draft = res["comp"]
+        self._load_board_options(draft)
         if res.get("kind") == "tde_share" or not self.name_input.text().strip():
             self.name_input.setText(draft["name"])
         if draft.get("pace_badge") in PACE_CHOICES:
@@ -1130,6 +1150,8 @@ class QtCustomCompEditorDialog(QDialog):
             "pace_badge": self.pace_combo.currentText(),
             "tempo_note": self.tempo_input.text().strip(),
             "notes": self.notes_edit.toPlainText().strip(),
+            "smeech_helper": bool(self.smeech_helper_chk.isChecked()),
+            **self._transition_data,
             "position_units": list(self._final_cells),
             "early_units": list(self._early_cells),
         }, catalog=self.catalog)
