@@ -1,28 +1,28 @@
 {
-  "version": "2.1.4",
-  "tag": "v2.1.4",
-  "name": "云铲决策助手 TDE v2.1.4",
-  "published_at": "2026-12-30",
-  "size": 157312084,
-  "sha256": "74dc2c6c4b97b2628bb062d8c1356944c16c11715b6a0d50bcccd786b7388577",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.4",
+  "version": "2.1.5",
+  "tag": "v2.1.5",
+  "name": "云铲决策助手 TDE v2.1.5",
+  "published_at": "2026-12-31",
+  "size": 132588866,
+  "sha256": "d3787672ac0ed52dce1dcc8c39a2090121d37d4ef96ce63bfc4156bcee65b915",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.5",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.4/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.5/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
-    "runtime_hash": "d076bc03fb6bc740",
-    "size": 9652892,
-    "sha256": "ab13f0a158284384f72a7791f7ae4a144a5e46747097d65700688790289619d8",
+    "runtime_hash": "59214ddbba755b39",
+    "size": 9656882,
+    "sha256": "09679b72add4c28096386d39997e36f66ca165e4f9d5f67e7deece8d5ebf1553",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.4/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.4/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.4/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.4/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.4/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.5/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.5/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.5/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.5/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.5/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 【自建阵容全面适配史密奇解锁悬浮窗 + TDE1 分享码升级】锁定包含史密奇的自建阵容（或勾选编辑器新增的「启用史密奇解锁悬浮窗」选项）时，悬浮窗自动挂载完整史密奇 9 羁绊解锁建议条（实时进度、1~2 卡精准补齐建议、手动标记已解锁与商店亮牌开关），且不覆盖自建阵容自定义的 6/8 级过渡与站位；TDE1 分享码同步支持无损保存与导入 smeech_helper 开关及 8 级过渡站位（mid_units）。\n2. 【史密奇解锁计算器「读取当前盘面」彻底隔离历史已售旧牌】关闭未开输出统计时的羁绊盲猜反推与历史已购累计回退，仅采信右侧【输出统计】、悬浮窗快照或显式场上盘面，杜绝把早已卖掉的打工牌算进当前盘面；未检测到输出统计时弹出清晰操作提示。\n3. 【修复复盘「海克斯渐进线索」轮次重复计数与英文 ID 裸露（感谢 @Shiqiyan330 提交 PR #9）】海克斯记录改为按轮次槽位去重（兼容 4 海克斯奇遇并自动回溯修复历史存档），彻底解决弹窗遮挡顶栏读成 unknown 引起的同一轮重复计数；UI 与 CLI 文本报告统一渲染简/繁本地化海克斯中文名（--json 输出保持规范 ID）。\n4. 【明确开源版非商业使用许可（MITNC-1.0）】补充中英双语非商业许可声明：永久面向玩家社区免费开源，未经作者本人明确书面同意严禁用于任何商业用途。"
+  "notes": "1. 【彻底修复画面校准点击「截取当前游戏画面」卡死/假死】移除模态校准窗口内隐藏自身与最小化主窗口的危险调用，改为后台守护线程通过 PrintWindow 无干扰抓取当前游戏画面；「运行识别自检」同步迁移至后台线程执行，界面全程零冻结；校准预览画布新增按尺寸缩放底图缓存，2K/4K 分辨率拖动微调滑块丝滑不卡顿，并修正金铲铲模式下未检测到窗口的提示文案。\n2. 【便携包体积瘦身直减 ~59 MB】PyInstaller 打包配置精准剔除主程序未使用的 opencv_videoio_ffmpeg（39.3 MB）与软件 OpenGL 回退库 opengl32sw.dll（19.7 MB），解压体积显著减小、下载更快且通过真机 OCR/UI 冒烟验证（因底层精简，老版本升至 v2.1.5 将自动拉取一次瘦身完整包，后续版本继续享受 9 MB 增量秒更）。\n3. 【增强自动更新解压容错与完整中文更新说明】下载校验通过后跳过重复的二次全包 testzip，并对解压阶段增加偶发 CRC/I/O 波动自动清理重试（失败时给出清晰中文排障指引）；优化发版流水线与更新器日志优先级，当 GitHub Release 仅为自动生成的 What's Changed 时自动展示完整中文更新亮点。"
 }
