@@ -197,11 +197,14 @@ jobs:
           if (Test-Path "dist/release_manifest.json") { $assetsToUpload += "dist/release_manifest.json" }
 
           $runtimeHash = ""
+          $manifestNotes = ""
           if (Test-Path "dist/release_manifest.json") {
-            $mObj = Get-Content "dist/release_manifest.json" -Raw | ConvertFrom-Json
+            $mObj = Get-Content "dist/release_manifest.json" -Raw -Encoding UTF8 | ConvertFrom-Json
             $runtimeHash = [string]$mObj.patch.runtime_hash
+            $manifestNotes = [string]$mObj.notes
           }
 
+          $tmpBody = Join-Path $env:TEMP "release_body.md"
           if ($exists) {
             $rel = $relJson | ConvertFrom-Json
             foreach ($asset in $rel.assets) {
@@ -212,25 +215,37 @@ jobs:
             }
             gh release upload $tag @assetsToUpload --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload failed with exit code $LASTEXITCODE" }
-            if ($runtimeHash) {
-              $curBody = [string]$rel.body
-              $marker = "<!-- tde-runtime-hash: $runtimeHash -->"
-              if ($curBody -notmatch "tde-runtime-hash") {
-                $newBody = ($curBody.TrimEnd() + "`n`n" + $marker).Trim()
-                $tmpBody = Join-Path $env:TEMP "release_body.md"
+            $curBody = [string]$rel.body
+            $baseBody = if ($manifestNotes.Trim() -and ($curBody.Trim() -eq "" -or $curBody.TrimStart().StartsWith("## What's Changed"))) {
+              $manifestNotes.Trim()
+            } else {
+              $curBody.TrimEnd()
+            }
+            if ($runtimeHash -and ($baseBody -notmatch "tde-runtime-hash")) {
+              $baseBody = ($baseBody + "`n`n<!-- tde-runtime-hash: $runtimeHash -->").Trim()
+            }
+            if ($baseBody -ne $curBody.Trim()) {
+              Set-Content -Path $tmpBody -Value $baseBody -Encoding UTF8
+              gh release edit $tag --notes-file $tmpBody | Out-Null
+            }
+          } else {
+            if ($manifestNotes.Trim()) {
+              $bodyText = $manifestNotes.Trim()
+              if ($runtimeHash) {
+                $bodyText = ($bodyText + "`n`n<!-- tde-runtime-hash: $runtimeHash -->").Trim()
+              }
+              Set-Content -Path $tmpBody -Value $bodyText -Encoding UTF8
+              gh release create $tag @assetsToUpload --title "云铲决策助手 TDE $tag 正式便携版（S19 棱彩音乐盛典）" --notes-file $tmpBody --latest
+              if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+            } else {
+              gh release create $tag @assetsToUpload --title "云铲决策助手 TDE $tag 正式便携版（S19 棱彩音乐盛典）" --generate-notes --latest
+              if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
+              if ($runtimeHash) {
+                $created = gh api "repos/${{ github.repository }}/releases/tags/$tag" | ConvertFrom-Json
+                $newBody = ([string]$created.body).TrimEnd() + "`n`n<!-- tde-runtime-hash: $runtimeHash -->"
                 Set-Content -Path $tmpBody -Value $newBody -Encoding UTF8
                 gh release edit $tag --notes-file $tmpBody | Out-Null
               }
-            }
-          } else {
-            gh release create $tag @assetsToUpload --title "云铲决策助手 TDE $tag 正式便携版（S19 棱彩音乐盛典）" --generate-notes --latest
-            if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
-            if ($runtimeHash) {
-              $created = gh api "repos/${{ github.repository }}/releases/tags/$tag" | ConvertFrom-Json
-              $newBody = ([string]$created.body).TrimEnd() + "`n`n<!-- tde-runtime-hash: $runtimeHash -->"
-              $tmpBody = Join-Path $env:TEMP "release_body.md"
-              Set-Content -Path $tmpBody -Value $newBody -Encoding UTF8
-              gh release edit $tag --notes-file $tmpBody | Out-Null
             }
           }
 

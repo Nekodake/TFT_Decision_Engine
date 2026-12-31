@@ -233,3 +233,66 @@ class RealJccFrame(unittest.TestCase):
             self.assertEqual(len(result["recap_units"]), 8)
             self.assertEqual(result["shop_units"], expected)
             self.assertEqual(scanner.scan_shop_only(im, config)["shop_units"], expected)
+
+
+class CalibrationDialogAsyncTests(unittest.TestCase):
+    def test_live_capture_never_hides_modal_dialog_or_minimizes_parent_and_runs_async(self):
+        import time
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.qt_ui.calibration_dialog import QtCalibrationDialog
+
+        qapp = QApplication.instance() or QApplication([])
+        fake_win = SimpleNamespace(handle=12345, title="金铲铲之战")
+        fake_scanner = SimpleNamespace(
+            scan=lambda img, calibration=None: {
+                "elapsed_ms": 12.5,
+                "stage": "3-2",
+                "level": 6,
+                "gold": 40,
+                "traits": [{"name": "五杀摇滚", "count": 3}],
+                "shop_units": ["DA_Gnar19", None, None, None, None],
+                "augment_choices": [],
+            }
+        )
+        fake_catalog = SimpleNamespace(name=lambda cid: "纳尔" if cid == "DA_Gnar19" else cid)
+        minimized = []
+        fake_app = SimpleNamespace(
+            game_client="jcc",
+            windows=[fake_win],
+            window_picker=SimpleNamespace(currentIndex=lambda: 0),
+            ranking_catalog=fake_catalog,
+            catalog=fake_catalog,
+            refresh_windows=lambda: None,
+            isVisible=lambda: True,
+            showMinimized=lambda: minimized.append(True),
+            _get_board_scanner=lambda _cat: fake_scanner,
+            update_overlay=lambda: None,
+            set_status=lambda _msg: None,
+        )
+        dlg = QtCalibrationDialog(fake_app)
+        self.addCleanup(dlg.close)
+        dlg.show()
+        qapp.processEvents()
+
+        captured_flags = []
+        sample_img = Image.new("RGB", (1920, 1080), "#202530")
+
+        def fake_capture(win_obj, foreground_only=False):
+            captured_flags.append(foreground_only)
+            return sample_img
+
+        with patch("tft_assistant.qt_ui.calibration_dialog.capture.capture", side_effect=fake_capture):
+            dlg._capture_live_game()
+            self.assertFalse(minimized)
+            self.assertTrue(dlg.isVisible())
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline and "3-2" not in dlg.result_label.text():
+                qapp.processEvents()
+                time.sleep(0.02)
+
+        self.assertEqual(captured_flags, [False])
+        self.assertFalse(minimized)
+        self.assertIn("3-2", dlg.result_label.text())
+        self.assertIn("纳尔", dlg.result_label.text())
+        self.assertFalse(dlg._worker_busy)

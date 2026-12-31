@@ -2696,7 +2696,9 @@ class QtUpdateDialog(QDialog):
                         patch_mode=False,
                     )
                 self._queue.put(("progress", 1, 1, 0.0, "校验通过，正在解压并准备重启更新..."))
-                staged = stage_and_build_updater_script(tmp_zip, install_dir, patch_mode=use_patch)
+                staged = stage_and_build_updater_script(
+                    tmp_zip, install_dir, patch_mode=use_patch, already_verified=True,
+                )
                 self._queue.put(("ready", staged["script_path"]))
             except UpdateCancelledError:
                 self._queue.put(("cancelled",))

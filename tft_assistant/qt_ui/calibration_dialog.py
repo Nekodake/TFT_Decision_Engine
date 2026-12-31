@@ -1,6 +1,9 @@
 """Visual coordinate self-check and multi-resolution calibration wizard."""
 from __future__ import annotations
 
+import queue
+import threading
+
 from PIL import Image
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
@@ -50,6 +53,7 @@ class _CalibrationCanvas(QWidget):
         super().__init__(parent)
         self._client_mode = "jcc" if client_mode == "jcc" else "tft"
         self._pixmap: QPixmap | None = None
+        self._scaled_cache: tuple[int, int, int, QPixmap] | None = None
         self._img_size: tuple[int, int] = (1920, 1080)
         self._cfg: dict[str, float] = dict(DEFAULT_CALIBRATION)
         self.setMinimumSize(640, 380)
@@ -57,6 +61,7 @@ class _CalibrationCanvas(QWidget):
     def set_image(self, pil_img: Image.Image):
         self._img_size = pil_img.size
         self._pixmap = _pil_to_pixmap(pil_img)
+        self._scaled_cache = None
         self.update()
 
     def set_calibration(self, cfg: dict[str, float]):
@@ -82,7 +87,18 @@ class _CalibrationCanvas(QWidget):
         target = QRectF(ox, oy, dw, dh)
 
         if self._pixmap is not None:
-            painter.drawPixmap(target, self._pixmap, QRectF(0, 0, iw, ih))
+            tw, th = max(1, round(dw)), max(1, round(dh))
+            cache = self._scaled_cache
+            if cache is None or cache[0] != tw or cache[1] != th or cache[2] != id(self._pixmap):
+                scaled = self._pixmap.scaled(
+                    tw, th,
+                    Qt.AspectRatioMode.IgnoreAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                self._scaled_cache = (tw, th, id(self._pixmap), scaled)
+            else:
+                scaled = cache[3]
+            painter.drawPixmap(round(ox), round(oy), scaled)
             painter.fillRect(target, QColor(8, 10, 15, 58))
         else:
             painter.fillRect(target, QColor(20, 24, 34))
@@ -140,6 +156,12 @@ class QtCalibrationDialog(QDialog):
         self.cfg = load_calibration(client_mode=self.client_mode)
         self._image: Image.Image | None = None
         self._sliders: dict[str, tuple[QSlider, QLabel, float, str]] = {}
+        self._worker_queue: queue.SimpleQueue = queue.SimpleQueue()
+        self._worker_busy = False
+        self._closed = False
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(45)
+        self._poll_timer.timeout.connect(self._drain_worker_events)
 
         self.setObjectName("CalibrationDialog")
         mode_tag = "金铲铲官方 PC 端" if self.client_mode == "jcc" else "云顶之弈 PC 端"
@@ -176,19 +198,19 @@ class QtCalibrationDialog(QDialog):
         hl.addWidget(title)
         hl.addStretch(1)
 
-        cap_btn = QPushButton("截取当前游戏画面")
-        cap_btn.setProperty("variant", "gold")
-        cap_btn.clicked.connect(self._capture_live_game)
-        hl.addWidget(cap_btn)
+        self._cap_btn = QPushButton("截取当前游戏画面")
+        self._cap_btn.setProperty("variant", "gold")
+        self._cap_btn.clicked.connect(self._capture_live_game)
+        hl.addWidget(self._cap_btn)
 
         open_btn = QPushButton("加载本地截图")
         open_btn.clicked.connect(self._load_local_image)
         hl.addWidget(open_btn)
 
-        test_btn = QPushButton("运行识别自检")
-        test_btn.setProperty("variant", "gold")
-        test_btn.clicked.connect(self.run_self_check)
-        hl.addWidget(test_btn)
+        self._test_btn = QPushButton("运行识别自检")
+        self._test_btn.setProperty("variant", "gold")
+        self._test_btn.clicked.connect(self.run_self_check)
+        hl.addWidget(self._test_btn)
 
         reset_btn = QPushButton("恢复默认")
         reset_btn.setProperty("variant", "ghost")
@@ -328,38 +350,80 @@ class QtCalibrationDialog(QDialog):
             self.status_hint.setText(f"读取图片失败：{err}")
             self.status_hint.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px;")
 
+    def closeEvent(self, event):
+        self._closed = True
+        self._poll_timer.stop()
+        super().closeEvent(event)
+
+    def _set_busy(self, busy: bool, *, cap_text: str = "截取当前游戏画面", test_text: str = "运行识别自检"):
+        self._worker_busy = busy
+        self._cap_btn.setEnabled(not busy)
+        self._test_btn.setEnabled(not busy)
+        self._cap_btn.setText(cap_text)
+        self._test_btn.setText(test_text)
+
+    def _drain_worker_events(self):
+        if self._closed:
+            self._poll_timer.stop()
+            return
+        while True:
+            try:
+                kind, payload = self._worker_queue.get_nowait()
+            except queue.Empty:
+                break
+            if kind == "capture_ok":
+                self.set_preview_image(payload)
+                self.status_hint.setText("已抓取当前游戏画面，正在后台运行识别自检…")
+                self.status_hint.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; font-weight: 700;")
+                self._set_busy(False)
+                self.run_self_check()
+            elif kind == "capture_err":
+                self._set_busy(False)
+                self.status_hint.setText(f"抓取失败：{payload}（请确保游戏窗口未最小化，或使用「加载本地截图」）")
+                self.status_hint.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px;")
+            elif kind == "check_ok":
+                self._set_busy(False)
+                self.result_label.setText(payload)
+                self.result_label.setStyleSheet(f"color: {FG_HEX}; font-size: 11.5px;")
+                self.status_hint.setText("✓ 识别自检完成。")
+                self.status_hint.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; font-weight: 700;")
+            elif kind == "check_err":
+                self._set_busy(False)
+                self.result_label.setText(f"自检出错：{payload}")
+                self.result_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px;")
+        if not self._worker_busy and self._worker_queue.empty():
+            self._poll_timer.stop()
+
     def _capture_live_game(self):
-        if not self.app_ref:
+        if not self.app_ref or self._worker_busy:
             return
         self.app_ref.refresh_windows()
         idx = self.app_ref.window_picker.currentIndex()
         win_obj = self.app_ref.windows[idx] if 0 <= idx < len(self.app_ref.windows) else None
         if not win_obj:
-            self.status_hint.setText("未检测到《云顶之弈》游戏窗口，请先打开游戏或点击「加载本地截图」。")
+            game_name = "《金铲铲之战》" if self.client_mode == "jcc" else "《云顶之弈》"
+            self.status_hint.setText(f"未检测到{game_name}游戏窗口，请先打开游戏或点击「加载本地截图」。")
             self.status_hint.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px;")
             return
-        self.hide()
-        if self.app_ref.isVisible():
-            self.app_ref.showMinimized()
-        capture.activate(win_obj)
-        QTimer.singleShot(380, lambda target=win_obj: self._finish_capture(target))
+        # Capture asynchronously via PrintWindow without hiding this modal dialog or
+        # minimizing its parent window (which causes a Windows Qt6 modal UI freeze).
+        self._set_busy(True, cap_text="正在抓取…")
+        self.status_hint.setText("正在后台抓取游戏画面，请稍候…")
+        self.status_hint.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px;")
+        self._poll_timer.start()
 
-    def _finish_capture(self, win_obj):
-        try:
-            img = capture.capture(win_obj, foreground_only=True)
-            self.set_preview_image(img)
-            self.status_hint.setText("已抓取当前游戏画面，正在运行识别自检…")
-            self.status_hint.setStyleSheet(f"color: {SUCCESS_HEX}; font-size: 11px; font-weight: 700;")
-        except Exception as err:
-            self.status_hint.setText(f"抓取失败：{err}（可使用「加载本地截图」）")
-            self.status_hint.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px;")
-        self.show()
-        self.raise_()
-        self.activateWindow()
-        if self._image is not None:
-            self.run_self_check()
+        def _worker(target=win_obj):
+            try:
+                img = capture.capture(target, foreground_only=False)
+                self._worker_queue.put(("capture_ok", img))
+            except Exception as err:
+                self._worker_queue.put(("capture_err", str(err)))
+
+        threading.Thread(target=_worker, name="calib.capture", daemon=True).start()
 
     def run_self_check(self):
+        if self._worker_busy:
+            return
         if self._image is None:
             self.result_label.setText("请先「截取当前游戏画面」或「加载本地截图」。")
             return
@@ -367,25 +431,33 @@ class QtCalibrationDialog(QDialog):
         if not catalog:
             self.result_label.setText("赛季资料尚未加载，无法运行识别自检。")
             return
-        try:
-            scanner = self.app_ref._get_board_scanner(catalog)
-            scan = scanner.scan(self._image, calibration=self.cfg)
-            shop_names = [catalog.name(u) if u else "—" for u in (scan.get("shop_units") or [])]
-            trait_names = [f"{t['name']}({t['count']})" for t in (scan.get("traits") or [])[:6]]
-            augs = [catalog.name(a) for a in (scan.get("augment_choices") or []) if a]
-            layout_tag = "标准排位 / 匹配布局"
-            lines = [
-                f"• 画面模式：{layout_tag}   |   耗时：{scan.get('elapsed_ms', 0):.0f} ms",
-                f"• 阶段：{scan.get('stage') or '未读到'}   |   等级：{scan.get('level') if scan.get('level') is not None else '未读到'}   |   金币：{scan.get('gold') if scan.get('gold') is not None else '未读到'}",
-                f"• 左侧羁绊：{'、'.join(trait_names) if trait_names else '未检测到激活羁绊'}",
-                f"• 底部商店：{' / '.join(shop_names)}",
-                f"• 海克斯三选一：{' / '.join(augs) if augs else '当前画面非海克斯选择界面'}",
-            ]
-            self.result_label.setText("\n".join(lines))
-            self.result_label.setStyleSheet(f"color: {FG_HEX}; font-size: 11.5px;")
-        except Exception as err:
-            self.result_label.setText(f"自检出错：{err}")
-            self.result_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11px;")
+        img_copy = self._image.copy()
+        cfg_copy = dict(self.cfg)
+        self._set_busy(True, test_text="自检中…")
+        self.result_label.setText("正在后台运行 OCR 与坐标自检（首次加载模型约需 1~2 秒）…")
+        self.result_label.setStyleSheet(f"color: {GOLD_BRIGHT_HEX}; font-size: 11px;")
+        self._poll_timer.start()
+
+        def _worker():
+            try:
+                scanner = self.app_ref._get_board_scanner(catalog)
+                scan = scanner.scan(img_copy, calibration=cfg_copy)
+                shop_names = [catalog.name(u) if u else "—" for u in (scan.get("shop_units") or [])]
+                trait_names = [f"{t['name']}({t['count']})" for t in (scan.get("traits") or [])[:6]]
+                augs = [catalog.name(a) for a in (scan.get("augment_choices") or []) if a]
+                layout_tag = "金铲铲官方 PC 端" if self.client_mode == "jcc" else "标准排位 / 匹配布局"
+                lines = [
+                    f"• 画面模式：{layout_tag}   |   耗时：{scan.get('elapsed_ms', 0):.0f} ms",
+                    f"• 阶段：{scan.get('stage') or '未读到'}   |   等级：{scan.get('level') if scan.get('level') is not None else '未读到'}   |   金币：{scan.get('gold') if scan.get('gold') is not None else '未读到'}",
+                    f"• 左侧羁绊：{'、'.join(trait_names) if trait_names else '未检测到激活羁绊'}",
+                    f"• 底部商店：{' / '.join(shop_names)}",
+                    f"• 海克斯三选一：{' / '.join(augs) if augs else '当前画面非海克斯选择界面'}",
+                ]
+                self._worker_queue.put(("check_ok", "\n".join(lines)))
+            except Exception as err:
+                self._worker_queue.put(("check_err", str(err)))
+
+        threading.Thread(target=_worker, name="calib.check", daemon=True).start()
 
     def _reset_defaults(self):
         self.cfg = reset_calibration(client_mode=self.client_mode)

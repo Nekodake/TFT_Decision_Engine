@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial_%7C_MITNC--1.0-d9b36c?style=flat-square" alt="License: Non-Commercial | MITNC-1.0" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.1.4-5cc8ff?style=flat-square" alt="Version: v2.1.4" />
+  <img src="https://img.shields.io/badge/Version-v2.1.5-5cc8ff?style=flat-square" alt="Version: v2.1.5" />
   <img src="https://img.shields.io/badge/Platform-云顶之弈_PC_%7C_金铲铲之战_PC-48c78e?style=flat-square" alt="Platforms" />
 </p>
 
@@ -20,8 +20,12 @@
 
 ---
 
-## v2.1.4 & v2.1.3 最新亮点
+## v2.1.5 & v2.1.4 最新亮点
 
+- **v2.1.5 流畅度与瘦身升级（校准抓图零卡死 + 包体直减 59 MB + 更新器中文日志与解压重试）**：
+  - **校准窗口抓图与自检全面异步化**：彻底修复点击「截取当前游戏画面」隐藏模态窗口引发的卡死/假死，改用后台 `PrintWindow` 无干扰抓图 + 后台自检线程 + 2K/4K 缩放底图缓存，拖动微调滑块丝滑零卡顿；
+  - **便携包瘦身直减 ~59 MB**：打包配置精准剔除未使用的 `opencv_videoio_ffmpeg`（39.3 MB）与 `opengl32sw.dll`（19.7 MB），下载解压更快（老版本升至 v2.1.5 会自动拉取一次瘦身全包，之后继续走 9 MB 增量秒更）；
+  - **更新器加固与完整中文更新说明**：跳过重复二次全包校验并增加偶发解压 CRC/I/O 自动重试，发版与更新器弹窗统一展示完整中文亮点。
 - **v2.1.4 体验升级（自建阵容史密奇悬浮窗 + 史密奇旧牌隔离 + 复盘海克斯修复 PR #9）**：
   - **自建阵容适配史密奇解锁悬浮窗**：包含史密奇或在编辑器勾选「启用史密奇解锁悬浮窗」的自建阵容，锁定后自动展示交互式史密奇 9 羁绊解锁建议条，不覆盖自建 6/8 级过渡；`TDE1:` 分享码同步保留 `smeech_helper` 与 8 级过渡（`mid_units`）；
   - **史密奇计算器盘面读取防污染**：「读取当前盘面」严格只采信实时输出统计/快照/显式场上盘面，彻底隔离历史已售旧牌并优化未开面板时的提示；

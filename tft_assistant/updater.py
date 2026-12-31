@@ -15,6 +15,7 @@ import time
 import urllib.request
 import uuid
 import zipfile
+import zlib
 
 from . import APP_VERSION, GITHUB_REPO, LATEST_RELEASE_API, RELEASES_URL, is_newer_version
 
@@ -348,7 +349,10 @@ def fetch_latest_release_info(
                     chosen["pan_url"] = man_info["pan_url"]
                 if not chosen.get("baidu_url") and man_info.get("baidu_url"):
                     chosen["baidu_url"] = man_info["baidu_url"]
-                if not chosen.get("notes") and man_info.get("notes"):
+                if (
+                    not chosen.get("notes")
+                    or chosen["notes"].lstrip().startswith("## What's Changed")
+                ) and man_info.get("notes"):
                     chosen["notes"] = man_info["notes"]
                 for extra_u in man_info.get("download_urls") or []:
                     if extra_u not in chosen["download_urls"]:
@@ -692,12 +696,13 @@ def _download_parallel_chunks(
                 pass
 
 
-def _check_zip_common(zip_path: Path) -> set[str]:
+def _check_zip_common(zip_path: Path, *, verify_crc: bool = True) -> set[str]:
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
-            bad = zf.testzip()
-            if bad is not None:
-                raise UpdateError(f"压缩包校验损坏：{bad}")
+            if verify_crc:
+                bad = zf.testzip()
+                if bad is not None:
+                    raise UpdateError(f"压缩包校验损坏：{bad}")
             names = zf.namelist()
     except zipfile.BadZipFile as exc:
         raise UpdateError("下载的文件不是有效的 ZIP 压缩包") from exc
@@ -719,9 +724,9 @@ def _check_zip_common(zip_path: Path) -> set[str]:
     return norm_names
 
 
-def validate_portable_zip(zip_path: Path) -> str:
+def validate_portable_zip(zip_path: Path, *, verify_crc: bool = True) -> str:
     """Validate full portable zip integrity, reject path traversal, and verify TDE.exe + _internal layout."""
-    norm_names = _check_zip_common(zip_path)
+    norm_names = _check_zip_common(zip_path, verify_crc=verify_crc)
     if "TDE/TDE.exe" in norm_names and any(n.startswith("TDE/_internal/") for n in norm_names):
         return "TDE"
     if "TDE.exe" in norm_names and any(n.startswith("_internal/") for n in norm_names):
@@ -729,9 +734,9 @@ def validate_portable_zip(zip_path: Path) -> str:
     raise UpdateError("更新包结构不完整（缺少 TDE.exe 或 _internal 运行库）")
 
 
-def validate_patch_zip(zip_path: Path) -> str:
+def validate_patch_zip(zip_path: Path, *, verify_crc: bool = True) -> str:
     """Validate incremental patch zip integrity, reject path traversal, and verify TDE.exe is present."""
-    norm_names = _check_zip_common(zip_path)
+    norm_names = _check_zip_common(zip_path, verify_crc=verify_crc)
     if "TDE/TDE.exe" in norm_names:
         return "TDE"
     if "TDE.exe" in norm_names:
@@ -995,6 +1000,8 @@ def stage_and_build_updater_script(
     staging_root: Path | None = None,
     launch_exe: bool = True,
     patch_mode: bool = False,
+    already_verified: bool = False,
+    max_extract_attempts: int = 2,
 ) -> dict:
     """Safely extract full or incremental patch zip to staging and generate an AV-friendly native UTF-8 .cmd updater."""
     install_dir = Path(install_dir).resolve()
@@ -1002,14 +1009,36 @@ def stage_and_build_updater_script(
         raise UpdateError(f"目标安装目录不存在：{install_dir}")
     _check_dir_writable(install_dir)
 
-    root_prefix = validate_patch_zip(zip_path) if patch_mode else validate_portable_zip(zip_path)
+    verify_crc = not already_verified
+    root_prefix = (
+        validate_patch_zip(zip_path, verify_crc=verify_crc)
+        if patch_mode
+        else validate_portable_zip(zip_path, verify_crc=verify_crc)
+    )
     base_tmp = Path(staging_root) if staging_root is not None else (Path(tempfile.gettempdir()) / "tde_update")
     run_id = uuid.uuid4().hex[:10]
     staging_dir = base_tmp / f"staging_{run_id}"
-    staging_dir.mkdir(parents=True, exist_ok=True)
 
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        zf.extractall(staging_dir)
+    attempts = max(1, int(max_extract_attempts or 1))
+    last_exc: Exception | None = None
+    for attempt in range(attempts):
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                zf.extractall(staging_dir)
+            last_exc = None
+            break
+        except (zipfile.BadZipFile, zlib.error, OSError) as exc:
+            last_exc = exc
+            if attempt + 1 < attempts:
+                time.sleep(0.25)
+    if last_exc is not None:
+        shutil.rmtree(staging_dir, ignore_errors=True)
+        raise UpdateError(
+            f"解压更新包失败（{last_exc}）。可能是杀软拦截临时目录或本机磁盘/内存偶发波动，请重试一次或改用网盘手动覆盖。"
+        ) from last_exc
 
     payload_dir = (staging_dir / root_prefix) if root_prefix else staging_dir
     if not (payload_dir / "TDE.exe").is_file():

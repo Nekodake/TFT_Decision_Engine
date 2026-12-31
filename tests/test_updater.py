@@ -851,5 +851,91 @@ class UpdaterTests(unittest.TestCase):
                 srv.server_close()
 
 
+    def test_manifest_chinese_notes_override_github_autogen_and_extract_retries(self):
+        gh_payload = {
+            "tag_name": "v2.1.4",
+            "name": "TDE v2.1.4",
+            "body": "## What's Changed\n* fix: pr #9\n\n<!-- tde-runtime-hash: d076bc03fb6bc740 -->",
+            "html_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.4",
+            "assets": [
+                {
+                    "name": "TDE_Win64_Portable.zip",
+                    "size": 157312084,
+                    "digest": "sha256:" + ("a" * 64),
+                    "browser_download_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.4/TDE_Win64_Portable.zip",
+                },
+                {
+                    "name": "release_manifest.json",
+                    "size": 1200,
+                    "browser_download_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.4/release_manifest.json",
+                },
+            ],
+        }
+        man_payload = {
+            "version": "2.1.4",
+            "tag": "v2.1.4",
+            "notes": "1. 自建阵容适配史密奇解锁悬浮窗\n2. 修复海克斯去重",
+            "size": 157312084,
+            "sha256": "a" * 64,
+            "pan_url": "https://pan.quark.cn/s/tde",
+            "download_urls": ["https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.4/TDE_Win64_Portable.zip"],
+        }
+
+        def fake_get(url, timeout=4.0):
+            if "api.github.com" in url:
+                return gh_payload
+            if "release_manifest.json" in url:
+                return man_payload
+            return None
+
+        with patch("tft_assistant.updater._http_get_json", side_effect=fake_get):
+            info = fetch_latest_release_info(current_version="2.0.0")
+        self.assertIsNotNone(info)
+        self.assertIn("自建阵容适配史密奇解锁悬浮窗", info["notes"])
+        self.assertNotIn("What's Changed", info["notes"])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            install_dir = root / "install"
+            install_dir.mkdir()
+            good_zip = root / "pkg.zip"
+            _make_portable_zip(good_zip)
+
+            real_extractall = zipfile.ZipFile.extractall
+            calls = {"extract": 0, "testzip": 0}
+
+            def flaky_extractall(zf_self, path=None, members=None, pwd=None):
+                calls["extract"] += 1
+                if calls["extract"] == 1:
+                    raise zipfile.BadZipFile("Bad CRC-32 for file 'TDE/_internal/PySide6/QtGui.pyd'")
+                return real_extractall(zf_self, path=path, members=members, pwd=pwd)
+
+            def spy_testzip(zf_self):
+                calls["testzip"] += 1
+                return None
+
+            with patch.object(zipfile.ZipFile, "extractall", flaky_extractall), patch.object(
+                zipfile.ZipFile, "testzip", spy_testzip
+            ):
+                staged = stage_and_build_updater_script(
+                    good_zip, install_dir, staging_root=root / "staging", already_verified=True,
+                )
+            self.assertEqual(calls["testzip"], 0)
+            self.assertEqual(calls["extract"], 2)
+            self.assertTrue(Path(staged["script_path"]).is_file())
+
+            with patch.object(
+                zipfile.ZipFile,
+                "extractall",
+                side_effect=zipfile.BadZipFile("Bad CRC-32 for file 'TDE/_internal/PySide6/QtGui.pyd'"),
+            ):
+                with self.assertRaises(UpdateError) as ctx:
+                    stage_and_build_updater_script(
+                        good_zip, install_dir, staging_root=root / "staging2", already_verified=True,
+                    )
+            self.assertIn("解压更新包失败", str(ctx.exception))
+            self.assertIn("杀软", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

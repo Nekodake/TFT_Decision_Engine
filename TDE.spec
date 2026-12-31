@@ -115,6 +115,19 @@ a = Analysis(
     noarchive=False,
 )
 
+# Prune large unused runtime DLLs forcefully collected by cv2 / PySide6 hooks:
+# - opencv_videoio_ffmpeg*.dll (~39 MB): TDE only captures screenshots and runs 2D template/OCR matching.
+# - opengl32sw.dll (~20 MB): Mesa software OpenGL fallback unused by pure 2D QtWidgets UI.
+_PRUNED_BINARY_PREFIXES = (
+    "opencv_videoio_ffmpeg",
+    "opengl32sw.dll",
+)
+a.binaries = [
+    entry
+    for entry in a.binaries
+    if not Path(entry[0]).name.lower().startswith(_PRUNED_BINARY_PREFIXES)
+]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
