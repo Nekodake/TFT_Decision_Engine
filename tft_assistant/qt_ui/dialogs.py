@@ -1744,12 +1744,16 @@ class QtCompPoolDialog(QDialog):
             self._last_metric_goal = mode
         self._render_rows()
 
+    def _current_supports_goal_sort(self) -> bool:
+        lib = self.libraries.get(self.current_source)
+        return bool(lib and getattr(lib, "supports_goal_sort", self.current_source == "metatft"))
+
     def _rebuild_sort_bar(self):
         _clear_layout(self.sort_row)
         lbl = QLabel("排序方式：")
         lbl.setStyleSheet(f"color: {GOLD_HEX}; font-size: 11px; font-weight: 700;")
         self.sort_row.addWidget(lbl)
-        if self.current_source == "metatft":
+        if self._current_supports_goal_sort():
             choices = {
                 "win": "吃鸡优先",
                 "top4": "前四优先",
@@ -1800,15 +1804,16 @@ class QtCompPoolDialog(QDialog):
         return 7
 
     def _sorted_entries(self, lib, query: str, bucket: set[str]):
-        if self.current_source == "metatft" and self.sort_mode in ("win", "top4", "placement"):
+        supports_goal = bool(getattr(lib, "supports_goal_sort", self.current_source == "metatft"))
+        if supports_goal and self.sort_mode in ("win", "top4", "placement"):
             return lib.entries(self.sort_mode, query, True, limit=None)
         if self.sort_mode == "pace":
-            base_goal = "placement" if self.current_source == "metatft" else "win"
+            base_goal = "placement" if supports_goal else "win"
             rows = list(lib.entries(base_goal, query, True, limit=None))
             rows.sort(key=lambda e: self._pace_sort_rank(e.get("pace_badge") or ""))
             return rows
         if self.sort_mode == "selected":
-            base_goal = self._last_metric_goal if self.current_source == "metatft" else "win"
+            base_goal = self._last_metric_goal if supports_goal else "win"
             rows = list(lib.entries(base_goal, query, True, limit=None))
             rows.sort(key=lambda e: 0 if str(e["id"]) in bucket else 1)
             return rows

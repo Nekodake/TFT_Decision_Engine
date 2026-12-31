@@ -600,7 +600,8 @@ class QtQuickLookupPanel(QWidget):
         self._search_timer.stop()
         academy = self.source() == "academy"
         custom = self.source() == "custom"
-        self.goal_switch.set_all_enabled(bool(self.library and self.library.has_metatft and not academy and not custom))
+        supports_goal = bool(self.library and getattr(self.library, "supports_goal_sort", False))
+        self.goal_switch.set_all_enabled(supports_goal)
         owned_augs = list(self.get_owned_augments() or []) if self.get_owned_augments else None
         excluded = list(self.get_excluded_comps() or []) if self.get_excluded_comps else None
         allowed = list(self.get_allowed_comps(self.source()) or []) if (self.get_allowed_comps and not custom) else None
@@ -614,7 +615,7 @@ class QtQuickLookupPanel(QWidget):
 
         query = self.search_entry.text()
         show_all = self.all_toggle.isChecked()
-        goal_title = "我的自建阵容" if custom else ("专家榜前15" if academy else f"{GOALS.get(self.goal(), '吃鸡率')}前15")
+        goal_title = "我的自建阵容" if custom else (f"{GOALS.get(self.goal(), '吃鸡率')}前15" if supports_goal else "专家榜前15")
         self.top15_label.setText(goal_title)
         self.top15_label.setStyleSheet(
             f"QPushButton {{ background: transparent; border: none; padding: 1px 4px; "
@@ -663,7 +664,11 @@ class QtQuickLookupPanel(QWidget):
         if self.library:
             scope = self.library.scope
             is_jcc = bool(self.catalog and self.catalog.pack.get("client_mode") == "jcc")
-            mode = "个人自建站位与笔记" if custom else ("按专家评级" if academy else "平滑排序 · 显示原始统计")
+            mode = (
+                "个人自建站位与笔记"
+                if custom
+                else (("按数据排序 · 攻略榜" if supports_goal else "按专家评级") if academy else "平滑排序 · 显示原始统计")
+            )
             if use_board_rank:
                 mode = "当前盘面适配优先 · " + mode
             elif self.owned_components:

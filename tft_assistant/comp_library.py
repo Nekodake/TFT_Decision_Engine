@@ -4,7 +4,7 @@ from datetime import datetime
 import math
 import re
 
-from .composition import data_scope, strength_table
+from .composition import academy_has_metrics, data_scope, strength_table
 from .custom_comps import CUSTOM_PROVIDER, load_custom_comps
 from .data import normalized
 from .academy import reference, translate_academy_name
@@ -259,6 +259,10 @@ class CompLibrary:
         self.has_metatft = bool(self.rankings["win"]) if self.source == "metatft" else any(
             row["qualified"] and any(unit in catalog.entities["champions"] for unit in row["comp"].get("units", []))
             for row in strength_table(catalog, "win", "metatft"))
+        self.supports_goal_sort = (
+            bool(self.has_metatft) if self.source == "metatft"
+            else (academy_has_metrics(comps) if self.source == "academy" else False)
+        )
         self.has_custom = bool(load_custom_comps(season=catalog.season))
         self.available_sources = tuple(key for key, available in (("metatft", self.has_metatft),
                                                                  ("academy", self.has_academy)) if available)

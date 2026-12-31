@@ -1554,6 +1554,51 @@ class TestJccMode(unittest.TestCase):
         pl_none = build_overlay_payload({"stage": "3-2"}, jcc_cat, source="metatft", target_comp=without_code["id"])
         self.assertIsNone(pl_none["detail"]["team_code"])
 
+    def test_jcc_datatft_academy_supports_goal_sorting_and_enables_ui_switch(self):
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from tft_assistant.comp_library import CompLibrary
+        from tft_assistant.data import DataStore
+        from tft_assistant.jcc_data import apply_jcc_snapshot, load_local_jcc_snapshot
+        from tft_assistant.qt_ui.quick_lookup import QtQuickLookupPanel
+
+        base = DataStore().load()
+        snap = load_local_jcc_snapshot(base.season)
+        jcc_cat = apply_jcc_snapshot(base, snap)
+
+        # JCC DataTFT guides carry avg/top4/win metrics -> supports_goal_sort must be True
+        lib_jcc_ac = CompLibrary(jcc_cat, source="academy")
+        self.assertTrue(lib_jcc_ac.supports_goal_sort)
+        win_entries = lib_jcc_ac.entries("win", "", True, limit=None)
+        top4_entries = lib_jcc_ac.entries("top4", "", True, limit=None)
+        avg_entries = lib_jcc_ac.entries("placement", "", True, limit=None)
+        self.assertGreaterEqual(len(win_entries), 10)
+        # Verify win/top4 ordering actually respects the underlying metrics (not static tier order)
+        self.assertGreaterEqual(win_entries[0]["stats"]["win"], win_entries[1]["stats"]["win"])
+        self.assertGreaterEqual(top4_entries[0]["stats"]["top4"], top4_entries[1]["stats"]["top4"])
+        self.assertNotEqual([e["id"] for e in win_entries[:8]], [e["id"] for e in top4_entries[:8]])
+        self.assertTrue(avg_entries)
+
+        # TFT Academy without metrics stays tier-only (supports_goal_sort is False)
+        lib_tft_ac = CompLibrary(base, source="academy")
+        self.assertFalse(lib_tft_ac.supports_goal_sort)
+
+        app = QApplication.instance() or QApplication([])
+        panel = QtQuickLookupPanel(jcc_cat, request_update=lambda: None)
+        panel.change_source("academy")
+        self.assertTrue(all(btn.isEnabled() for btn in panel.goal_switch._buttons.values()))
+        panel.set_goal("win", render=True)
+        win_ids = [e["id"] for e in panel.visible_entries[:5]]
+        panel.set_goal("top4", render=True)
+        top4_ids = [e["id"] for e in panel.visible_entries[:5]]
+        self.assertNotEqual(win_ids, top4_ids)
+
+        panel.replace_catalog(base)
+        panel.change_source("academy")
+        self.assertFalse(any(btn.isEnabled() for btn in panel.goal_switch._buttons.values()))
+        panel.close()
+
 
 if __name__ == "__main__":
     unittest.main()

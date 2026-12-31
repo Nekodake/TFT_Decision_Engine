@@ -36,17 +36,67 @@ def _use_academy(catalog, source):
     return source == "academy" or (source == "auto" and bool(reference(catalog)))
 
 
+def _valid_metric_triplet(comp):
+    values = [comp.get(key) for key in ("avg", "top4", "win")]
+    if any(type(v) not in (int, float) or not math.isfinite(v) for v in values):
+        return None
+    avg, top4, win = values
+    if not (1 <= avg <= 8 and 0 <= win <= top4 <= 1):
+        return None
+    return float(avg), float(top4), float(win)
+
+
+def academy_has_metrics(comps):
+    return sum(1 for comp in (comps or ()) if _valid_metric_triplet(comp) is not None) >= 2
+
+
 def strength_table(catalog, goal="placement", source="auto"):
     """Relative data ranking, not a community tier or conditional win probability."""
     if _use_academy(catalog, source):
-        return [{"comp": comp,
-                 "count": comp.get("count"),
-                 "avg": comp.get("avg"),
-                 "top4": comp.get("top4"),
-                 "win": comp.get("win"),
-                 "strength": TIER_SCORE.get(comp.get("tier"), 0.2),
-                 "qualified": comp.get("tier") in ("S", "A", "B", "X"),
-                 "in_pool": comp.get("tier") in ("S", "A", "B")} for comp in reference(catalog).get("comps", [])]
+        comps = reference(catalog).get("comps", [])
+        is_jcc = catalog.pack.get("client_mode") == "jcc"
+        use_metrics = academy_has_metrics(comps)
+        rows = []
+        metric_rows = []
+        for comp in comps:
+            triplet = _valid_metric_triplet(comp) if use_metrics else None
+            row = {
+                "comp": comp,
+                "count": comp.get("count"),
+                "avg": triplet[0] if triplet else comp.get("avg"),
+                "top4": triplet[1] if triplet else comp.get("top4"),
+                "win": triplet[2] if triplet else comp.get("win"),
+                "strength": TIER_SCORE.get(comp.get("tier"), 0.2),
+                "qualified": True if (is_jcc and triplet is not None) else (comp.get("tier") in ("S", "A", "B", "X")),
+                "in_pool": comp.get("tier") in ("S", "A", "B"),
+                "_has_metrics": triplet is not None,
+            }
+            rows.append(row)
+            if triplet is not None:
+                metric_rows.append(row)
+        if use_metrics and len(metric_rows) >= 2:
+            denom = max(1, len(metric_rows) - 1)
+            for row in metric_rows:
+                r_avg = 1 - sum(other["avg"] < row["avg"] for other in metric_rows) / denom
+                r_top4 = 1 - sum(other["top4"] > row["top4"] for other in metric_rows) / denom
+                r_win = 1 - sum(other["win"] > row["win"] for other in metric_rows) / denom
+                if goal == "win":
+                    row["strength"] = r_win
+                elif goal == "top4":
+                    row["strength"] = r_top4
+                else:
+                    row["strength"] = 0.60 * r_avg + 0.25 * r_top4 + 0.15 * r_win
+            for row in rows:
+                if not row["_has_metrics"]:
+                    row["strength"] = TIER_SCORE.get(row["comp"].get("tier"), 0.2) * 0.1
+            ranked = sorted([r for r in rows if r["qualified"]], key=lambda r: (-r["strength"], str(r["comp"]["id"])))
+            pool_cap = max(12, math.ceil(len(ranked) * 0.75)) if is_jcc else max(3, math.ceil(len(ranked) * 0.5))
+            pool_ids = {r["comp"]["id"] for r in ranked[:pool_cap]}
+            for row in rows:
+                row["in_pool"] = row["comp"]["id"] in pool_ids or row["comp"].get("tier") in ("S", "A", "B")
+        for row in rows:
+            row.pop("_has_metrics", None)
+        return rows
     rows = []
     for comp in catalog.pack.get("comps", []):
         metrics = comp_metrics(comp)
