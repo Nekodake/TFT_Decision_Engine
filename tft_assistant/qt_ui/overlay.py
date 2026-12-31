@@ -629,11 +629,25 @@ class QtDetailPopup(QWidget):
         title.setStyleSheet(f"color: {GOLD_BRIGHT_HEX};")
         top.addWidget(title, 1)
         if detail.get("team_code"):
-            copy_btn = _mini_btn("复制码", lambda: None, tooltip="复制游戏内小队规划器阵容码 (Ctrl+V 导入)")
+            tc = str(detail["team_code"])
+            copy_tip = (
+                "复制金铲铲原生阵容码（游戏内「阵容 → 新建阵容 → 导入代码」粘贴导入）"
+                if tc.startswith("【阵容码】")
+                else "复制游戏内小队规划器阵容码 (Ctrl+V 导入)"
+            )
+            copy_btn = _mini_btn("复制码", lambda: None, tooltip=copy_tip)
             copy_btn.clicked.connect(
                 lambda _=False, c=detail["team_code"], n=detail["name"], b=copy_btn: self._copy_code_clicked(c, n, b)
             )
             top.addWidget(copy_btn)
+        elif detail.get("is_jcc"):
+            no_code_btn = _mini_btn(
+                "暂无铲铲码",
+                lambda: None,
+                tooltip="上游数据源暂未提供该阵容的金铲铲云端阵容码，可切「DataTFT 攻略榜」查看或照下方站位配装抄阵",
+            )
+            no_code_btn.setEnabled(False)
+            top.addWidget(no_code_btn)
         if self.on_lock_comp and detail.get("comp_id"):
             locked = bool(detail.get("is_target"))
             top.addWidget(_mini_btn(

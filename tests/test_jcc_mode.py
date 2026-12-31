@@ -110,7 +110,9 @@ class TestJccMode(unittest.TestCase):
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as td:
             tmp_prefs = Path(td) / "overlay.json"
-            with mock.patch.object(overlay_model, "OVERLAY_PREFS_PATH", tmp_prefs):
+            with mock.patch.object(overlay_model, "OVERLAY_PREFS_PATH", tmp_prefs), \
+                 mock.patch.object(QtApp, "comp_update_tick", lambda self: None), \
+                 mock.patch.object(QtApp, "_start_release_check", lambda self: None):
                 win = QtApp(start_hotkeys=False)
                 try:
                     win.set_game_client("jcc")
@@ -1553,6 +1555,22 @@ class TestJccMode(unittest.TestCase):
 
         pl_none = build_overlay_payload({"stage": "3-2"}, jcc_cat, source="metatft", target_comp=without_code["id"])
         self.assertIsNone(pl_none["detail"]["team_code"])
+        self.assertTrue(pl_none["detail"].get("is_jcc"))
+
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QPushButton
+        from tft_assistant.qt_ui.quick_lookup import QtQuickLookupPanel
+
+        _ = QApplication.instance() or QApplication([])
+        panel = QtQuickLookupPanel(jcc_cat, request_update=lambda: None)
+        panel.change_source("metatft")
+        panel._render_detail(panel.library.details(without_code["id"]), None)
+        btns = [b for b in panel.detail_inner.findChildren(QPushButton) if b.text() == "暂无铲铲码"]
+        self.assertEqual(len(btns), 1)
+        self.assertFalse(btns[0].isEnabled())
+        self.assertIn("金铲铲", btns[0].toolTip())
+        panel.close()
 
     def test_jcc_datatft_academy_supports_goal_sorting_and_enables_ui_switch(self):
         import os

@@ -954,6 +954,14 @@ class QtQuickLookupPanel(QWidget):
             )
             copy_btn.clicked.connect(lambda _=False, c=team_code, n=details["name"], b=copy_btn: self._copy_team_code(c, n, b))
             actions.addWidget(copy_btn)
+        elif is_jcc_cat:
+            no_code_btn = _styled_btn("暂无铲铲码", None, variant="ghost")
+            no_code_btn.setEnabled(False)
+            no_code_btn.setToolTip(
+                "当前上游数据源暂未提供该阵容的金铲铲官方云端阵容码（金铲铲阵容码由游戏服务器生成，无法离线合成）；"
+                "可切至「DataTFT 攻略榜」查看含码阵容，或对照下方站位与配装抄阵。"
+            )
+            actions.addWidget(no_code_btn)
         if self.on_exclude_comp:
             excl_set = set(self.get_excluded_comps() or ()) if self.get_excluded_comps else set()
             is_excl = str(details["id"]) in excl_set

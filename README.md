@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial_%7C_MITNC--1.0-d9b36c?style=flat-square" alt="License: Non-Commercial | MITNC-1.0" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.1.5-5cc8ff?style=flat-square" alt="Version: v2.1.5" />
+  <img src="https://img.shields.io/badge/Version-v2.1.6-5cc8ff?style=flat-square" alt="Version: v2.1.6" />
   <img src="https://img.shields.io/badge/Platform-云顶之弈_PC_%7C_金铲铲之战_PC-48c78e?style=flat-square" alt="Platforms" />
 </p>
 
@@ -20,8 +20,11 @@
 
 ---
 
-## v2.1.5 & v2.1.4 最新亮点
+## v2.1.6 & v2.1.5 最新亮点
 
+- **v2.1.6 金铲铲榜单体验优化（DataTFT 多维排序解锁 + 无码透明提示）**：
+  - **解锁金铲铲 DataTFT 攻略榜排序**：自带完整吃鸡率/前四率/均名数据的 DataTFT 攻略榜现已支持主界面与推荐池弹窗的「吃鸡优先 / 前四优先 / 均衡排序」一键重排（云顶 TFT Academy 保持专家评级不变）；
+  - **无原生阵容码透明提示**：上游暂未提供云端阵容码的金铲铲阵容在主界面与悬浮窗清晰显示置灰「暂无铲铲码」及操作引导，不再静默隐藏按钮。
 - **v2.1.5 流畅度与瘦身升级（校准抓图零卡死 + 包体直减 59 MB + 更新器中文日志与解压重试）**：
   - **校准窗口抓图与自检全面异步化**：彻底修复点击「截取当前游戏画面」隐藏模态窗口引发的卡死/假死，改用后台 `PrintWindow` 无干扰抓图 + 后台自检线程 + 2K/4K 缩放底图缓存，拖动微调滑块丝滑零卡顿；
   - **便携包瘦身直减 ~59 MB**：打包配置精准剔除未使用的 `opencv_videoio_ffmpeg`（39.3 MB）与 `opengl32sw.dll`（19.7 MB），下载解压更快（老版本升至 v2.1.5 会自动拉取一次瘦身全包，之后继续走 9 MB 增量秒更）；

@@ -4435,6 +4435,7 @@ def _build_comp_detail(comp_id, details, entry, cand, scan, catalog, source, is_
         "early_shop_ids": early_shop_ids,
         "default_board_tab": default_board_tab,
         "team_code": team_code,
+        "is_jcc": is_jcc_cat,
     }
     return detail, role_gear, units, three_star_ids, sub_bottom, gear_hints, pacing
 
