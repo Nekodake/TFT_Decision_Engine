@@ -1,28 +1,28 @@
 {
-  "version": "2.1.5",
-  "tag": "v2.1.5",
-  "name": "云铲决策助手 TDE v2.1.5",
+  "version": "2.1.6",
+  "tag": "v2.1.6",
+  "name": "云铲决策助手 TDE v2.1.6",
   "published_at": "2026-12-31",
-  "size": 132588866,
-  "sha256": "d3787672ac0ed52dce1dcc8c39a2090121d37d4ef96ce63bfc4156bcee65b915",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.5",
+  "size": 132840315,
+  "sha256": "91cbf59330311ada079e0ab0e5687369a07987f32c0039fdc3f38b599655f4d8",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.1.6",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.5/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.6/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "59214ddbba755b39",
-    "size": 9656882,
-    "sha256": "09679b72add4c28096386d39997e36f66ca165e4f9d5f67e7deece8d5ebf1553",
+    "size": 9659715,
+    "sha256": "d6ac7e82063bd722bf238f69550c037f624b57b4282ceceea0d5c0126261983a",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.5/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.5/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.5/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.5/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.5/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.6/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.6/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.6/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.1.6/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.1.6/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 【彻底修复画面校准点击「截取当前游戏画面」卡死/假死】移除模态校准窗口内隐藏自身与最小化主窗口的危险调用，改为后台守护线程通过 PrintWindow 无干扰抓取当前游戏画面；「运行识别自检」同步迁移至后台线程执行，界面全程零冻结；校准预览画布新增按尺寸缩放底图缓存，2K/4K 分辨率拖动微调滑块丝滑不卡顿，并修正金铲铲模式下未检测到窗口的提示文案。\n2. 【便携包体积瘦身直减 ~59 MB】PyInstaller 打包配置精准剔除主程序未使用的 opencv_videoio_ffmpeg（39.3 MB）与软件 OpenGL 回退库 opengl32sw.dll（19.7 MB），解压体积显著减小、下载更快且通过真机 OCR/UI 冒烟验证（因底层精简，老版本升至 v2.1.5 将自动拉取一次瘦身完整包，后续版本继续享受 9 MB 增量秒更）。\n3. 【增强自动更新解压容错与完整中文更新说明】下载校验通过后跳过重复的二次全包 testzip，并对解压阶段增加偶发 CRC/I/O 波动自动清理重试（失败时给出清晰中文排障指引）；优化发版流水线与更新器日志优先级，当 GitHub Release 仅为自动生成的 What's Changed 时自动展示完整中文更新亮点。"
+  "notes": "1. 【修复金铲铲「DataTFT 攻略榜」无法点击排序按钮】针对自带完整吃鸡率、前四率与平均名次统计的 DataTFT 攻略榜，在主界面快捷查询与「自定义推荐池」弹窗中全面启用「吃鸡优先 / 前四优先 / 均衡排序」实时重排（云顶 TFT Academy 专家评级榜保持原样不变）。\n2. 【无原生阵容码的金铲铲阵容新增「暂无铲铲码」透明提示】上游数据源暂未提供腾讯官方云端阵容码的金铲铲阵容，在主界面与局内悬浮窗均明确显示置灰「暂无铲铲码」按钮及悬停引导说明，避免被误认为按钮消失或识别异常。"
 }
