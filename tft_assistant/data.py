@@ -327,6 +327,21 @@ class Catalog:
                         if len(stem) >= 2:
                             self._augment_stems.setdefault(stem, set()).add(identifier)
             self._aliases[kind] = index
+        if str(self.pack.get("client_mode") or "").lower() == "jcc" and "augments" in self._aliases:
+            from .jcc_data import _JCC_AUGMENT_ALIASES
+            aug_index = self._aliases["augments"]
+            for jcc_alias, tft_name in _JCC_AUGMENT_ALIASES.items():
+                target_id = self.resolve(tft_name, "augments")
+                if not target_id:
+                    continue
+                # In Golden Spatula (JCC) mode, official JCC CN renames (e.g. '爆点' -> DA_TheDrop)
+                # take precedence over conflicting zh_MY translations (e.g. '爆点' -> DA_Sett19_HeroAugment).
+                norm_alias = normalized(jcc_alias.translate(_roman_trans))
+                if norm_alias:
+                    aug_index[norm_alias] = {target_id}
+                stem_alias = re.sub(r"(?:iii|ii|i|\+\+|\+|！|!)$", "", norm_alias)
+                if len(stem_alias) >= 2:
+                    self._augment_stems.setdefault(stem_alias, set()).add(target_id)
 
     @staticmethod
     def _augment_tier1_base(text: str) -> str | None:

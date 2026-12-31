@@ -382,6 +382,23 @@ def _compact_aug_exact(text: str) -> str:
     return s.casefold()
 
 
+_OCR_ROMAN_SUFFIX_RE = re.compile(
+    r"(?:(?<=[\u4e00-\u9fff\s！!+])|(?<=[A-Za-z])\s+)([I1l|]{1,3})(\+{0,2})$"
+)
+
+
+def _normalize_ocr_roman_suffix(text: str) -> str:
+    """Normalize trailing OCR-confused Roman tier numerals (e.g. '爆点1' -> '爆点I', '爆点11' -> '爆点II')."""
+    s = str(text or "")
+    m = _OCR_ROMAN_SUFFIX_RE.search(s)
+    if not m:
+        return s
+    numeral, plus = m.group(1), m.group(2)
+    if not any(ch in numeral for ch in "1l|"):
+        return s
+    return s[:m.start(1)] + ("I" * len(numeral)) + plus
+
+
 def _normalize_mars_text(text: str) -> str:
     """Normalize stylized/Mars-text augment titles (e.g. '丶掷骰犭王人灬' -> '掷骰狂人')."""
     s = re.sub(r"[丶灬丨丿亅]", "", text or "")
@@ -412,12 +429,15 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
         return None, 0
 
     # Build candidate variants preserving tier suffixes (II/III/+/！) before stripping punctuation.
-    # Also strip stray single leading digit artifacts from bright speaker icons (e.g. '1星界赐福III', '7坚守防线').
+    # Also strip stray single leading digit artifacts from bright speaker icons (e.g. '1星界赐福III', '7坚守防线')
+    # and normalize trailing OCR-confused Roman numerals ('爆点1' -> '爆点I', '秘法帮派11+' -> '秘法帮派II+').
     exact_candidates = []
-    for base in (raw, re.sub(r"^[0-9](?=[\u4e00-\u9fff])", "", raw), _normalize_mars_text(raw)):
-        s = re.sub(r"^[\s·•●○.,:;|?？\[\]()（）「」【】\-—_丶灬]+|[\s·•●○.,:;|?？\[\]()（）「」【】\-—_丶灬]+$", "", base)
-        if s and s not in exact_candidates:
-            exact_candidates.append(s)
+    seed_bases = (raw, re.sub(r"^[0-9](?=[\u4e00-\u9fff])", "", raw), _normalize_mars_text(raw))
+    for base in seed_bases:
+        for variant in (base, _normalize_ocr_roman_suffix(base)):
+            s = re.sub(r"^[\s·•●○.,:;|?？\[\]()（）「」【】\-—_丶灬]+|[\s·•●○.,:;|?？\[\]()（）「」【】\-—_丶灬]+$", "", variant)
+            if s and s not in exact_candidates:
+                exact_candidates.append(s)
     if not exact_candidates:
         return None, 0
     # 0a. Dynamic pure-gold cashout augment cards (e.g. "获得21金币", "獲得28金幣")
@@ -428,16 +448,22 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
             if 5 <= amt <= 200:
                 return f"SYNTH_GOLD_{amt}", 3
 
-    # 0b. Explicit OCR alias table for stylized/Mars-text titles (e.g. '丶掷骰犭王人灬' OCR'd as '掷骰王人')
+    # 0b. Explicit OCR alias table for stylized/Mars-text & Golden Spatula CN titles.
+    # Note: Riot zh_MY translates DA_Sett19_HeroAugment ('爆梗重拳') as bare '爆点', whereas JCC CN uses '爆点'/'爆点I'/'爆点II'
+    # for DA_TheDrop/DA_TheDropGold. Preserve zh_MY semantics when running TFT in zh_MY mode.
+    from .i18n import get_language, tw_entity_aliases
+    is_jcc_catalog = str((getattr(catalog, "pack", None) or {}).get("client_mode") or "").lower() == "jcc"
+    prefer_zh_my_bare = (not is_jcc_catalog) and get_language() == "zh_MY"
     for cand_txt in exact_candidates:
         compact_cand = re.sub(r"\s+", "", cand_txt)
+        if prefer_zh_my_bare and compact_cand == "爆点":
+            continue
         alias_id = _AUG_OCR_ALIASES.get(compact_cand)
         if alias_id and alias_id in aug_entities:
             return alias_id, 3
 
     # 1. Exact title match preserving '！'/'+'/'II'/'III' (distinguishes 成吨的属性！ vs 成吨的属性, 星界赐福 III vs 星界赐福)
-    # Checks both official zh_CN primary names and bundled Riot zh_TW names.
-    from .i18n import tw_entity_aliases
+    # Checks both official zh_CN primary names and bundled Riot zh_TW/zh_MY names.
     tw_aug_map = tw_entity_aliases("augments")
     for cand_txt in exact_candidates:
         compact_cand = _compact_aug_exact(cand_txt)
@@ -490,7 +516,7 @@ def _resolve_augment_ocr_detailed(text, score, catalog):
             ratio = 0.0
             for raw_cand in cand_names:
                 cand = normalized(raw_cand)
-                if not cand or abs(len(cand) - len(norm)) > 2:
+                if len(cand) < 3 or abs(len(cand) - len(norm)) > 2:
                     continue
                 r = SequenceMatcher(None, norm, cand).ratio()
                 if r > ratio:

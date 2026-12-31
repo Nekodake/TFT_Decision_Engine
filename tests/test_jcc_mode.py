@@ -709,6 +709,58 @@ class TestJccMode(unittest.TestCase):
         p11 = pacing_advice("5-7", 11, 13, "速9", "Fast 9", hp=95)
         self.assertIn("11级满人口决战", p11)
 
+    def test_jcc_baodian_ocr_roman_digit_confusion_never_matches_sett_hero_augment(self):
+        from tft_assistant.board_scanner import _resolve_augment_ocr_detailed
+        from tft_assistant.i18n import get_language, set_language
+
+        jcc_cat = apply_jcc_snapshot(self.base_catalog, self.snap)
+
+        # Live JCC regression: RapidOCR reads '爆点 I' as '爆点1' (0.901 conf), which previously
+        # skipped _AUG_OCR_ALIASES and fuzzy-matched zh_MY's '爆点' -> DA_Sett19_HeroAugment ('爆梗重拳').
+        for raw_drop, expected_id in (
+            ("爆点", "DA_TheDrop"),
+            ("爆点1", "DA_TheDrop"),
+            ("爆点 1", "DA_TheDrop"),
+            ("爆点l", "DA_TheDrop"),
+            ("爆点I", "DA_TheDrop"),
+            ("爆点 I", "DA_TheDrop"),
+            ("爆点11", "DA_TheDropGold"),
+            ("爆点 11", "DA_TheDropGold"),
+            ("爆点I1", "DA_TheDropGold"),
+            ("爆点II", "DA_TheDropGold"),
+            ("爆点 II", "DA_TheDropGold"),
+            ("拥抱1", "DA_GroupHugI"),
+            ("星界赐福111", "DA_CelestialBlessingIII"),
+            ("秘法帮派11+", "DA_BandOfThievesIIPlus"),
+            ("嘀个痛快！1", "DA_RollingForDays"),
+        ):
+            aid, qual = _resolve_augment_ocr_detailed(raw_drop, 0.901, jcc_cat)
+            self.assertEqual(aid, expected_id, f"OCR reading {raw_drop!r} resolved to {aid!r} instead of {expected_id!r}")
+            self.assertGreaterEqual(qual, 2)
+
+        # Direct catalog.resolve in JCC mode must also resolve '爆点' / '爆点 I' / '爆点 II' to Drop, never Sett hero augment.
+        self.assertEqual(jcc_cat.resolve("爆点", "augments"), "DA_TheDrop")
+        self.assertEqual(jcc_cat.resolve("爆点 I", "augments"), "DA_TheDrop")
+        self.assertEqual(jcc_cat.resolve("爆点 II", "augments"), "DA_TheDropGold")
+        self.assertEqual(jcc_cat.resolve("爆梗重拳", "augments"), "DA_Sett19_HeroAugment")
+
+        # 2-char short aliases must NOT be fuzzy-matched by 3-char noisy strings (e.g. '爆点X' -> '爆点').
+        aid_noise, _ = _resolve_augment_ocr_detailed("爆点X", 0.95, jcc_cat)
+        self.assertIsNone(aid_noise)
+
+        # In TFT zh_MY mode (non-JCC), bare '爆点' must still resolve to DA_Sett19_HeroAugment (official Riot zh_MY name).
+        orig_lang = get_language()
+        try:
+            set_language("zh_MY", persist=False)
+            aid_my, qual_my = _resolve_augment_ocr_detailed("爆点", 0.95, self.base_catalog)
+            self.assertEqual(aid_my, "DA_Sett19_HeroAugment")
+            self.assertEqual(qual_my, 3)
+            # While in JCC mode, '爆点' stays DA_TheDrop even if UI language is zh_MY.
+            aid_jcc_my, _ = _resolve_augment_ocr_detailed("爆点", 0.95, jcc_cat)
+            self.assertEqual(aid_jcc_my, "DA_TheDrop")
+        finally:
+            set_language(orig_lang, persist=False)
+
         # 6) Shop-flicker quarantine stops repeated single-frame OCR glitches from oscillating star inference
         from collections import Counter
         from tft_assistant.qt_ui.app import QtApp
