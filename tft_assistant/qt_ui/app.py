@@ -293,6 +293,7 @@ class QtApp(QMainWindow):
         self.detected_layout = "pvp"
         self.last_board_scan = None
         self.last_board_scan_time = 0.0
+        self._sticky_smeech_plan = None
         self.last_board_direction_top = None
         self.last_direction_result = None
         self.last_direction_sig = None
@@ -1294,9 +1295,9 @@ class QtApp(QMainWindow):
             apply_overlay_capture_visibility(self.shop_highlight, self.recording_mode)
         self._persist_overlay_flags()
         if self.recording_mode:
-            self.set_status("已开启「录屏演示模式」：OBS / 录屏软件与截图工具现在可直接捕获悬浮窗、详情弹窗与商店高亮框。")
+            self.set_status("已开启「录屏演示 / NVIDIA 即时重放兼容模式」：已关闭防截屏保护（解决 NVIDIA 提示受保护程序自动关回放），建议悬浮窗停靠右上角。")
         else:
-            self.set_status("已关闭「录屏演示模式」：悬浮窗已恢复防截屏隐藏（WDA_EXCLUDEFROMCAPTURE）。")
+            self.set_status("已关闭「录屏演示 / NVIDIA 兼容模式」：悬浮窗已恢复防截屏隐藏（若导致 NVIDIA 即时重放关闭，请开启此项或关闭 NVIDIA 桌面捕获）。")
         debug.record("overlay.recording_mode_changed", enabled=self.recording_mode)
 
     def set_overlay_compat_mode(self, enabled):
@@ -2497,7 +2498,7 @@ class QtApp(QMainWindow):
 
         def run():
             try:
-                img, _ = capture.capture_window(win_obj)
+                img = capture.capture(win_obj, foreground_only=True)
                 if img is None:
                     self.aug_reroll_results.put((None, generation, reroll_ts, "no_frame"))
                     return
@@ -2560,7 +2561,7 @@ class QtApp(QMainWindow):
 
         def run():
             try:
-                img, _ = capture.capture_window(win_obj)
+                img = capture.capture(win_obj, foreground_only=True)
                 if img is None:
                     self.armory_scan_results.put((None, generation, "no_frame"))
                     return
@@ -2820,6 +2821,7 @@ class QtApp(QMainWindow):
     def clear_board_scan(self):
         self.last_board_scan = None
         self.last_board_scan_time = 0.0
+        self._sticky_smeech_plan = None
         self.last_board_direction_top = None
         self.last_direction_result = None
         self.last_direction_sig = None
@@ -3676,8 +3678,12 @@ class QtApp(QMainWindow):
                    tuple(sorted(self.manual_owned_items.items())),
                    tuple(sorted(self.manual_ignored_items)))
         dir_override = self.last_direction_result if (self.last_direction_result and self.last_direction_sig == cur_sig) else None
-        return build_overlay_payload(
-            self._with_manual_overrides(self.last_board_scan or {}),
+        eff_payload_scan = self._with_manual_overrides(self.last_board_scan or {})
+        if self._sticky_smeech_plan is not None:
+            eff_payload_scan = dict(eff_payload_scan)
+            eff_payload_scan["_sticky_smeech_plan"] = self._sticky_smeech_plan
+        payload = build_overlay_payload(
+            eff_payload_scan,
             catalog,
             source=src,
             goal=goal,
@@ -3700,6 +3706,13 @@ class QtApp(QMainWindow):
             smeech_manual_unlocked=self.smeech_manual_unlocked,
             sona_track_override=self.sona_track_override,
         )
+        sl_now = (payload or {}).get("smeech_live") if isinstance(payload, dict) else None
+        if isinstance(sl_now, dict):
+            if sl_now.get("unlocked"):
+                self._sticky_smeech_plan = None
+            elif sl_now.get("sticky_plan"):
+                self._sticky_smeech_plan = sl_now["sticky_plan"]
+        return payload
 
     def update_overlay(self):
         if not self.overlay or self.closed:

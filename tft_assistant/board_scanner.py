@@ -656,6 +656,19 @@ def _resolve_shop_champion(text, catalog):
                     break
         if len(matches) == 1:
             return next(iter(matches))
+    # Trailing single-char OCR bleed on 3+ CJK champion names (e.g. '金克丝二' -> '金克丝').
+    if len(compact_cjk) >= 4 and all("\u4e00" <= ch <= "\u9fff" for ch in compact_cjk):
+        prefix_hit = catalog.resolve(compact_cjk[:-1], "champions")
+        if prefix_hit:
+            return prefix_hit
+    # Nunu & Willump (5-char name '努努和威朗普') often gets stylized font OCR noise around '和...朗'.
+    if (
+        len(stripped) >= 5
+        and "和" in stripped
+        and any(ch in stripped for ch in ("朗", "威", "努", "普"))
+        and "DA_Nunu19" in champs
+    ):
+        return "DA_Nunu19"
     return None
 
 
@@ -909,51 +922,74 @@ def _find_player_hp_crops(image, client_mode="tft"):
     return out
 
 
-def _trait_offset(image, g, trait_dx, client_mode):
+def _jcc_trait_rail_contrast(image, g, x0_h, x1_h, trait_dx):
     w, h = image.width, ui_scale(*image.size)
+    tx0 = max(0, min(w - 1, round(x0_h * h + trait_dx * w)))
+    tx1 = max(tx0 + 4, min(w, round(x1_h * h + trait_dx * w)))
+    strip = np.asarray(image.crop((tx0, 0, tx1, round(h))))
+    if strip.ndim != 3 or not strip.size:
+        return -1e9, 0.0, 0.0
+    dark_row = (strip.mean(axis=2) < 82).mean(axis=1)
+    step_px = g["trait_step_y"] * h
+    half_band = max(2, round(0.015 * h))
+    gap_band = max(2, round(0.005 * h))
+    best_score, best_dy = -1e9, 0.0
+    zero_score = 0.0
+    for dy_step in range(-2, 16):  # -0.004 .. +0.030 in 0.002 steps
+        cand_dy = dy_step * 0.002
+        s_val = 0.0
+        for ri in range(6):
+            cy = round((g["trait_y0"] + g["trait_step_y"] * ri + cand_dy + 0.001) * h)
+            gy = round(cy + step_px * 0.5)
+            if 0 <= cy - half_band and cy + half_band < h:
+                s_val += float(dark_row[cy - half_band:cy + half_band + 1].mean())
+            if 0 <= gy - gap_band and gy + gap_band < h:
+                s_val -= float(dark_row[gy - gap_band:gy + gap_band + 1].mean())
+        if dy_step == 0:
+            zero_score = s_val
+        if s_val > best_score:
+            best_score = s_val
+            best_dy = cand_dy
+    return best_score, best_dy, zero_score
+
+
+def _trait_x_shift_h(image, g, trait_dx, client_mode):
+    """Detect JCC's left-shift (~-0.070h) of the trait rail when the left item bench is empty."""
+    if client_mode != "jcc":
+        return 0.0
+    s_std, _, _ = _jcc_trait_rail_contrast(image, g, 0.172, 0.225, trait_dx)
+    s_col, _, _ = _jcc_trait_rail_contrast(image, g, 0.088, 0.145, trait_dx)
+    if s_col > 1.20 and s_std < 0.80 and s_col > s_std + 0.70:
+        return -0.070
+    return 0.0
+
+
+def _trait_offset(image, g, trait_dx, client_mode, *, x_shift_h=0.0):
     trait_dy = 0.0
     if client_mode == "jcc":
         # Golden Spatula's trait rail shifts vertically (~+0.010*h) when scrolled to page 2 (11+ traits, '^' arrow).
         # Snap trait_dy in <0.2ms by maximizing dark semi-transparent trait-plate coverage at row centers vs gaps.
-        tx0 = max(0, min(w - 1, round((g["trait_x0_h"] + 0.004) * h + trait_dx * w)))
-        tx1 = max(tx0 + 4, min(w, round((g["trait_x0_h"] + 0.068) * h + trait_dx * w)))
-        strip = np.asarray(image.crop((tx0, 0, tx1, round(h))))
-        if strip.ndim == 3 and strip.size:
-            dark_row = (strip.mean(axis=2) < 82).mean(axis=1)
-            step_px = g["trait_step_y"] * h
-            half_band = max(2, round(0.015 * h))
-            gap_band = max(2, round(0.005 * h))
-            best_score, best_dy = -1e9, 0.0
-            zero_score = 0.0
-            for dy_step in range(-2, 16):  # -0.004 .. +0.030 in 0.002 steps
-                cand_dy = dy_step * 0.002
-                s_val = 0.0
-                for ri in range(6):
-                    cy = round((g["trait_y0"] + g["trait_step_y"] * ri + cand_dy + 0.001) * h)
-                    gy = round(cy + step_px * 0.5)
-                    if 0 <= cy - half_band and cy + half_band < h:
-                        s_val += float(dark_row[cy - half_band:cy + half_band + 1].mean())
-                    if 0 <= gy - gap_band and gy + gap_band < h:
-                        s_val -= float(dark_row[gy - gap_band:gy + gap_band + 1].mean())
-                if dy_step == 0:
-                    zero_score = s_val
-                if s_val > best_score:
-                    best_score = s_val
-                    best_dy = cand_dy
-            # Only shift off calibrated Page-1 y0 when Page-2 scroll produces a clear dark-plate jump
-            if best_score > 0.60 and (best_score - zero_score) >= 0.80:
-                trait_dy = best_dy
+        best_score, best_dy, zero_score = _jcc_trait_rail_contrast(
+            image,
+            g,
+            g["trait_x0_h"] + x_shift_h + 0.004,
+            g["trait_x0_h"] + x_shift_h + 0.068,
+            trait_dx,
+        )
+        # Only shift off calibrated Page-1 y0 when Page-2 scroll produces a clear dark-plate jump
+        if best_score > 0.60 and (best_score - zero_score) >= 0.80:
+            trait_dy = best_dy
     return trait_dy
 
 
-def _trait_crops(image, g, trait_dx, trait_dy):
+def _trait_crops(image, g, trait_dx, trait_dy, *, x_shift_h=0.0):
     w, h = image.width, ui_scale(*image.size)
     crops = {}
 
     def crop(x0, y0, x1, y1):
         dx = trait_dx * w
-        rect = (max(0, round(x0*h + dx)), max(0, round(y0*h)),
-                min(w, round(x1*h + dx)), min(round(h), round(y1*h)))
+        rect = (max(0, round((x0 + x_shift_h) * h + dx)), max(0, round(y0 * h)),
+                min(w, round((x1 + x_shift_h) * h + dx)), min(round(h), round(y1 * h)))
         return _bgr(image, rect)
 
     # Inactive labels start further left because they lack the active count badge.
@@ -1017,7 +1053,7 @@ def _augment_region(image, regions, field, dy=0.):
     return _bgr(image, rect)
 
 
-def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft", *, trait_dy=None):
+def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft", *, trait_dy=None, trait_x_shift_h=None):
     """Use relative HUD slots (optionally shifted by user calibration). All crops go through one BGR batch."""
     w, h = image.size
     g = get_geometry(client_mode)
@@ -1061,9 +1097,19 @@ def _text_crops(image, calibration=None, scan_augments=True, client_mode="tft", 
         enhanced = _enhance_shop_label(label)
         crops[f"shop_{i+1}"] = enhanced if enhanced.size else label
 
+    if trait_x_shift_h is None:
+        trait_x_shift_h = _trait_x_shift_h(image, g, trait_dx, client_mode)
     if trait_dy is None:
-        trait_dy = _trait_offset(image, g, trait_dx, client_mode)
-    crops.update(_trait_crops(image, g, trait_dx, trait_dy))
+        trait_dy = (
+            _trait_offset(image, g, trait_dx, client_mode, x_shift_h=trait_x_shift_h)
+            if trait_x_shift_h
+            else _trait_offset(image, g, trait_dx, client_mode)
+        )
+    crops.update(
+        _trait_crops(image, g, trait_dx, trait_dy, x_shift_h=trait_x_shift_h)
+        if trait_x_shift_h
+        else _trait_crops(image, g, trait_dx, trait_dy)
+    )
 
     # Include augment title slots only when needed (skipping ~9 OCR crops on non-augment rounds saves ~40% OCR time).
     if scan_augments:
@@ -1147,8 +1193,20 @@ class FastBoardScanner:
     def _read_text(self, image, calibration=None, scan_augments=True):
         cal = calibration if calibration is not None else load_calibration(client_mode=self.client_mode)
         geometry = get_geometry(self.client_mode)
-        trait_dy = _trait_offset(image, geometry, cal["trait_dx"], self.client_mode)
-        crops = _text_crops(image, cal, scan_augments, self.client_mode, trait_dy=trait_dy)
+        trait_x_shift_h = _trait_x_shift_h(image, geometry, cal["trait_dx"], self.client_mode)
+        trait_dy = (
+            _trait_offset(image, geometry, cal["trait_dx"], self.client_mode, x_shift_h=trait_x_shift_h)
+            if trait_x_shift_h
+            else _trait_offset(image, geometry, cal["trait_dx"], self.client_mode)
+        )
+        crops = _text_crops(
+            image,
+            cal,
+            scan_augments,
+            self.client_mode,
+            trait_dy=trait_dy,
+            trait_x_shift_h=trait_x_shift_h,
+        )
         batch = self._recognize(list(crops.values()))
         values = {"stage": None, "level": None, "gold": None, "hp": None}
         stage_alt_val = None
@@ -1216,7 +1274,11 @@ class FastBoardScanner:
                 for field, (text, _) in rail.items() if field.startswith("trait_")
             )
             if breakpoints >= 3:
-                default = _trait_crops(image, geometry, cal["trait_dx"], 0.0)
+                default = (
+                    _trait_crops(image, geometry, cal["trait_dx"], 0.0, x_shift_h=trait_x_shift_h)
+                    if trait_x_shift_h
+                    else _trait_crops(image, geometry, cal["trait_dx"], 0.0)
+                )
                 retry = self._recognize(list(default.values()))
                 alternate = _parse_trait_rows(dict(zip(default, zip(retry.txts, retry.scores))), self.catalog)
                 if len(alternate) > len(traits):

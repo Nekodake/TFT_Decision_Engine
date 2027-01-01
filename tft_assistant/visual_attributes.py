@@ -522,25 +522,28 @@ def has_enemy_healthbars(image) -> bool:
     width, height = image.size
     if width < 400 or height < 250:
         return False
-    x0, y0 = round(width * .13), round(height * .14)
+    x0, y0 = round(width * .13), round(height * .10)
     board = np.asarray(image.crop((x0, y0, round(width * .885), round(height * .78))).convert("RGB"))
-    mask = cv2.inRange(board, (155, 0, 0), (255, 95, 95))
+    mask = cv2.inRange(board, (145, 0, 0), (255, 115, 115))
     pts = cv2.findNonZero(mask)
     if pts is None:
         return False
     cols, rows = pts.reshape(-1, 2).T
     r, g, b = board[rows, cols].T.astype(np.int16)
-    mask[rows, cols] = ((r > g * 1.8) & (r > b * 1.8)).astype(np.uint8) * 255
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, max(12, round(height * .015))), np.uint8))
+    mask[rows, cols] = ((r > g * 1.65) & (r > b * 1.65) & (r - g >= 50) & (r - b >= 50)).astype(np.uint8) * 255
+    # Bridge dark vertical 100-HP tick dividers before opening so multi-segment JCC enemy bars survive at 1440p.
+    tick_width = max(3, round(height * .0035) | 1)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, tick_width), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((1, max(8, round(height * .012))), np.uint8))
     _, _, comps, _ = cv2.connectedComponentsWithStats(mask)
     bh_max = max(4, round(height * .014))
     for x, y, bw, bh, _ in comps[1:]:
-        if height * .015 <= bw <= height * .12 and 2 <= bh <= bh_max and bw / max(1, bh) > 3.2:
+        if height * .014 <= bw <= height * .12 and 2 <= bh <= bh_max and bw / max(1, bh) > 3.0:
             top_row = board[max(0, y - 3):max(1, y), x:x + bw]
             bot_row = board[min(board.shape[0] - 1, y + bh):min(board.shape[0], y + bh + 3), x:x + bw]
             if (
-                (top_row.size and float((top_row.max(axis=2) < 70).mean()) >= 0.45)
-                or (bot_row.size and float((bot_row.max(axis=2) < 70).mean()) >= 0.45)
+                (top_row.size and float((top_row.max(axis=2) < 80).mean()) >= 0.45)
+                or (bot_row.size and float((bot_row.max(axis=2) < 80).mean()) >= 0.45)
             ):
                 return True
     return False

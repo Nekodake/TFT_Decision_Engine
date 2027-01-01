@@ -706,11 +706,11 @@ class QtSettingsDialog(QDialog):
 
         rec_row = QHBoxLayout()
         rec_row.setSpacing(10)
-        self.rec_mode_toggle = PillToggle("录屏演示模式（允许 OBS / 录屏与截图捕获悬浮窗）")
+        self.rec_mode_toggle = PillToggle("录屏演示 / NVIDIA 即时重放兼容模式（关闭防截屏保护）")
         self.rec_mode_toggle.setChecked(bool(getattr(app_ref, "recording_mode", False)))
         self.rec_mode_toggle.toggled.connect(lambda c: self._on_tab1_shop_toggle("recording_mode", c))
         rec_row.addWidget(self.rec_mode_toggle)
-        rec_hint = QLabel("录演示视频时开启；默认关闭以防遮挡识别")
+        rec_hint = QLabel("OBS 录屏或 NVIDIA 即时重放提示「受保护程序阻止录制」时开启（建议悬浮窗停靠右上角）")
         rec_hint.setStyleSheet(f"color: {MUTED_HEX}; font-size: 11px;")
         rec_row.addWidget(rec_hint, 1)
         ol.addLayout(rec_row)
@@ -995,7 +995,7 @@ class QtSettingsDialog(QDialog):
                 ("show_reforge_hint", "重铸器多余散件重铸建议", "检测到备战席有重铸器时，计算重铸命中率并注明副C用途"),
                 ("show_slam_hint", "万能抢血成装合成提示", "未锁阵时提示当前散件最百搭的通用抢血大件"),
                 ("show_pacing_hint", "锁阵节奏与升人口/D牌提示", "在锁阵专注卡片底部展示升人口节点与经济节奏建议"),
-                ("recording_mode", "录屏演示模式（允许录屏/截图捕获悬浮窗）", "开启后 OBS / 录屏软件 / 截图工具可录到悬浮窗、详情弹窗与商店高亮框"),
+                ("recording_mode", "录屏演示 / NVIDIA 即时重放兼容模式（关闭防截屏保护）", "关闭 Windows 防截屏标志（WDA_EXCLUDEFROMCAPTURE）：解决开启 NVIDIA 即时重放桌面录制时提示「受保护的应用程序正在阻止桌面录制」自动关回放，同时允许 OBS / 截图捕获悬浮窗（建议悬浮窗停靠右上角避免遮挡棋盘）"),
                 ("overlay_compat_mode", "悬浮窗防闪烁兼容模式（实底无透明分层）", "关闭每像素透明分层渲染并禁用扫描隐藏，专治部分老显卡驱动 / MPO / Win10 持续闪烁（请同时确保游戏为无边框模式）"),
             ],
         )

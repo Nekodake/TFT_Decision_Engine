@@ -876,3 +876,68 @@ class RosterTests(unittest.TestCase):
         self.assertEqual(dlg.smeech_board, ["DA_Leona19"])
         self.assertFalse(dlg.sync_live_hint.isHidden())
         self.assertIn("输出统计", dlg.sync_live_hint.text())
+
+    def test_smeech_3plus_suppress_and_2card_sticky_lock(self):
+        # Smeech >=3-card gap suppresses noisy 3-card solution list
+        fake_3 = {
+            "base": {"smeech_count": 5, "unique_active": []},
+            "min_add_count": 3,
+            "solutions": [
+                {"add_units": ["DA_Katarina19", "DA_Yuumi19", "DA_Swain19"], "drop_units": [], "add_count": 3, "swap_count": 0, "gold_cost": 8, "shop_hits": 2, "new_traits": ["大触", "护卫", "法师"]},
+            ],
+        }
+        scan3 = {"stage": "4-5", "level": 8, "recap_units": [{"id": "DA_DrMundo19"}, {"id": "DA_Leona19"}, {"id": "DA_Nunu19"}], "shop_units": ["DA_Katarina19", "DA_Yuumi19", None, None, None]}
+        with patch("tft_assistant.overlay_model.solve_smeech_unlock", return_value=fake_3):
+            p3 = build_overlay_payload(scan3, self.catalog, source="metatft", target_comp="jcc_161")
+        sl3 = p3.get("smeech_live") or {}
+        self.assertEqual(sl3.get("solutions"), [])
+        self.assertEqual(sl3.get("add_units"), [])
+
+        # Smeech 2-card gap locks sticky plan across shop rolls
+        fake_2 = {
+            "base": {"smeech_count": 7, "unique_active": []},
+            "min_add_count": 2,
+            "solutions": [
+                {"add_units": ["DA_Swain19", "DA_Viego19"], "drop_units": [], "add_count": 2, "swap_count": 0, "gold_cost": 6, "shop_hits": 2, "new_traits": ["法师", "编舞师"]},
+                {"add_units": ["DA_Katarina19", "DA_Yuumi19"], "drop_units": [], "add_count": 2, "swap_count": 0, "gold_cost": 5, "shop_hits": 0, "new_traits": ["大触", "安可"]},
+            ],
+        }
+        scan2_a = {"stage": "5-1", "level": 9, "recap_units": [{"id": "DA_DrMundo19"}, {"id": "DA_Leona19"}, {"id": "DA_Nunu19"}, {"id": "DA_Vi19"}, {"id": "DA_Galio19"}], "shop_units": ["DA_Swain19", "DA_Viego19", None, None, None]}
+        with patch("tft_assistant.overlay_model.solve_smeech_unlock", return_value=fake_2):
+            p2a = build_overlay_payload(scan2_a, self.catalog, source="metatft", target_comp="jcc_161")
+        sticky = (p2a.get("smeech_live") or {}).get("sticky_plan")
+        self.assertIsNotNone(sticky)
+        self.assertEqual(set(sticky["add_units"]), {"DA_Katarina19", "DA_Yuumi19"})
+        scan2_b = dict(scan2_a, shop_units=["DA_Swain19", "DA_Viego19", "DA_Swain19", None, None], _sticky_smeech_plan=sticky)
+        with patch("tft_assistant.overlay_model.solve_smeech_unlock", return_value=fake_2):
+            p2b = build_overlay_payload(scan2_b, self.catalog, source="metatft", target_comp="jcc_161")
+        self.assertEqual(set((p2b.get("smeech_live") or {}).get("add_units") or ()), {"DA_Katarina19", "DA_Yuumi19"})
+
+    def test_jcc_empty_bench_trait_shift_and_shop_ocr_edge_cases(self):
+        import numpy as np
+        from PIL import Image, ImageDraw
+        from tft_assistant.board_scanner import _read_shop_label, _resolve_shop_champion, _trait_x_shift_h
+        from tft_assistant.calibration import get_geometry
+
+        g = get_geometry("jcc")
+        h, w = 1000, 1880
+        im = Image.new("RGB", (w, h), (190, 180, 210))
+        dr = ImageDraw.Draw(im)
+        for ri in range(6):
+            cy = round((g["trait_y0"] + g["trait_step_y"] * ri + 0.001) * h)
+            dr.rectangle((round(0.065 * h), cy - 16, round(0.165 * h), cy + 16), fill=(24, 26, 36))
+        self.assertAlmostEqual(_trait_x_shift_h(im, g, 0.0, "jcc"), -0.070, places=3)
+
+        im_std = Image.new("RGB", (w, h), (190, 180, 210))
+        dr2 = ImageDraw.Draw(im_std)
+        for ri in range(6):
+            cy = round((g["trait_y0"] + g["trait_step_y"] * ri + 0.001) * h)
+            dr2.rectangle((round(0.138 * h), cy - 16, round(0.240 * h), cy + 16), fill=(24, 26, 36))
+        self.assertEqual(_trait_x_shift_h(im_std, g, 0.0, "jcc"), 0.0)
+
+        self.assertEqual(_resolve_shop_champion("金克丝二", self.catalog), "DA_Jinx19")
+        self.assertEqual(_resolve_shop_champion("聘德和i眼朗尊", self.catalog), "DA_Nunu19")
+        dark_lbl = np.full((24, 80, 3), 25, dtype=np.uint8)
+        dark_lbl[6:18, 10:25, :] = 220
+        self.assertEqual(_read_shop_label("烟", 0.90, dark_lbl, self.catalog, "jcc"), "DA_Jhin19")
+        self.assertIsNone(_read_shop_label("烟", 0.52, dark_lbl, self.catalog, "jcc"))

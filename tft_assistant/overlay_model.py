@@ -4886,6 +4886,62 @@ def build_sona_and_smeech_plan(
                     size = len(set(roster_ids) - {SMEECH_ID})
                     helper_summary = f"{details.get('name') or '阵容'} {size}人+{additions} 凑 9/9 解史密奇"
         min_add_count = (sol_res or {}).get("min_add_count")
+        suppress_3plus = bool(
+            min_add_count is not None
+            and int(min_add_count) >= 3
+            and not snapshot_locked
+            and not pruned_remaining_ids
+            and live_cnt < 9
+        )
+        sticky_out = None
+        if suppress_3plus:
+            # Suppress noisy >=3-card permutations that jitter on every shop roll; keep only
+            # stable fixed +2 trait guidance until the player is within 1-2 cards of 9/9.
+            raw_solutions = []
+        elif (
+            raw_solutions
+            and not pruned_remaining_ids
+            and min_add_count in (1, 2)
+            and live_cnt < 9
+        ):
+            sticky_in = scan.get("_sticky_smeech_plan") if isinstance(scan, dict) else None
+            sticky_add = (
+                tuple(sticky_in.get("add_units") or ())
+                if isinstance(sticky_in, dict) and sticky_in.get("min_add") == int(min_add_count)
+                else ()
+            )
+            min_sols = [
+                s for s in raw_solutions
+                if int(s.get("add_count") or len(s.get("add_units") or ())) == int(min_add_count)
+            ]
+            other_sols = [s for s in raw_solutions if s not in min_sols]
+            locked_sol = None
+            if sticky_add and min_sols:
+                locked_sol = next(
+                    (s for s in min_sols if tuple(sorted(s.get("add_units") or ())) == tuple(sorted(sticky_add))),
+                    None,
+                )
+            if locked_sol is None and min_sols:
+                # Pick a deterministic stable plan (least swaps -> cheapest gold -> deterministic id order)
+                # rather than jumping every shop roll when random shop_hits change.
+                min_sols_det = sorted(
+                    min_sols,
+                    key=lambda s: (
+                        int(s.get("swap_count") or len(s.get("drop_units") or ())),
+                        int(s.get("gold_cost") or 99),
+                        tuple(sorted(s.get("add_units") or ())),
+                    ),
+                )
+                locked_sol = min_sols_det[0]
+            if locked_sol is not None:
+                rem_min = [s for s in min_sols if s is not locked_sol]
+                # For 2-card gaps keep the UI calm (locked primary + at most 1 backup); for 1-card gaps keep alternatives.
+                raw_solutions = ([locked_sol] + rem_min[:1]) if int(min_add_count) == 2 else ([locked_sol] + rem_min + other_sols)
+                sticky_out = {
+                    "min_add": int(min_add_count),
+                    "add_units": list(locked_sol.get("add_units") or ()),
+                }
+
         best_sol = raw_solutions[0] if raw_solutions else None
         add_ids = list(pruned_remaining_ids) if pruned_remaining_ids else (list(best_sol.get("add_units") or []) if isinstance(best_sol, dict) else [])
         drop_ids = list(best_sol.get("drop_units") or []) if isinstance(best_sol, dict) else []
@@ -4937,7 +4993,9 @@ def build_sona_and_smeech_plan(
             summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · {drop_part}{' + '.join(add_names)}{cost_s} 即凑 9/9"
         elif helper_summary:
             summary = helper_summary
-        elif live_cnt in (7, 8):
+        elif suppress_3plus and not (is_95_smeech and template_95):
+            summary = f"史密奇 {live_cnt}/9 非单人{uniq_note} · 差≥3张，先按主阵容拿固定+2羁绊位，差1~2张时自动锁定方案"
+        elif live_cnt in (7, 8) and not (sticky_out and add_names):
             near_part = (f"（差1张亮：{'、'.join(near_list[:3])}）" if near_list else "")
             gain_hint = "🔓 +1/+2羁绊" if live_cnt == 8 else "🔓 +2羁绊"
             summary = f"史密奇 {live_cnt}/9 非单人{near_part} · 商店见「{gain_hint}」直接拿即可凑 9/9"
@@ -4952,7 +5010,8 @@ def build_sona_and_smeech_plan(
         elif add_names:
             drop_part = (f"下{'/'.join(drop_names)}，" if drop_names else "空位直补 ")
             cost_s = f"（{best_sol['gold_cost']}金）" if isinstance(best_sol, dict) and best_sol.get("gold_cost") else ""
-            summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · {drop_part}{' + '.join(add_names)}{cost_s} 即凑 9/9"
+            lock_tag = "锁定补牌：" if sticky_out else ""
+            summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · {lock_tag}{drop_part}{' + '.join(add_names)}{cost_s} 即凑 9/9"
         else:
             summary = f"{snap_prefix}{live_cnt}/9 非单人{uniq_note} · 商店见「🔓 +2羁绊」直接拿，或点快照精确算补牌"
         smeech_live = {
@@ -4966,6 +5025,7 @@ def build_sona_and_smeech_plan(
             "recognized_source": recognized_source,
             "recognized_units": recognized_unit_tiles,
             "min_add_count": min_add_count,
+            "sticky_plan": sticky_out,
             "solutions": formatted_solutions,
             "add_units": add_ids,
             "drop_units": drop_ids,
