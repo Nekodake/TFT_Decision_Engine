@@ -5,7 +5,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
-    QScrollArea, QTextEdit, QVBoxLayout, QWidget,
+    QScrollArea, QTextEdit, QToolTip, QVBoxLayout, QWidget,
 )
 from .localized import QComboBox, QDialog, QLabel, QLineEdit, QPushButton
 
@@ -211,13 +211,15 @@ class InteractiveHexBoardWidget(QWidget):
                 u = self.cells[idx]
                 nm = self.catalog.name(u["id"])
                 it_names = " / ".join(self.catalog.name(i) for i in u.get("items") or [])
-                tip = f"{nm}{' ★★★' if u.get('stars') == 3 else ''}"
+                tip = f"{nm}{' ★★★（优先追三）' if u.get('stars') == 3 else ' ★★（默认追二）'}"
                 if it_names:
                     tip += f"\n装备：{it_names}"
                 tip += "\n左键拖拽换位 · 右键移出"
                 self.setToolTip(tip)
+                QToolTip.showText(event.globalPosition().toPoint(), ui_text(tip), self)
             else:
                 self.setToolTip("点击空白格可移动当前选中棋子 · 右键已放棋子可移出")
+                QToolTip.hideText()
             self.update()
         super().mouseMoveEvent(event)
 
@@ -507,7 +509,8 @@ class QtCustomCompEditorDialog(QDialog):
 
         insp_ctrl = QHBoxLayout()
         insp_ctrl.setSpacing(8)
-        self.star_toggle = PillToggle("★★★ 优先追三")
+        self.star_toggle = PillToggle("★★★ 优先追三（未勾选默认追二）")
+        self.star_toggle.setToolTip("棋子默认按追二星处理；勾选后标为金框 ★★★ 核心追三，并在商店中优先高亮")
         self.star_toggle.toggled.connect(self._toggle_selected_star)
         insp_ctrl.addWidget(self.star_toggle)
         self.remove_unit_btn = QPushButton("移出棋盘")

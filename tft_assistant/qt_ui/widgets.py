@@ -734,12 +734,15 @@ class HexBoardWidget(QWidget):
 
     def mouseMoveEvent(self, event):
         pos = event.position()
+        cat = getattr(self.icon_cache, "catalog", None)
         for cx, cy, r, unit in self._hex_centers:
             if (pos.x() - cx) ** 2 + (pos.y() - cy) ** 2 <= (r * 0.92) ** 2:
                 if unit.get("is_special"):
                     label = unit.get("tooltip") or unit.get("name", "")
                 else:
-                    label = unit.get("name", "") + (" ★★★（优先追三）" if (unit.get("is_three_star") or unit.get("stars") == 3) else "")
+                    uid = unit.get("id") or ""
+                    name = unit.get("name") or (cat.name(uid) if (cat and uid) else uid)
+                    label = name + (" ★★★（优先追三）" if (unit.get("is_three_star") or unit.get("stars") == 3) else "")
                 QToolTip.showText(event.globalPosition().toPoint(), ui_text(label), self)
                 return
         QToolTip.hideText()

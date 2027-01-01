@@ -122,6 +122,31 @@ class DetailPopupGeometryTests(unittest.TestCase):
             self.assertEqual(popup.height(), portrait.height() - 24)
             self.assertGreater(popup._scroll.verticalScrollBar().maximum(), 0)
 
+    def test_custom_comp_final_board_cells_always_include_champion_name_for_tooltip(self):
+        from tft_assistant.comp_library import CUSTOM_PROVIDER
+        from tft_assistant.overlay_model import resolve_positioning
+
+        class _MockCatalog:
+            entities = {"champions": {"DA_Yasuo19": {"name": "亚索", "cost": 4}, "DA_Yone19": {"name": "永恩", "cost": 4}}}
+            def name(self, cid):
+                return self.entities["champions"].get(cid, {}).get("name", cid)
+
+        details = {
+            "id": "custom:test1",
+            "name": "自定义测试阵",
+            "provider": CUSTOM_PROVIDER,
+            "position_units": [
+                {"id": "DA_Yasuo19", "board_index": 3, "stars": 2, "items": []},
+                {"id": "DA_Yone19", "board_index": 24, "stars": 3, "items": []},
+            ],
+            "three_star_targets": [{"id": "DA_Yone19"}],
+        }
+        res = resolve_positioning(details, _MockCatalog())
+        self.assertIsNotNone(res)
+        self.assertIn("自建站位", res["source_label"])
+        names = {c["id"]: c.get("name") for c in res["cells"]}
+        self.assertEqual(names, {"DA_Yasuo19": "亚索", "DA_Yone19": "永恩"})
+
 
 if __name__ == "__main__":
     unittest.main()

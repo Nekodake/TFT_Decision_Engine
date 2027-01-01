@@ -2076,7 +2076,8 @@ def resolve_positioning(details, catalog):
                 continue
             is_three = bool(cell.get("stars") == 3 or (cid and cid in target_stars))
             cost = known_champs.get(cid, {}).get("cost") if cid else None
-            enriched.append({**cell, "is_three_star": is_three, "cost": cost})
+            name = cell.get("name") or catalog.name(cid)
+            enriched.append({**cell, "name": name, "is_three_star": is_three, "cost": cost})
         return enriched
 
     direct_pos = details.get("position_units")
@@ -2084,11 +2085,12 @@ def resolve_positioning(details, catalog):
         cells = enrich(direct_pos)
         if cells:
             prov = str(details.get("provider") or "")
-            pos_label = (
-                "金铲铲攻略站位 · 上方朝向敌方（金框 ★★★ 优先追三）"
-                if "攻略" in prov
-                else "金铲铲推荐站位 · 上方朝向敌方（金框 ★★★ 优先追三）"
-            )
+            if details.get("provider") == CUSTOM_PROVIDER:
+                pos_label = "自建站位 · 上方朝向敌方（金框 ★★★ 优先追三）"
+            elif "攻略" in prov:
+                pos_label = "金铲铲攻略站位 · 上方朝向敌方（金框 ★★★ 优先追三）"
+            else:
+                pos_label = "金铲铲推荐站位 · 上方朝向敌方（金框 ★★★ 优先追三）"
             return {
                 "cells": cells,
                 "source_label": pos_label,
