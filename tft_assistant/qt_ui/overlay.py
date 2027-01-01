@@ -1111,35 +1111,46 @@ class QtDetailPopup(QWidget):
                 self._last_rendered_comp_id = cur_comp_id
 
             sr = _screen_rect_for(overlay_window)
-            pw = self.width()
-            # Activate content layout synchronously so dynamic in-place refreshes never read a stale/clipped sizeHint.
-            self._content.setFixedWidth(pw - 26)
-            if self._content.layout():
-                self._content.layout().invalidate()
-                self._content.layout().activate()
-            self._content.adjustSize()
-            content_h = max(
-                self._content.sizeHint().height(),
-                self._content.minimumSizeHint().height(),
-                self._content.height(),
-            ) + 16
+            pw = self._popup_width()
+            if self.width() != pw:
+                self.setFixedWidth(pw)
+            content_w = max(120, pw - 26)
+            if self._content.minimumWidth() != content_w or self._content.maximumWidth() != content_w:
+                self._content.setFixedWidth(content_w)
+            layout = self._content.layout()
+            if needs_rebuild and layout is not None:
+                layout.invalidate()
+                layout.activate()
+            # Compute intrinsic content height strictly from layout/widget hints (never from the
+            # scroll viewport's stretched `self._content.height()`, which creates a +8px growth loop).
+            hint_h = self._content.sizeHint().height()
+            min_h = self._content.minimumSizeHint().height()
+            hfw_h = layout.totalHeightForWidth(content_w) if (layout is not None and layout.hasHeightForWidth()) else 0
+            content_h = max(hint_h, min_h, hfw_h) + 16
             ph = min(sr.height() - 24, max(120, content_h))
-            if self.height() != ph or self.width() != pw:
-                self.resize(pw, ph)
 
-            self.reposition_for(overlay_window, screen_rect=sr, anchor_widget=anchor_widget, pinned=pinned)
+            target_x, target_y = self._compute_target_pos(
+                overlay_window, pw, ph, screen_rect=sr, anchor_widget=anchor_widget, pinned=pinned
+            )
+            geom_changed = (
+                self.x() != target_x
+                or self.y() != target_y
+                or self.width() != pw
+                or self.height() != ph
+            )
+            if geom_changed:
+                self.setGeometry(target_x, target_y, pw, ph)
         finally:
             if needs_rebuild:
                 self.setUpdatesEnabled(True)
-        show_overlay_noactivate(self)
+        if not self.isVisible() or needs_rebuild:
+            show_overlay_noactivate(self)
         self.visible = True
 
-    def reposition_for(self, overlay_window, *, screen_rect=None, anchor_widget=None, pinned=None):
-        """Lightweight coordinate-only move used while dragging (skips layout/icon/Win32 churn)."""
+    def _compute_target_pos(self, overlay_window, pw: int, ph: int, *, screen_rect=None, anchor_widget=None, pinned=None):
         if overlay_window is None:
-            return
+            return self.x(), self.y()
         sr = screen_rect if screen_rect is not None else _screen_rect_for(overlay_window)
-        pw, ph = self.width(), self.height()
         ox, oy, ow = overlay_window.x(), overlay_window.y(), overlay_window.width()
         is_pinned = self.pinned if pinned is None else bool(pinned)
         # Always prefer opening to the RIGHT of the overlay so expanding never covers the center chessboard.
@@ -1157,6 +1168,16 @@ class QtDetailPopup(QWidget):
         else:
             ay = oy
         y = max(sr.top() + 8, min(ay, sr.bottom() - ph - 8))
+        return x, y
+
+    def reposition_for(self, overlay_window, *, screen_rect=None, anchor_widget=None, pinned=None):
+        """Lightweight coordinate-only move used while dragging (skips layout/icon/Win32 churn)."""
+        if overlay_window is None:
+            return
+        x, y = self._compute_target_pos(
+            overlay_window, self.width(), self.height(),
+            screen_rect=screen_rect, anchor_widget=anchor_widget, pinned=pinned,
+        )
         if self.x() != x or self.y() != y:
             self.move(x, y)
 
