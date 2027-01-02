@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial_%7C_MITNC--1.0-d9b36c?style=flat-square" alt="License: Non-Commercial | MITNC-1.0" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.2.0-5cc8ff?style=flat-square" alt="Version: v2.2.0" />
+  <img src="https://img.shields.io/badge/Version-v2.2.1-5cc8ff?style=flat-square" alt="Version: v2.2.1" />
   <img src="https://img.shields.io/badge/Platform-云顶之弈_PC_%7C_金铲铲之战_PC-48c78e?style=flat-square" alt="Platforms" />
 </p>
 
@@ -20,8 +20,10 @@
 
 ---
 
-## v2.2.0 & v2.1.6 最新亮点
+## v2.2.1 & v2.2.0 最新亮点
 
+- **v2.2.1 丝滑拖动专项优化（Win32 DWM 硬件级异步平移）**：
+  - 拖动半透明悬浮窗改走 `Win32FastDrag`（物理光标位移 + `SWP_ASYNCWINDOWPOS` + 165Hz 合帧节流），拖动期间暂隐固定详情窗并挂起主线程后台轮询、松手瞬间精准贴合，彻底告别 2K 屏 / 1000Hz 高刷鼠标下的拖动粘手与卡顿。
 - **v2.2.0 稳定性与体验大修（详情窗增高/闪烁根治 #10 + 史密奇解锁防抖锁定 + 自定义阵与金铲铲多处修复）**：
   - **根治固定详情窗 +8px 递增与刷新闪烁（Issue #10）**：改为纯布局固有尺寸计算窗口高度（支持切短回缩与横竖屏滚动上限），合并 `setGeometry` 并在无变更时跳过多余重绘；
   - **史密奇解锁稳定防抖**：差 ≥3 张时隐藏高频抖动排列、差 1~2 张时自动锁定最少换人/最低金币方案，不再随 D 牌来回乱跳；
