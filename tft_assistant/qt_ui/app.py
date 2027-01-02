@@ -3780,7 +3780,11 @@ class QtApp(QMainWindow):
                                 "tag": "♪ 合奏",
                                 "priority": False,
                             })
-                allow_smeech_hl_now = bool(self.overlay_prefs.get("shop_hl_smeech", True))
+                allow_smeech_hl_now = (
+                    bool(self.overlay_prefs.get("shop_hl_smeech", True))
+                    and not self.smeech_manual_unlocked
+                    and not (isinstance(cur_lv_hl, int) and cur_lv_hl >= 10)
+                )
                 if allow_smeech_hl_now and self.smeech_highlight_units and self.last_board_scan:
                     cat = self.ranking_catalog or self.catalog
                     existing_slots = {s.get("slot") for s in slots}

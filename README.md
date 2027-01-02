@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Non--Commercial_%7C_MITNC--1.0-d9b36c?style=flat-square" alt="License: Non-Commercial | MITNC-1.0" /></a>
-  <img src="https://img.shields.io/badge/Version-v2.2.1-5cc8ff?style=flat-square" alt="Version: v2.2.1" />
+  <img src="https://img.shields.io/badge/Version-v2.2.2-5cc8ff?style=flat-square" alt="Version: v2.2.2" />
   <img src="https://img.shields.io/badge/Platform-云顶之弈_PC_%7C_金铲铲之战_PC-48c78e?style=flat-square" alt="Platforms" />
 </p>
 
@@ -20,8 +20,12 @@
 
 ---
 
-## v2.2.1 & v2.2.0 最新亮点
+## v2.2.2 & v2.2.1 最新亮点
 
+- **v2.2.2 核心推荐与商店高亮体验修复**：
+  - **修复 TFT Academy 多套常规阵容被转职误过滤 & 羁绊匹配恒为 0（P0）**：仅对 `X` 级强条件阵保留 `mainItem` 转职硬门槛，并为 TFT Academy / 自建阵容自动从名单反推激活羁绊，彻底解决「7 离子火花仍推荐男枪薇恩」等定阵跑偏问题；
+  - **史密奇 10 级自动停推与「跳过/已解」彻底静音**：10 级后自动停止推送史密奇凑羁绊工具卡商店高亮，并修复手动跳过后仍被商店补回高亮的遗漏；
+  - **早期过渡 4/5 费核心高亮 + 二字英雄 OCR 补强**：前期提前嫖到最终阵容 4/5 费核心卡即时亮框提示，补齐阿狸/盖伦等二字英雄商店 OCR 形近别名。
 - **v2.2.1 丝滑拖动专项优化（Win32 DWM 硬件级异步平移）**：
   - 拖动半透明悬浮窗改走 `Win32FastDrag`（物理光标位移 + `SWP_ASYNCWINDOWPOS` + 165Hz 合帧节流），拖动期间暂隐固定详情窗并挂起主线程后台轮询、松手瞬间精准贴合，彻底告别 2K 屏 / 1000Hz 高刷鼠标下的拖动粘手与卡顿。
 - **v2.2.0 稳定性与体验大修（详情窗增高/闪烁根治 #10 + 史密奇解锁防抖锁定 + 自定义阵与金铲铲多处修复）**：

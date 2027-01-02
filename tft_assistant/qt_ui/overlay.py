@@ -2508,11 +2508,11 @@ class QtAdviceOverlay(QWidget):
                 tooltip="打开史密奇 9 非单人羁绊实时计算器",
             ))
         if self.on_toggle_smeech_unlocked:
-            label = "标记已解"
-            tip = "隐藏史密奇解锁建议，可撤销"
+            label = "跳过/已解"
+            tip = "已解锁或放弃解锁史密奇时点击：立刻隐藏解锁建议并关闭牌库史密奇工具牌高亮（可随时撤销）"
             if active_pid is not None:
-                label = "✓ 已解史密奇" if sm_unlocked else "标记已解史密奇"
-                tip = "解完史密奇后点击直接切入「9级拼5费 → 10级大成」视图（再点可撤销）"
+                label = "✓ 已跳过/已解" if sm_unlocked else "跳过/已解史密奇"
+                tip = "已解锁或放弃解锁史密奇时点击：切入「9级拼5费 → 10级大成」并关闭史密奇工具牌高亮（再点可撤销）"
             snap_row.addWidget(_mini_btn(
                 label, self.on_toggle_smeech_unlocked, active=sm_unlocked, tooltip=tip,
             ))

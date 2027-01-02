@@ -91,16 +91,21 @@ def _eligible(comp, special, augments, held):
     if requirements.get("requirements_unknown"):
         return False
     required_augments = set(requirements.get("required_augments", ()))
+    is_special_tier = bool(special) or str((comp or {}).get("tier") or "").upper() == "X"
     required_items = Counter(
         k for k in requirements.get("required_items", ())
         if k not in _NON_PREREQ_TRAIT_ITEMS
+        and "changeme" not in str(k).casefold()
+        # Non-X regular guides (S/A/B/C) list optional emblems in mainItem for display;
+        # never hard-exclude playable verticals like 7 Ionic Spark or Draven/Kai'Sa when no emblem is held.
+        and (is_special_tier or "emblem" not in str(k).casefold())
     )
     if special:
         if not required_augments and not required_items:
             return True
         return bool((required_augments and required_augments <= augments)
                     or (required_items and required_items <= held))
-    # Ordinary guides may explicitly require an emblem or an augment too.
+    # Ordinary guides may explicitly require an augment or non-emblem special item.
     return required_augments <= augments and required_items <= held
 
 

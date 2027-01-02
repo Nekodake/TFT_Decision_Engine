@@ -26,7 +26,13 @@ def rank_comps(state: GameState, catalog: Catalog) -> list[Advice]:
         if comp.get("provider") == "TFT Academy":
             if comp.get("requirements_unknown") or not set(comp.get("required_augments", [])) <= set(state.augments):
                 continue
-            if not Counter(comp.get("required_items", [])) <= held:
+            is_x_tier = str(comp.get("tier") or "").upper() == "X"
+            req_items = Counter(
+                k for k in comp.get("required_items", [])
+                if "changeme" not in str(k).casefold()
+                and (is_x_tier or "emblem" not in str(k).casefold())
+            )
+            if not req_items <= held:
                 continue
         matching = owned.intersection(comp["units"])
         core = {build["unit"] for build in comp["builds"]}

@@ -179,12 +179,15 @@ def normalize(catalog, guides, items, augments, patch, item_assets=None):
             builds.insert(0, {"unit": primary, "items": [], "count": None})
         main_augment = row.get("mainAugment") or {}
         main_item = row.get("mainItem") or {}
+        raw_main_item_api = str(main_item.get("apiName") or "")
+        is_placeholder_item = "changeme" in raw_main_item_api.casefold()
         required_aug = resolve(main_augment.get("apiName"), "augments") if main_augment.get("disabled") is not True else None
-        featured_item = resolve(main_item.get("apiName"), "items")
-        required_item = featured_item if featured_item and ("emblem" in featured_item.casefold() or row["tier"] == "X") else None
+        featured_item = None if is_placeholder_item else resolve(raw_main_item_api, "items")
+        # Only condition-locked X-tier comps treat mainItem as a hard prerequisite; S/A/B/C guides
+        # put optional recommended emblems in mainItem for display and remain playable without them.
+        required_item = featured_item if (featured_item and row["tier"] == "X") else None
         unresolved_requirement = bool(main_augment.get("apiName") and not required_aug)
-        unresolved_requirement |= bool(main_item.get("apiName") and not featured_item and
-                                       ("emblem" in main_item["apiName"].casefold() or row["tier"] == "X"))
+        unresolved_requirement |= bool(raw_main_item_api and not is_placeholder_item and not featured_item and row["tier"] == "X")
         comps.append({"id": "academy:" + slug, "name": row.get("title") or catalog.name(primary),
                       "units": list(dict.fromkeys(unit["id"] for unit in final)), "builds": builds,
                       "count": None, "avg": None, "top4": None, "win": None,

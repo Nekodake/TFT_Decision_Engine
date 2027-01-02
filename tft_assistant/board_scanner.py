@@ -360,9 +360,19 @@ _SHOP_OCR_ALIASES: dict[str, str] = {
     "狂凝": "DA_Yone19",
     "冴凝": "DA_Yone19",
     "牙凝": "DA_Yone19",
+    "永思": "DA_Yone19",
     "狂宿": "DA_Yasuo19",
     "冴宿": "DA_Yasuo19",
     "牙宿": "DA_Yasuo19",
+    "亚素": "DA_Yasuo19",
+    "阿里": "DA_19_Ahri",
+    "阿理": "DA_19_Ahri",
+    "阿狂": "DA_19_Ahri",
+    "盖仑": "DA_Garen19",
+    "盖论": "DA_Garen19",
+    "孟伦": "DA_Garen19",
+    "梅尓": "DA_Mel19",
+    "巴徳": "DA_Bard19",
 }
 
 

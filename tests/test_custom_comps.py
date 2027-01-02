@@ -249,11 +249,11 @@ class CustomSmeechTests(unittest.TestCase):
         portraits = overlay.structured_container.findChildren(ChampionPortrait)
         self.assertCountEqual([w.unit["id"] for w in portraits if w.show_name], BOARD + [SMEECH_ID])
         self.assertTrue(any(w.unit["id"] == SHOP[0] and w.in_shop for w in portraits))
-        for label in ("📸 重拍(8人)", "✎ 改棋子", "× 解除", "🔓 亮史密奇:开", "计算器", "标记已解"):
+        for label in ("📸 重拍(8人)", "✎ 改棋子", "× 解除", "🔓 亮史密奇:开", "计算器", "跳过/已解"):
             buttons[label].click()
         labels, buttons = render(self.payload(smeech_manual_unlocked=True))
         self.assertIn("✓ 已标记史密奇解锁", labels)
-        self.assertNotIn("标记已解", buttons)
+        self.assertNotIn("跳过/已解", buttons)
         buttons["撤销"].click()
         self.assertEqual(calls, ["capture", "capture", "edit", "clear", "highlight", "smeech", "toggle", "toggle"])
         ready, _ = render(self.payload(recap=BOARD + [SHOP[0]], shop=[]))
@@ -261,6 +261,6 @@ class CustomSmeechTests(unittest.TestCase):
         render(snap)
         overlay._enter_compact_advice()
         labels, buttons = render(snap)
-        self.assertNotIn("标记已解", buttons)
+        self.assertNotIn("跳过/已解", buttons)
         self.assertTrue(any(w.toolTip() == snap["smeech_live"]["summary"] and not w.wordWrap()
                             for w in overlay.structured_container.findChildren(QLabel)))

@@ -338,6 +338,28 @@ class CompLibrary:
             resolved = base and self.catalog.resolve(base, "traits")
             if resolved:
                 traits.append(self.catalog.name(resolved))
+        if not traits and comp.get("units"):
+            try:
+                from .s19_mechanics import load_s19_mechanics
+                mech = load_s19_mechanics()
+                champs_meta = mech.get("champions") or {}
+                traits_meta = mech.get("traits") or {}
+                counts: Counter[str] = Counter()
+                for uid in dict.fromkeys(comp.get("units") or ()):
+                    for tid in (champs_meta.get(uid) or {}).get("traits") or ():
+                        counts[tid] += 1
+                active_tids = [
+                    tid for tid, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+                    if cnt >= int((traits_meta.get(tid) or {}).get("min_units") or 2)
+                ]
+                for tid in active_tids:
+                    name = self.catalog.name(tid)
+                    if not name or name == tid:
+                        name = (traits_meta.get(tid) or {}).get("name") or tid
+                    if name:
+                        traits.append(name)
+            except Exception:
+                pass
         return list(dict.fromkeys(traits))
 
     # Trait-granted items produced by playing the trait itself (not pre-existing drop prerequisites).

@@ -5599,7 +5599,10 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 or (lv68_phase is None and isinstance(scan.get("level"), int) and int(scan["level"]) >= 8)
             )
             if lv68_phase == "early":
-                effective_roster_ids = [u["id"] for u in display_units if u.get("id")]
+                effective_roster_ids = list(dict.fromkeys(
+                    [u["id"] for u in display_units if u.get("id")]
+                    + [u["id"] for u in units if u.get("id") and int(u.get("cost") or 0) >= 4]
+                ))
                 early_shop_ids = []
             elif lv68_phase == "mid":
                 effective_roster_ids = list(dict.fromkeys(
@@ -5611,7 +5614,11 @@ def build_overlay_payload(scan, catalog, *, source="metatft", goal="win", target
                 effective_roster_ids = [u["id"] for u in units]
                 early_shop_ids = [] if in_smeech_or_later else list(detail.get("early_shop_ids") or [])
             extra_priority_ids = list(three_star_ids)
-            allow_smeech_hl = bool(cfg.get("shop_hl_smeech", True))
+            cur_lv_sm = scan.get("level")
+            # At Lv10, players who skipped Smeech unlock are rolling for 5-cost upgrades;
+            # stop pushing trait-filler Smeech shop highlights to avoid visual noise.
+            lv10_suppress_smeech = isinstance(cur_lv_sm, int) and cur_lv_sm >= 10
+            allow_smeech_hl = bool(cfg.get("shop_hl_smeech", True)) and not smeech_manual_unlocked and not lv10_suppress_smeech
             smeech_special_tags = dict((smeech_live or {}).get("shop_tags") or {}) if allow_smeech_hl else {}
             if sona_plan and sona_plan.get("phase_shop_ids"):
                 ph_now = sona_plan.get("active_phase")
