@@ -3721,7 +3721,7 @@ class QtApp(QMainWindow):
         win_obj = self.windows[index] if 0 <= index < len(self.windows) else None
         raw_active = bool(win_obj and capture.is_foreground(win_obj))
         now_ts = time.monotonic()
-        if raw_active:
+        if raw_active or self._is_dragging_overlay():
             self._last_game_active_ts = now_ts
             active = True
         elif self.overlay.visible and self._last_game_active_ts > 0.0:
@@ -4212,7 +4212,12 @@ class QtApp(QMainWindow):
         self.quick_lookup.offer_catalog(result.catalog)
         self.quick_lookup_overlay.offer_catalog(result.catalog)
 
+    def _is_dragging_overlay(self) -> bool:
+        return bool(getattr(self.overlay, "_dragging", False))
+
     def drain(self):
+        if self._is_dragging_overlay():
+            return
         try:
             while True:
                 scan, catalog, generation, restore, trigger, error = self.board_scan_results.get_nowait()
@@ -4423,7 +4428,7 @@ class QtApp(QMainWindow):
 
     def shop_tick(self):
         """Track shop changes for Stage 1 openers, locked comps, collab highlights, and augment hover."""
-        if self.closed:
+        if self.closed or self._is_dragging_overlay():
             return
         # Passively track which augment card the cursor hovers over while the 3-augment screen is open.
         if self._active_aug_session is not None:
@@ -4650,6 +4655,8 @@ class QtApp(QMainWindow):
             pass
 
     def auto_tick(self):
+        if self._is_dragging_overlay():
+            return
         clock = time.monotonic()
         if not self.closed and clock - self._last_window_refresh >= 3.0:
             idx = self.window_picker.currentIndex()

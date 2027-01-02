@@ -1,7 +1,9 @@
 """Scheme B (曜石毛玻璃) palette, QSS stylesheet, and Win32 DWM/overlay helpers."""
 import ctypes
 from ctypes import wintypes
+import os
 from pathlib import Path
+import time
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
@@ -494,6 +496,101 @@ def show_overlay_noactivate(widget):
     except Exception:
         pass
     QWidget.update(widget)
+
+
+class Win32FastDrag:
+    """Zero-lag Windows DWM hardware surface drag for frameless/layered overlay widgets.
+
+    Translates the HWND directly via physical cursor deltas + SetWindowPos(SWP_ASYNCWINDOWPOS)
+    so moving a WA_TranslucentBackground window never triggers Qt repaints or layered surface
+    re-uploads mid-drag, then emits one normal SetWindowPos on release to sync Qt geometry.
+    """
+
+    def __init__(self):
+        self._active = False
+        self._hwnd = 0
+        self._pt0 = (0, 0)
+        self._rect0 = (0, 0, 0, 0)
+        self._vbounds = None
+        self._last_xy = None
+        self._last_ts = 0.0
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def begin(self, widget) -> bool:
+        self._active = False
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen" or not hasattr(ctypes, "windll"):
+            return False
+        try:
+            user = ctypes.windll.user32
+            hwnd = int(widget.winId())
+            pt = wintypes.POINT()
+            rc = wintypes.RECT()
+            if not user.GetCursorPos(ctypes.byref(pt)) or not user.GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(rc)):
+                return False
+            vx = int(user.GetSystemMetrics(76))   # SM_XVIRTUALSCREEN
+            vy = int(user.GetSystemMetrics(77))   # SM_YVIRTUALSCREEN
+            vw = int(user.GetSystemMetrics(78))   # SM_CXVIRTUALSCREEN
+            vh = int(user.GetSystemMetrics(79))   # SM_CYVIRTUALSCREEN
+            self._hwnd = hwnd
+            self._pt0 = (int(pt.x), int(pt.y))
+            self._rect0 = (int(rc.left), int(rc.top), int(rc.right - rc.left), int(rc.bottom - rc.top))
+            self._vbounds = (vx, vy, vx + vw, vy + vh) if (vw > 0 and vh > 0) else None
+            self._last_xy = (int(rc.left), int(rc.top))
+            self._last_ts = 0.0
+            self._active = True
+            return True
+        except Exception:
+            self._active = False
+            return False
+
+    def move(self, *, force: bool = False) -> bool:
+        if not self._active or not self._hwnd:
+            return False
+        try:
+            now = time.perf_counter()
+            if not force and (now - self._last_ts) < 0.006:
+                return True
+            user = ctypes.windll.user32
+            pt = wintypes.POINT()
+            if not user.GetCursorPos(ctypes.byref(pt)):
+                return False
+            x0, y0, w, h = self._rect0
+            nx = x0 + (int(pt.x) - self._pt0[0])
+            ny = y0 + (int(pt.y) - self._pt0[1])
+            if self._vbounds is not None:
+                vx0, vy0, vx1, vy1 = self._vbounds
+                nx = max(vx0, min(nx, vx1 - w))
+                ny = max(vy0, min(ny, vy1 - h))
+            if self._last_xy == (nx, ny):
+                return True
+            self._last_xy = (nx, ny)
+            self._last_ts = now
+            # SWP_NOSIZE(0x1)|SWP_NOZORDER(0x4)|SWP_NOACTIVATE(0x10)|SWP_NOSENDCHANGING(0x400)|SWP_ASYNCWINDOWPOS(0x4000)
+            user.SetWindowPos(wintypes.HWND(self._hwnd), None, nx, ny, 0, 0, 0x4415)
+            return True
+        except Exception:
+            return False
+
+    def finish(self) -> bool:
+        if not self._active:
+            return False
+        self.move(force=True)
+        hwnd = self._hwnd
+        last_xy = self._last_xy
+        self._active = False
+        self._hwnd = 0
+        if hwnd and last_xy is not None:
+            try:
+                user = ctypes.windll.user32
+                # One final non-NOSENDCHANGING SetWindowPos syncs Qt's cached QWidget.pos() cleanly across DPIs.
+                user.SetWindowPos(wintypes.HWND(hwnd), None, last_xy[0], last_xy[1], 0, 0, 0x0015)
+                return True
+            except Exception:
+                return False
+        return False
 
 
 def detach_and_activate_topmost(widget):

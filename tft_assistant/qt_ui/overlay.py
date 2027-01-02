@@ -20,7 +20,7 @@ from ..overlay_model import (
 )
 from .theme import (
     BG_HEX, FG_HEX, FG_SOFT_HEX, GOLD_BRIGHT_HEX, GOLD_DIM_HEX, GOLD_HEX, MUTED_HEX,
-    SURFACE_HEX, SUCCESS_BG, SUCCESS_HEX, WARN_BG, WARN_HEX,
+    SURFACE_HEX, SUCCESS_BG, SUCCESS_HEX, WARN_BG, WARN_HEX, Win32FastDrag,
     brand_pixmap, configure_overlay_win32, qfont, show_overlay_noactivate,
 )
 from .widgets import (
@@ -1286,6 +1286,8 @@ class QtAdviceOverlay(QWidget):
         self._hovered_card = None
         self._drag_offset = None
         self._dragging = False
+        self._fast_drag = Win32FastDrag()
+        self._hid_detail_for_drag = False
         self._drag_screen_rect = None
         self._pending_drag_pos = None
         self._last_drag_move_ts = 0.0
@@ -1770,10 +1772,15 @@ class QtAdviceOverlay(QWidget):
         gpos = event.globalPosition().toPoint()
         lpos = event.position().toPoint()
         if event.button() == Qt.MouseButton.LeftButton and self._can_start_drag_at(lpos, gpos):
+            self._hid_detail_for_drag = False
             if not self.detail_pinned:
                 self._hide_popup_now()
             else:
                 self._hover_timer.stop()
+                if self.detail_popup.visible:
+                    # Temporarily hide pinned detail popup during drag so DWM translates only one surface at 144Hz+.
+                    self._hid_detail_for_drag = True
+                    self.detail_popup.hide_popup()
             self._drag_offset = gpos - self.frameGeometry().topLeft()
             self._dragging = True
             self._pending_drag_pos = None
@@ -1783,12 +1790,17 @@ class QtAdviceOverlay(QWidget):
                 if self._compact_comp_id is not None
                 else _screen_rect_for(self, gpos)
             )
+            self._fast_drag.begin(self)
             event.accept()
             return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._drag_offset is not None and (event.buttons() & Qt.MouseButton.LeftButton):
+            if self._fast_drag.active:
+                self._fast_drag.move()
+                event.accept()
+                return
             gpos = event.globalPosition().toPoint()
             pos = gpos - self._drag_offset
             sr = self._drag_screen_rect
@@ -1812,28 +1824,36 @@ class QtAdviceOverlay(QWidget):
             event.accept()
             return
         if self._drag_offset is not None and not (event.buttons() & Qt.MouseButton.LeftButton):
-            self._drag_timer.stop()
-            self._drag_offset = None
-            self._dragging = False
-            self._drag_screen_rect = None
+            self._finish_drag()
         super().mouseMoveEvent(event)
+
+    def _finish_drag(self):
+        self._drag_timer.stop()
+        if self._fast_drag.active:
+            self._fast_drag.finish()
+        else:
+            self._flush_drag_move()
+        self._drag_offset = None
+        self._dragging = False
+        self._drag_screen_rect = None
+        if self._compact_comp_id is not None:
+            self._compact_anchor_pos = QPoint(self.pos())
+        else:
+            self._full_anchor_pos = QPoint(self.pos())
+        if self._hid_detail_for_drag:
+            self._hid_detail_for_drag = False
+            if self.detail_pinned and self.detail_popup._last_render_args:
+                aw, ow, det, cat, pin = self.detail_popup._last_render_args
+                self.detail_popup.show_for(aw, self, det, cat, pinned=pin)
+        self._save_prefs()
+        deferred = self._deferred_structured
+        self._deferred_structured = None
+        if deferred is not None:
+            self.update_structured(*deferred)
 
     def mouseReleaseEvent(self, event):
         if self._drag_offset is not None:
-            self._drag_timer.stop()
-            self._flush_drag_move()
-            self._drag_offset = None
-            self._dragging = False
-            self._drag_screen_rect = None
-            if self._compact_comp_id is not None:
-                self._compact_anchor_pos = QPoint(self.pos())
-            else:
-                self._full_anchor_pos = QPoint(self.pos())
-            self._save_prefs()
-            deferred = self._deferred_structured
-            self._deferred_structured = None
-            if deferred is not None:
-                self.update_structured(*deferred)
+            self._finish_drag()
             event.accept()
             return
         super().mouseReleaseEvent(event)
