@@ -2510,6 +2510,7 @@ class MatchAuditRegressionTests(unittest.TestCase):
             ov.detail_pinned = True
             ov.detail_popup.visible = True
             ov.detail_popup.pinned = True
+            ov.detail_popup._last_render_args = (ov, ov, {"id": "test", "name": "test"}, self.catalog, True)
             ov.detail_popup.resize(404, 300)
             ov.detail_popup.move(530, 100)
             app.processEvents()
@@ -2526,9 +2527,12 @@ class MatchAuditRegressionTests(unittest.TestCase):
             )
             ov.mousePressEvent(press_ev)
             self.assertTrue(ov._dragging)
+            # Pinned detail popup is temporarily hidden during drag so DWM translates only one surface.
+            self.assertTrue(ov._hid_detail_for_drag)
+            self.assertFalse(ov.detail_popup.visible)
 
             # High-polling-rate burst (20 rapid moves inside <1ms) must coalesce moves
-            # AND use lightweight reposition_for (NEVER detail_popup.show_for!)
+            # AND never rebuild or reposition the hidden detail popup mid-drag.
             move_calls = []
             orig_move = ov.move
             def _tracked_move(*args, **kwargs):
@@ -2541,8 +2545,13 @@ class MatchAuditRegressionTests(unittest.TestCase):
                 reposition_calls.append(1)
                 return orig_repos(*args, **kwargs)
 
+            show_for_calls = []
+            def _tracked_show_for(*args, **kwargs):
+                show_for_calls.append(args)
+                ov.detail_popup.visible = True
+
             with patch.object(ov, "move", side_effect=_tracked_move), \
-                 patch.object(ov.detail_popup, "show_for", side_effect=AssertionError("show_for must not run while dragging")), \
+                 patch.object(ov.detail_popup, "show_for", side_effect=_tracked_show_for), \
                  patch.object(ov.detail_popup, "reposition_for", side_effect=_tracked_repos):
                 for step in range(1, 21):
                     g = QPointF(press_global.x() + step * 5, press_global.y() + step * 3)
@@ -2558,7 +2567,8 @@ class MatchAuditRegressionTests(unittest.TestCase):
 
                 # Must coalesce rapid burst instead of firing 20 synchronous moves
                 self.assertLessEqual(len(move_calls), 3)
-                self.assertGreaterEqual(len(reposition_calls), 1)
+                self.assertEqual(len(show_for_calls), 0)
+                self.assertEqual(len(reposition_calls), 0)
 
                 # Background update_structured arriving mid-drag is deferred, not rebuilt mid-drag
                 deferred_payload = {"mode": "idle", "signature": ("drag-deferred",), "items": []}
@@ -2566,7 +2576,7 @@ class MatchAuditRegressionTests(unittest.TestCase):
                 self.assertIsNotNone(ov._deferred_structured)
                 self.assertNotEqual(ov.structured_signature, ("drag-deferred",))
 
-                # Mouse release flushes final exact position and replays deferred update
+                # Mouse release flushes final exact position, restores pinned detail popup once, and replays deferred update
                 rel_g = QPointF(press_global.x() + 100, press_global.y() + 60)
                 rel = QMouseEvent(
                     QEvent.Type.MouseButtonRelease,
@@ -2580,6 +2590,8 @@ class MatchAuditRegressionTests(unittest.TestCase):
                     ov.mouseReleaseEvent(rel)
 
             self.assertFalse(ov._dragging)
+            self.assertFalse(ov._hid_detail_for_drag)
+            self.assertEqual(len(show_for_calls), 1)
             self.assertEqual((ov.x(), ov.y()), (200, 160))
             self.assertIsNone(ov._deferred_structured)
             self.assertEqual(ov.structured_signature, ("drag-deferred",))
