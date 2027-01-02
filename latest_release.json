@@ -1,28 +1,28 @@
 {
-  "version": "2.2.0",
-  "tag": "v2.2.0",
-  "name": "云铲决策助手 TDE v2.2.0",
-  "published_at": "2027-01-01",
-  "size": 132848805,
-  "sha256": "2e33930ee7d6681c95119e3495e5fba4e635a5879e5fca852fc1f08b2fcc39f7",
-  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.2.0",
+  "version": "2.2.2",
+  "tag": "v2.2.2",
+  "name": "云铲决策助手 TDE v2.2.2",
+  "published_at": "2027-01-02",
+  "size": 132857261,
+  "sha256": "500ad34cd88bf25d308628ede115434feecdfc51e028e050b91ac291019bcf1b",
+  "release_url": "https://github.com/Nekodake/TFT_Decision_Engine/releases/tag/v2.2.2",
   "pan_url": "https://pan.quark.cn/s/8d86a67bdae8",
   "baidu_url": "https://pan.baidu.com/s/1nqMjLTz_LY3QXIp616a5_g?pwd=NDRS",
   "download_urls": [
-    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.2.0/TDE_Win64_Portable.zip"
+    "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.2.2/TDE_Win64_Portable.zip"
   ],
   "patch": {
     "filename": "TDE_Patch.zip",
     "runtime_hash": "59214ddbba755b39",
-    "size": 9666396,
-    "sha256": "cfcae978136f978d9fbfe7bafd4c7ecf837ccebdced6c0d06dfdf9577d97b27b",
+    "size": 9674342,
+    "sha256": "bf7710e55edac30dc37e6c6544b4e672be230a0c2f9ffa42577303de36fb4cba",
     "download_urls": [
-      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.2.0/TDE_Patch.zip",
-      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.2.0/TDE_Patch.zip",
-      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.2.0/TDE_Patch.zip",
-      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.2.0/TDE_Patch.zip",
-      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.2.0/TDE_Patch.zip"
+      "https://fastly.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.2.2/TDE_Patch.zip",
+      "https://testingcf.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.2.2/TDE_Patch.zip",
+      "https://gcore.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.2.2/TDE_Patch.zip",
+      "https://cdn.jsdelivr.net/gh/Nekodake/TFT_Decision_Engine@patch-v2.2.2/TDE_Patch.zip",
+      "https://github.com/Nekodake/TFT_Decision_Engine/releases/download/v2.2.2/TDE_Patch.zip"
     ]
   },
-  "notes": "1. 【修复固定阵容详情窗刷新反复 +8px 增高与闪烁（感谢 @FANX1NG 反馈 Issue #10）】移除 QtDetailPopup 对视口撑高后高度的循环依赖与多余 adjustSize()，改为纯按布局固有尺寸计算窗口高度（保留屏幕上限与滚动条，切短内容正常回缩）；合并 resize + move 为单次原子 setGeometry，且内容/位置未变时跳过冗余重绘，根治竖屏副屏与兼容模式下的增高及闪烁。\n2. 【史密奇解锁悬浮窗防抖与方案锁定】距离 9/9 非单人羁绊还差 ≥3 张牌时，不再展示随每次 D 牌反复跳动的 3 卡排列方案，改为清爽提示按主阵容拿固定 +2 羁绊位；进入差 1~2 张冲刺阶段后，自动按最少换人/最低金币锁定稳定补牌方案，跨多次刷新不反复变卦。\n3. 【修复自定义阵容最终站位悬停不显示英雄名 & 明确默认追二提示】补齐自定义阵容最终 4×7 棋盘单元格的英雄中文名称与「自建站位」标签，并在 HexBoardWidget 与编辑器画布内补全实时悬停查表与 Tooltip 跟随；编辑器追三按钮文案更新为「★★★ 优先追三（未勾选默认追二）」。\n4. 【金铲铲多项识别与抓图稳定性修复】支持左侧装备栏为空时自动追踪羁绊栏左移（-0.070h）；修复 1440p 下带 100 血刻度线的敌方红血条漏检导致战斗态误判；修复海克斯快刷与武器库快捕调用失效接口导致报错；修复海克斯尾部罗马数字 OCR 混淆、金铲铲「爆点」误识为「爆梗重拳」及商店「金克丝/努努/烬」边缘错字。\n5. 【明确 NVIDIA 即时重放兼容模式指引】将「录屏演示模式」说明升级为「录屏演示 / NVIDIA 即时重放兼容模式（关闭防截屏保护）」，清晰指引遇到 NVIDIA 提示「受保护的应用程序正在阻止桌面录制」自动关闭即时重放时一键开启兼容模式。"
+  "notes": "1. 【修复 TFT Academy 十余套常规 S/A/B/C 级阵容因可选转职被误过滤 & 羁绊索引为空（P0）】TFT Academy 攻略中的 mainItem 转职（及上游占位符 TFT_Emblem_CHANGEME）原本被误标为硬性前置条件，导致未持转职时包括「离子火花（Ionic Spark）」「Draven Kai'Sa」「JAXDD」「Pentakayle」「Malzahar Prodigy」在内的十余套常规阵容被 _eligible() 剔除；同时修复 CompLibrary._traits 未从棋子名单反推羁绊导致全部 TFT Academy 攻略羁绊匹配恒为 0 的底层缺陷。现仅对 X 级强条件阵保留转职硬门槛，并自动从阵容名单补齐激活羁绊，兼容已缓存数据包立即生效。\n2. 【史密奇 10 级自动停推工具卡高亮 + 一键跳过更直观（感谢社区用户 穆辰 反馈）】拉到 10 级后自动停止向商店推送史密奇凑羁绊工具卡高亮，同时修复点击手动跳过/标记已解锁后仍被商店高亮补回的遗漏；按钮文案优化为「跳过/已解」，放弃解锁时一键静音不再干扰 D 牌。\n3. 【早期过渡阶段提前高亮 4/5 费最终核心 + 补齐二字英雄商店 OCR 容错（感谢社区用户 不允不娱 反馈）】前期过渡阶段（如 6 级前提前嫖到 4/5 费关键牌）商店高亮现同步纳入最终阵容的 4/5 费核心卡；并补充阿狸/盖伦/梅尔/巴德/永恩/亚索等二字英雄常见形近错字别名，减少单字误识导致漏亮。\n4. 【自建阵容多套新建与另存体验优化（感谢社区用户 元知 反馈）】「我的阵容」列表顶部常驻「+ 新建自定义阵容」按钮（不再在已有 1 套后消失，且 Alt+F 快捷浮层同样可见），自建阵容详情新增「复制副本」，编辑已有阵容底部新增「另存为新阵容」，轻松管理多套自建阵容且不会误覆盖旧配置。"
 }
