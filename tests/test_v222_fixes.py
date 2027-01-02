@@ -1,12 +1,17 @@
 from collections import Counter
 from copy import deepcopy
+import os
 from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
-try:
-    from tests.test_academy import academy_catalog, payloads
-except ImportError:
-    from test_academy import academy_catalog, payloads
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
+
+from test_academy import academy_catalog, payloads
 
 from tft_assistant.academy import normalize
 from tft_assistant.board_directions import _eligible, recommend_directions
@@ -260,6 +265,98 @@ class V222SmeechAndShopHighlightTests(unittest.TestCase):
             if s.get("style") == "smeech"
         ]
         self.assertEqual(smeech_slots_skipped, [])
+
+
+class V222MultiCustomCompUXTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        pack_dir = Path("data")
+        if not (pack_dir / "current.json").exists():
+            raise unittest.SkipTest("data/current.json not present")
+        cls.cat = DataStore(pack_dir).load()
+
+    def test_editor_save_as_new_creates_distinct_custom_comp_without_overwriting(self):
+        from PySide6.QtWidgets import QApplication, QPushButton
+        from tft_assistant.custom_comps import load_custom_comps, upsert_custom_comp
+        from tft_assistant.qt_ui.custom_comp_editor import QtCustomCompEditorDialog
+
+        _app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            store_path = Path(tmp) / "custom_comps.json"
+            first = upsert_custom_comp({
+                "name": "自建第一套",
+                "position_units": [
+                    {"id": "DA_19_Ahri", "board_index": 21, "stars": 2, "items": []},
+                    {"id": "DA_Garen19", "board_index": 3, "stars": 2, "items": []},
+                ],
+            }, catalog=self.cat, path=store_path)
+
+            saved_entries = []
+            dlg = QtCustomCompEditorDialog(
+                self.cat,
+                comp_data=first,
+                on_save=lambda entry, lock_after=False: saved_entries.append(
+                    upsert_custom_comp(entry, catalog=self.cat, path=store_path)
+                ),
+            )
+            btn_texts = {b.text() for b in dlg.findChildren(QPushButton)}
+            self.assertIn("另存为新阵容", btn_texts)
+
+            same_payload = dlg.build_payload(as_new=False)
+            self.assertEqual(same_payload["id"], first["id"])
+
+            dlg.name_input.setText("自建第二套")
+            dlg._save_current(lock_after=False, as_new=True)
+            all_saved = load_custom_comps(path=store_path)
+            self.assertEqual(len(all_saved), 2)
+            self.assertEqual({c["name"] for c in all_saved}, {"自建第一套", "自建第二套"})
+            self.assertNotEqual(saved_entries[0]["id"], first["id"])
+            dlg.close()
+
+    def test_quick_lookup_custom_tab_keeps_new_button_and_duplicate_button_when_non_empty(self):
+        from PySide6.QtWidgets import QApplication, QPushButton
+        from tft_assistant.custom_comps import upsert_custom_comp
+        from tft_assistant.qt_ui.quick_lookup import QtQuickLookupPanel
+
+        _app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            store_path = Path(tmp) / "custom_comps.json"
+            upsert_custom_comp({
+                "name": "我的独门阵容",
+                "position_units": [
+                    {"id": "DA_19_Ahri", "board_index": 21, "stars": 2, "items": []},
+                    {"id": "DA_Garen19", "board_index": 3, "stars": 2, "items": []},
+                ],
+            }, catalog=self.cat, path=store_path)
+
+            new_clicks = []
+            clone_clicks = []
+            with patch("tft_assistant.custom_comps.CUSTOM_COMPS_PATH", store_path):
+                panel = QtQuickLookupPanel(
+                    self.cat,
+                    request_update=lambda: None,
+                    select_target=lambda _cid: None,
+                    get_target=lambda: None,
+                    open_library=lambda: None,
+                    on_new_custom_comp=lambda: new_clicks.append(True),
+                    on_edit_custom_comp=lambda _c: None,
+                    on_clone_to_custom=lambda cid, src: clone_clicks.append((cid, src)),
+                    on_delete_custom_comp=lambda _cid: None,
+                )
+                panel.source_switch.set_value("custom", emit=True)
+
+                list_btns = {b.text(): b for b in panel.list_inner.findChildren(QPushButton)}
+                self.assertIn("+ 新建自定义阵容", list_btns)
+                list_btns["+ 新建自定义阵容"].click()
+                self.assertEqual(len(new_clicks), 1)
+
+                detail_btns = {b.text(): b for b in panel.detail_inner.findChildren(QPushButton)}
+                self.assertIn("复制副本", detail_btns)
+                detail_btns["复制副本"].click()
+                self.assertEqual(len(clone_clicks), 1)
+                self.assertEqual(clone_clicks[0][1], "custom")
+                panel.close()
 
 
 if __name__ == "__main__":

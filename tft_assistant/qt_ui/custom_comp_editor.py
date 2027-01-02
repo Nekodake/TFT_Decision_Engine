@@ -634,6 +634,13 @@ class QtCustomCompEditorDialog(QDialog):
         cancel_btn.clicked.connect(self.reject)
         foot.addWidget(cancel_btn)
 
+        if self._editing_id:
+            save_as_new_btn = QPushButton("另存为新阵容")
+            save_as_new_btn.setProperty("variant", "ghost")
+            save_as_new_btn.setToolTip("保留原阵容不变，以当前摆盘与配装新增一套独立自建阵容")
+            save_as_new_btn.clicked.connect(lambda: self._save_current(lock_after=False, as_new=True))
+            foot.addWidget(save_as_new_btn)
+
         save_lock_btn = QPushButton("保存并锁阵")
         save_lock_btn.setProperty("variant", "gold")
         save_lock_btn.clicked.connect(lambda: self._save_current(lock_after=True))
@@ -1144,10 +1151,10 @@ class QtCustomCompEditorDialog(QDialog):
         host.setMinimumHeight(num_rows * 46 + 12)
         self._swap_picker_host(host, preserve_scroll=preserve_scroll)
 
-    def build_payload(self) -> dict:
+    def build_payload(self, *, as_new: bool = False) -> dict:
         self._sync_active_board_storage()
         return normalize_custom_comp({
-            "id": self._editing_id,
+            "id": None if as_new else self._editing_id,
             "season": self.catalog.season if self.catalog else None,
             "name": self.name_input.text().strip() or "未命名自建阵容",
             "pace_badge": self.pace_combo.currentText(),
@@ -1159,13 +1166,13 @@ class QtCustomCompEditorDialog(QDialog):
             "early_units": list(self._early_cells),
         }, catalog=self.catalog)
 
-    def _save_current(self, *, lock_after=False):
+    def _save_current(self, *, lock_after=False, as_new=False):
         self._sync_active_board_storage()
         if not self._final_cells:
             self.status_label.setText("请至少在「最终大成站位」放置 1 名棋子后再保存。")
             self.status_label.setStyleSheet(f"color: {WARN_HEX}; font-size: 11.5px; font-weight: 700;")
             return
-        entry = self.build_payload()
+        entry = self.build_payload(as_new=as_new)
         if self.on_save:
             self.on_save(entry, lock_after=lock_after)
         self.accept()

@@ -706,6 +706,14 @@ class QtQuickLookupPanel(QWidget):
             self.selected_id = self.detail_data = None
             return
 
+        if custom and self.on_new_custom_comp:
+            add_row = QHBoxLayout()
+            add_row.setContentsMargins(0, 0, 0, 2)
+            add_btn = _styled_btn("+ 新建自定义阵容", self.on_new_custom_comp, variant="primary")
+            add_btn.setToolTip("新增一套独立自建阵容（支持无限多套，不会覆盖已有阵容）")
+            add_row.addWidget(add_btn, 1)
+            self.list_layout.addLayout(add_row)
+
         for index, entry in enumerate(self.visible_entries):
             card = self._build_comp_card(index, entry, academy)
             self.list_layout.addWidget(card)
@@ -907,6 +915,14 @@ class QtQuickLookupPanel(QWidget):
                     lambda _=False, c=ref: self.on_edit_custom_comp(c),
                     variant="gold",
                 ))
+            if self.on_clone_to_custom:
+                dup_btn = _styled_btn(
+                    "复制副本",
+                    lambda _=False, cid=details["id"]: self.on_clone_to_custom(cid, "custom"),
+                    variant="ghost",
+                )
+                dup_btn.setToolTip("以当前自建阵容为模板复制一套独立新阵容，不影响原阵容")
+                actions.addWidget(dup_btn)
             share_btn = _styled_btn("导出TDE码", None, variant="ghost")
             share_btn.setToolTip("复制 TDE1 完整分享码（含 4×7 站位、装备、前期与笔记，群友粘贴即可无损导入）")
             share_btn.clicked.connect(
